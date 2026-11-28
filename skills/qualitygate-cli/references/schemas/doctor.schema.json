@@ -533,18 +533,7 @@
               "snapshot.inputs_changed",
               "snapshot.source_changed",
               "policy.snapshot_mismatch",
-              "policy.changed",
-              "architecture.model_missing",
-              "architecture.model_unavailable",
-              "architecture.diagnostics_truncated",
-              "architecture.invalid_inventory",
-              "architecture.inventory_limit",
-              "architecture.duplicate_element",
-              "architecture.duplicate_interface",
-              "architecture.unknown_element",
-              "architecture.interface_direction",
-              "architecture.path_escape",
-              "architecture.invalid_glob"
+              "policy.changed"
             ]
           },
           "message": {
@@ -587,13 +576,6 @@
                 "type": "null"
               }
             ]
-          },
-          "severity": {
-            "enum": [
-              "error",
-              "advisory"
-            ],
-            "default": "error"
           }
         }
       }
@@ -874,19 +856,7 @@
       "then": {
         "properties": {
           "diagnostics": {
-            "items": {
-              "required": [
-                "severity"
-              ],
-              "properties": {
-                "severity": {
-                  "const": "advisory"
-                },
-                "code": {
-                  "const": "architecture.model_missing"
-                }
-              }
-            }
+            "maxItems": 0
           },
           "runtime": {
             "type": "object"

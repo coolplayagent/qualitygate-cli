@@ -53,16 +53,19 @@ relative to the repository root. Use `**` to cross directory boundaries.
 The inventory comes from the selected policy snapshot or frozen policy package.
 
 `doctor --format json` validates the inventory and reports independent errors
-with the offending ID in `field`. An absent configuration emits the nonblocking
-`architecture.model_missing` advisory. An invalid configured inventory stops
+with the offending ID in `field` in its v2 report. With no architecture
+configuration, the v1 report includes `architecture.model_missing` as a
+nonblocking action in `next_steps`. An invalid configured inventory stops
 `check` before execution with exit 2.
 
 `check` matches each changed path in scope to distinct element IDs. With
 `require_mapping: true` (the default), a missing owner produces exit 1 with
 `evidence.code: unmapped_element`, `path` and `matched_elements: []`. False allows
 missing owners. Multiple owners always produce an incomplete result (exit 2).
-Renames use the new path, deletions use the old path, and path feedback honors
-`--path`. A run with zero in-scope changes completes successfully. Editing only
+A byte-identical move checks the new path once. A move that also changes the
+file contents checks both paths as a deletion and an addition, even when Git
+displays a rename. Both use the selected inventory. Deletions check the old path,
+and `--path` filters the paths included in feedback. A run with zero in-scope changes completes successfully. Editing only
 the inventory or narrowing the scope does not rescan unchanged source files.
 
 The check reports inventory counts under `metadata.architecture.elements` and

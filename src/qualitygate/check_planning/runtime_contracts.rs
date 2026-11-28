@@ -11,6 +11,8 @@ pub const CAPABILITIES: &[&str] = &[
     "doctor.static.v1",
     "doctor.tool-probes.v1",
     "doctor.summary.v1",
+    "doctor.static.v2",
+    "doctor.summary.v2",
     "snapshot.worktree.v1",
     "snapshot.staged.v1",
     "snapshot.diff.v1",

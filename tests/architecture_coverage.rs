@@ -127,6 +127,43 @@ fn rename_deletion_and_docs_only_follow_snapshot_paths() {
 }
 
 #[test]
+fn moving_and_editing_a_file_checks_both_snapshot_paths() {
+    let repo = fixture();
+    let root = repo.path();
+    const DESTINATION: &str = "src/moved/Bar.java";
+    let mut source = "class Bar {\n".to_owned();
+    for index in 0..50 {
+        source.push_str(&format!("    int field{index};\n"));
+    }
+    source.push_str("}\n");
+    yaml(root, "qualitygate.yaml", &settings(true));
+    inventory(root, &[("java", &["src/foo/**"])]);
+    write(root, SOURCE, source.as_bytes());
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "baseline element"]);
+
+    fs::create_dir(root.join("src/moved")).unwrap();
+    git(root, &["mv", SOURCE, DESTINATION]);
+    inventory(root, &[("java", &["src/moved/**"])]);
+    git(root, &["add", "architecture.yaml"]);
+    let unchanged_move = check(root, &["--staged"], 0);
+    assert_eq!(result(&unchanged_move)["matched_entities"], 1);
+
+    source.push_str("// Reviewed.\n");
+    write(root, DESTINATION, source.as_bytes());
+    git(root, &["add", DESTINATION]);
+    let edited_move = check(root, &["--staged"], 1);
+    let coverage = result(&edited_move);
+    assert_eq!(coverage["matched_entities"], 2);
+    assert_eq!(coverage["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(coverage["diagnostics"][0]["file"], SOURCE);
+    assert_eq!(
+        coverage["diagnostics"][0]["evidence"]["code"],
+        "unmapped_element"
+    );
+}
+
+#[test]
 fn doctor_returns_independent_model_errors_and_invalid_inputs_prevent_execution() {
     let repo = fixture();
     let root = repo.path();
@@ -147,6 +184,7 @@ fn doctor_returns_independent_model_errors_and_invalid_inputs_prevent_execution(
     let summary = report(&cli(root, &["doctor", "--summary", "--format", "json"]), 2);
     qualitygate::config::preflight_schema::validate_doctor_summary(&summary).unwrap();
     for response in [&full, &summary] {
+        assert_eq!(response["schema_version"], 2);
         assert_eq!(response["complete"], false);
         let diagnostics = response["diagnostics"].as_array().unwrap();
         for (code, id) in [
@@ -194,10 +232,15 @@ fn optional_model_advisory_keeps_doctor_probes_and_legacy_checks_active() {
     qualitygate::config::preflight_schema::validate_doctor(&output).unwrap();
     assert_eq!(output["complete"], true);
     assert_eq!(output["checks"][0]["probes"][0]["complete"], true);
-    let diagnostics = output["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0]["code"], "architecture.model_missing");
-    assert_eq!(diagnostics[0]["severity"], "advisory");
+    assert_eq!(output["schema_version"], 1);
+    assert_eq!(output["diagnostics"], json!([]));
+    assert!(
+        output["next_steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["action"] == "architecture.model_missing")
+    );
     let checked = check(root, &[], 0);
     assert_eq!(checked["plan"]["execution_order"], json!(["git-version"]));
 }

@@ -885,7 +885,7 @@ OPERATOR-SET-01：v3 的去重与子集比较使用有界标量索引，在既�
 
 | 编号 | 要求 | 验收证据 |
 | --- | --- | --- |
-| ARCH-MAP-01 | 可选架构清单绑定所选策略快照，预检汇总结构错误，检查变更路径的唯一归属；缺少必需映射返回 1，歧义或非法模型返回 2 | `tests/architecture_coverage.rs`、`architecture_model::inventory::tests` |
+| ARCH-MAP-01 | 可选架构清单绑定所选策略快照，未配置时保留预检 v1，配置清单后以 v2 汇总独立字段错误；检查变更路径的唯一归属；缺少必需映射返回 1，歧义或非法模型返回 2 | `tests/architecture_coverage.rs`、`architecture_model::inventory::tests` |
 | CONSTRAINT-01 | 有界严格条款清单绑定规范章节、解释、例子、有效检查定义及采用记录；来源保护、策略冻结、快照范围保持一致；未采用、过期、不支持、未运行和超时保留缺口；必需条款违规阻断，可选缺口可见，不能宣称自然语言提取已穷尽或标签提供了宿主强制能力 | `tests/constraint_coverage.rs`；`constraint_coverage::constraint::tests`；[条款覆盖](../../docs/zh/02-reference/07-constraint-coverage.md) |
 | OPERATOR-01 | 通过独立 v2 契约提供类型化有限算子，v1 拒绝新字段；所有声明事实完整且绑定后求值；空集合语义、错误类型、深度/节点/集合/字节/运算/时间共享预算明确；失败条件与执行缺口分开，保留已有违规和有界表达式/实体来源观察记录 | `tests/operators.rs`；`rule_catalog::operator::tests`；`rule_engine::operators_v2::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |
 | OPERATOR-02 | 独立 v3 契约提供命名事实来源、词法变量与外层引用、标量投影/去重/集合比较及有界字符串变换；全部来源绑定同一快照，未改动对应文件可显式参与；打包示例的文档源摘要在 Windows 风格检出后仍按精确字节校验；主集合与命名来源共享采集截止时间，复制事实前预留实体/字节额度，语法解析和匹配继承剩余时间；类型、完整性、操作/扫描/物化/时间预算失败不静默降级；v1/v2 保持兼容，无额外语言运行时 | `tests/operators/v3.rs`（通过 `tests/operators.rs`）；`rule_catalog::operator_v3::tests`；`rule_engine::operators_v3::tests`；`rule_engine::custom_rules::selection::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |

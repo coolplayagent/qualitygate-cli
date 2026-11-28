@@ -17,8 +17,8 @@ pub async fn report() -> Result<Capabilities> {
         capabilities: CAPABILITIES.iter().map(|id| (*id).into()).collect(),
         protocols: [
             ("capabilities", 1),
-            ("doctor", 1),
-            ("doctor_summary", 1),
+            ("doctor", 2),
+            ("doctor_summary", 2),
             ("decision", 1),
             ("feedback", 1),
             ("configuration", 1),

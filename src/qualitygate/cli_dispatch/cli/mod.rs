@@ -140,6 +140,8 @@ enum SchemaKind {
     Capabilities,
     Doctor,
     DoctorSummary,
+    DoctorV2,
+    DoctorSummaryV2,
     Decision,
     Feedback,
     ProjectRule,
@@ -438,6 +440,10 @@ impl Cli {
                 SchemaKind::Capabilities => config::preflight_schema::capabilities_document(),
                 SchemaKind::Doctor => config::preflight_schema::doctor_document(),
                 SchemaKind::DoctorSummary => config::preflight_schema::doctor_summary_document(),
+                SchemaKind::DoctorV2 => config::preflight_schema::doctor_v2_document(),
+                SchemaKind::DoctorSummaryV2 => {
+                    config::preflight_schema::doctor_summary_v2_document()
+                }
             })
             .await??;
             return Ok((serde_json::to_string_pretty(&document)?, 0));

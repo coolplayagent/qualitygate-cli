@@ -12,7 +12,12 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
     if let Some(settings) = &config.architecture {
         let id = crate::architecture_model::model::CHECK_ID;
         if config.rules.contains_key(id) || config.checks.iter().any(|check| check.id == id) {
-            bail!("Check ID {id} is reserved for configured architecture coverage");
+            return Err(crate::architecture_model::model::ValidationErrors::single(
+                "architecture.invalid_inventory",
+                id,
+                format!("Check ID {id} is reserved for configured architecture coverage"),
+            )
+            .into());
         }
         crate::architecture_model::inventory::validate_settings(settings)?;
     }

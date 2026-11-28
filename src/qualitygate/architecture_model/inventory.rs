@@ -2,9 +2,9 @@
 use super::model::{Direction, Edge, Element, Interface, Inventory, Settings, ValidationErrors};
 use anyhow::Result;
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_norway::Value;
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 #[cfg(test)]
 #[path = "inventory_tests.rs"]
@@ -33,12 +33,63 @@ struct Tables {
     edges: Vec<Value>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InterfaceFields {
-    id: String,
-    element: String,
-    direction: Option<Value>,
+// Read each field independently. A malformed sibling cannot hide a declared ID
+// or prevent the remaining paths and references from being checked.
+struct Row<'a> {
+    value: &'a Value,
+    location: Cow<'a, str>,
+}
+
+impl<'a> Row<'a> {
+    fn read(
+        value: &'a Value,
+        table: &str,
+        index: usize,
+        allowed: &[&str],
+        errors: &mut ValidationErrors,
+    ) -> Option<Self> {
+        let location = value
+            .get("id")
+            .and_then(Value::as_str)
+            .map_or_else(|| Cow::Owned(format!("{table}[{index}]")), Cow::Borrowed);
+        let Some(mapping) = value.as_mapping() else {
+            errors.push(
+                "architecture.invalid_inventory",
+                &location,
+                "Expected a mapping",
+            );
+            return None;
+        };
+        for key in mapping.keys() {
+            let name = key.as_str().unwrap_or("<non-string>");
+            if !allowed.contains(&name) {
+                errors.push(
+                    "architecture.invalid_inventory",
+                    &location,
+                    format!("Unknown {table} field: {name}"),
+                );
+            }
+        }
+        Some(Self { value, location })
+    }
+
+    fn text(&self, name: &str, errors: &mut ValidationErrors) -> Option<&'a str> {
+        let text = self.value.get(name).and_then(Value::as_str);
+        if text.is_none() {
+            errors.push(
+                "architecture.invalid_inventory",
+                &self.location,
+                format!("Field {name} requires a string"),
+            );
+        }
+        text
+    }
+
+    fn kind(&self, errors: &mut ValidationErrors) -> Option<&'a str> {
+        let kind = self.text("kind", errors)?;
+        validate_kind(kind, &self.location, errors);
+        Some(kind)
+    }
 }
 
 impl Compiled {
@@ -52,30 +103,55 @@ impl Compiled {
         let mut owners = Vec::new();
         let mut patterns = GlobSetBuilder::new();
         for (index, raw) in tables.elements.into_iter().enumerate() {
-            let Some(element) = row::<Element>(raw, "elements", index, &mut errors) else {
+            let Some(row) = Row::read(
+                &raw,
+                "elements",
+                index,
+                &["id", "kind", "paths"],
+                &mut errors,
+            ) else {
                 continue;
             };
-            validate_id(
-                &element.id,
-                &mut ids,
-                "architecture.duplicate_element",
-                &mut errors,
-            );
-            validate_kind(&element.kind, &element.id, &mut errors);
-            if element.paths.is_empty() {
+            let id = row.text("id", &mut errors);
+            if let Some(id) = id {
+                validate_id(id, &mut ids, "architecture.duplicate_element", &mut errors);
+            }
+            let kind = row.kind(&mut errors);
+            let Some(raw_paths) = raw
+                .get("paths")
+                .and_then(Value::as_sequence)
+                .filter(|paths| !paths.is_empty())
+            else {
                 errors.push(
                     "architecture.invalid_inventory",
-                    &element.id,
+                    &row.location,
                     "Element requires a nonempty paths list",
                 );
-            }
-            for path in &element.paths {
-                if let Some(glob) = pattern(path, &element.id, &mut errors) {
+                continue;
+            };
+            let mut paths = Vec::new();
+            for raw_path in raw_paths {
+                let Some(path) = raw_path.as_str() else {
+                    errors.push(
+                        "architecture.invalid_inventory",
+                        &row.location,
+                        "Each element path must be a string",
+                    );
+                    continue;
+                };
+                if let Some(glob) = pattern(path, &row.location, &mut errors) {
                     patterns.add(glob);
                     owners.push(elements.len());
+                    paths.push(path.to_owned());
                 }
             }
-            elements.push(element);
+            if let (Some(id), Some(kind)) = (id, kind) {
+                elements.push(Element {
+                    id: id.to_owned(),
+                    kind: kind.to_owned(),
+                    paths,
+                });
+            }
         }
 
         let interfaces = decode_interfaces(tables.interfaces, &ids, &mut errors);
@@ -188,39 +264,53 @@ fn decode_interfaces(
     let mut interface_ids = BTreeSet::new();
     let mut interfaces = Vec::new();
     for (index, raw) in rows.into_iter().enumerate() {
-        let Some(fields) = row::<InterfaceFields>(raw, "interfaces", index, errors) else {
+        let Some(row) = Row::read(
+            &raw,
+            "interfaces",
+            index,
+            &["id", "element", "direction"],
+            errors,
+        ) else {
             continue;
         };
-        validate_id(
-            &fields.id,
-            &mut interface_ids,
-            "architecture.duplicate_interface",
-            errors,
-        );
-        if ids.contains(&fields.id) {
-            errors.push(
+        let id = row.text("id", errors);
+        if let Some(id) = id {
+            validate_id(
+                id,
+                &mut interface_ids,
                 "architecture.duplicate_interface",
-                &fields.id,
-                "Interface ID also identifies an element",
+                errors,
             );
+            if ids.contains(id) {
+                errors.push(
+                    "architecture.duplicate_interface",
+                    id,
+                    "Interface ID also identifies an element",
+                );
+            }
         }
-        check_reference(&fields.element, &fields.id, ids, errors);
-        let Some(direction) = fields
-            .direction
-            .and_then(|value| serde_norway::from_value::<Direction>(value).ok())
+        let element = row.text("element", errors);
+        if let Some(element) = element {
+            check_reference(element, &row.location, ids, errors);
+        }
+        let Some(direction) = raw
+            .get("direction")
+            .and_then(|value| Direction::deserialize(value).ok())
         else {
             errors.push(
                 "architecture.interface_direction",
-                &fields.id,
+                &row.location,
                 "Interface direction must be provided or required",
             );
             continue;
         };
-        interfaces.push(Interface {
-            id: fields.id,
-            element: fields.element,
-            direction,
-        });
+        if let (Some(id), Some(element)) = (id, element) {
+            interfaces.push(Interface {
+                id: id.to_owned(),
+                element: element.to_owned(),
+                direction,
+            });
+        }
     }
 
     interfaces
@@ -233,32 +323,24 @@ fn decode_edges(
 ) -> Vec<Edge> {
     let mut edges = Vec::new();
     for (index, raw) in rows.into_iter().enumerate() {
-        let Some(edge) = row::<Edge>(raw, "edges", index, errors) else {
+        let Some(row) = Row::read(&raw, "edges", index, &["from", "to", "kind"], errors) else {
             continue;
         };
-        validate_kind(&edge.kind, &format!("edges[{index}].kind"), errors);
-        for id in [&edge.from, &edge.to] {
+        let kind = row.kind(errors);
+        let from = row.text("from", errors);
+        let to = row.text("to", errors);
+        for id in [from, to].into_iter().flatten() {
             check_reference(id, id, ids, errors);
         }
-        edges.push(edge);
+        if let (Some(kind), Some(from), Some(to)) = (kind, from, to) {
+            edges.push(Edge {
+                kind: kind.to_owned(),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            });
+        }
     }
     edges
-}
-
-fn row<T: DeserializeOwned>(
-    value: Value,
-    table: &str,
-    index: usize,
-    errors: &mut ValidationErrors,
-) -> Option<T> {
-    let field = value
-        .get("id")
-        .and_then(Value::as_str)
-        .map(|id| id.chars().take(256).collect())
-        .unwrap_or_else(|| format!("{table}[{index}]"));
-    serde_norway::from_value(value)
-        .map_err(|error| errors.push("architecture.invalid_inventory", &field, error.to_string()))
-        .ok()
 }
 
 fn validate_id(

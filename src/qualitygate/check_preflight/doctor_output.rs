@@ -17,7 +17,6 @@ pub async fn persist(mut report: Report) -> Result<(Report, Option<Artifact>)> {
         let artifact = match save(&report) {
             Ok(artifact) => Some(artifact),
             Err(error) => {
-                report.complete = false;
                 report.diagnostics.insert(
                     0,
                     Diagnostic::new(
@@ -26,6 +25,7 @@ pub async fn persist(mut report: Report) -> Result<(Report, Option<Artifact>)> {
                         Vec::new(),
                     ),
                 );
+                report.finalize();
                 None
             }
         };

@@ -19,6 +19,11 @@ sequentially within a case to retain its two-tree memory reservation.
 Approval and rollback are separate signed subjects. Active policy history is
 append-only and auditable; a local branch name or digest alone is not approval.
 
+Candidate creation reads the configuration, architecture inventory, project rule files,
+referenced policy source documents and files matched by `verification_assets`
+from the selected commit. Tool inputs are read during checks. To freeze a tool
+input in the policy package, also list it in `verification_assets`.
+
 The protected suite's optional `budget.snapshot_max_file_mib` defaults to 2 and
 accepts integers 1–8. It applies equally to baseline/candidate captures and test
 overlays. It is bound by the externally authorized suite digest, so capacity

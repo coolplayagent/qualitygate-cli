@@ -45,9 +45,9 @@ edges:
 
 清单允许 1–256 个元素、最多 1024 条边、最多 1 MiB YAML。接口方向为 `provided` 或 `required`。路径和 glob 以仓库根目录为基准，使用 `**` 跨越目录层级。清单字节来自所选策略快照或冻结策略包。
 
-`doctor --format json` 会一起报告独立的清单错误，`field` 指向出错的 ID。未配置清单时只产生 `architecture.model_missing` 建议。配置了无效清单时，`check` 在执行检查前返回 2。
+`doctor --format json` 在 v2 报告中一起列出独立的清单错误，`field` 指向出错的 ID。未配置清单时，v1 报告通过 `next_steps` 给出非阻塞建议 `architecture.model_missing`。配置了无效清单时，`check` 在执行检查前返回 2。
 
-`check` 对范围内的变更路径按元素 ID 去重。默认 `require_mapping: true`，缺少归属时返回 1，证据包含 `code: unmapped_element`、`path` 和 `matched_elements: []`。设为 false 时允许缺少归属。多个元素同时命中始终返回 2。重命名检查新路径，删除检查旧路径，`--path` 限定反馈范围。范围内零变更时检查成功。只改清单或缩小范围不会重新检查未变更的源码。
+`check` 对范围内的变更路径按元素 ID 去重。默认 `require_mapping: true`，缺少归属时返回 1，证据包含 `code: unmapped_element`、`path` 和 `matched_elements: []`。设为 false 时允许缺少归属。多个元素同时命中始终返回 2。移动文件且字节内容相同时，只检查新路径。移动时同时修改内容，即使 Git 显示为重命名，快照也会按删除和新增分别检查旧、新路径，两者都使用所选清单。删除检查旧路径，`--path` 限定反馈范围。范围内零变更时检查成功。只改清单或缩小范围不会重新检查未变更的源码。
 
 检查结果中的 `metadata.architecture.elements` 和 `.interfaces` 分别给出元素数和接口数。未配置模型时计划和结果中省略该检查，消费者按零读取计数。运行时能力标识为 `architecture.coverage.v1`。
 

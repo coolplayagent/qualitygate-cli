@@ -165,13 +165,6 @@
                 "type": "null"
               }
             ]
-          },
-          "severity": {
-            "enum": [
-              "error",
-              "advisory"
-            ],
-            "default": "error"
           }
         }
       }

@@ -10,6 +10,33 @@ pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(serde_norway::from_slice(bytes).map_err(|error| parser_error(error, "config.type"))?)
 }
 
+/// Decode the strict policy after requirements checked YAML budgets and duplicate keys.
+pub(crate) fn policy(bytes: &[u8]) -> Result<crate::config::Config> {
+    serde_norway::from_slice(bytes).map_err(|error| {
+        // Isolate an ill-typed architecture section from unrelated legacy configuration errors.
+        // This second typed read is only needed if strict policy decoding failed.
+        #[derive(Deserialize)]
+        struct ArchitectureSection {
+            #[serde(rename = "architecture")]
+            _architecture: Option<crate::architecture_model::model::Settings>,
+        }
+        if let Err(cause) = serde_norway::from_slice::<ArchitectureSection>(bytes) {
+            let mut errors = crate::architecture_model::model::ValidationErrors::single(
+                "architecture.invalid_inventory",
+                "architecture",
+                cause.to_string(),
+            );
+            if let Some(location) = cause.location() {
+                errors.diagnostics[0].line = Some(location.line());
+                errors.diagnostics[0].column = Some(location.column());
+            }
+            errors.into()
+        } else {
+            parser_error(error, "config.type").into()
+        }
+    })
+}
+
 pub(crate) fn requirements(bytes: &[u8]) -> Result<()> {
     // Deserialize the envelope from the original bytes to retain line/column.
     // Unknown ordinary fields are handled by the subsequent strict Config parse.

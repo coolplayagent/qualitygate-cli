@@ -16,14 +16,17 @@ pub(crate) fn render(
         .iter()
         .take(DETAIL_LIMIT)
         .map(|item| {
-            json!({
-                "severity": item.severity,
+            let mut diagnostic = json!({
                 "code": brief(&item.code, &mut truncated),
                 "message": brief(&item.message, &mut truncated),
                 "field": item.field.as_ref().map(|field| brief(field, &mut truncated)),
                 "line": item.line,
                 "column": item.column,
-            })
+            });
+            if let Some(severity) = item.severity {
+                diagnostic["severity"] = json!(severity);
+            }
+            diagnostic
         })
         .collect();
     let next_steps: Vec<_> = report.next_steps.iter().take(DETAIL_LIMIT).map(|item| {
@@ -31,7 +34,7 @@ pub(crate) fn render(
     }).collect();
     crate::interfaces::render::metadata(
         &json!({
-            "schema_version": 1,
+            "schema_version": report.schema_version,
             "kind": "doctor_summary",
             "scope": "preflight",
             "profile": report.profile,

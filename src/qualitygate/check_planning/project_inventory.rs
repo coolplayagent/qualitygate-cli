@@ -8,6 +8,8 @@ use crate::config::catalog::project_rules_directory;
 use anyhow::{Context, Result, bail};
 use std::{collections::BTreeMap, path::Path};
 
+pub(crate) const MAX_DEFINITIONS: usize = 256;
+
 pub(crate) fn read(root: &Path, config: &Config) -> Result<BTreeMap<String, Vec<u8>>> {
     let Some(requested) = project_rules_directory(config) else {
         return Ok(BTreeMap::new());
@@ -46,7 +48,7 @@ pub(crate) fn read(root: &Path, config: &Config) -> Result<BTreeMap<String, Vec<
                 if !metadata.is_file() {
                     bail!("Rule inputs must be regular files: {relative}");
                 }
-                if files.len() >= 256 {
+                if files.len() >= MAX_DEFINITIONS {
                     bail!("Project rule package exceeds 256 files");
                 }
                 total += metadata.len();
@@ -90,7 +92,7 @@ pub(crate) fn parse<'a>(
             continue;
         }
         total += bytes.len();
-        if total > crate::config::MAX_CONFIG_BYTES || selected.len() >= 256 {
+        if total > crate::config::MAX_CONFIG_BYTES || selected.len() >= MAX_DEFINITIONS {
             bail!("Custom rule package exceeds 256 files or 1 MiB");
         }
         selected.push((path, bytes));

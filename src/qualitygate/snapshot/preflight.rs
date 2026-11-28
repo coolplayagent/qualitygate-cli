@@ -11,6 +11,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// List confined commit paths without acquiring any blob contents.
+pub async fn commit_paths(root: &Path, reference: &str) -> Result<Vec<String>> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let commit = resolve_commit(root, reference).await?;
+    let names = run_git(root, &["ls-tree", "-r", "--name-only", "-z", &commit], None).await?;
+    tokio::task::spawn_blocking(move || {
+        names
+            .split(|&byte| byte == 0)
+            .filter(|name| !name.is_empty())
+            .enumerate()
+            .map(|(index, name)| {
+                check_budget(index, deadline)?;
+                crate::paths::relative(Path::new(std::str::from_utf8(name)?))
+            })
+            .collect()
+    })
+    .await?
+}
+
 pub async fn inspect(root: &Path) -> Result<Preflight> {
     inspect_excluding(root, &[]).await
 }

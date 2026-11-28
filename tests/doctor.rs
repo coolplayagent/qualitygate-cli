@@ -79,13 +79,24 @@ fn offline_capabilities_and_schemas_ignore_repository_and_invalid_policy() {
                 &std::fs::read(env!("CARGO_BIN_EXE_qualitygate")).unwrap()
             )
         );
-        assert!(
-            value["capabilities"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("doctor.static.v1"))
-        );
-        for kind in ["doctor", "doctor-summary", "capabilities"] {
+        let capabilities = value["capabilities"].as_array().unwrap();
+        for id in [
+            "doctor.static.v1",
+            "doctor.summary.v1",
+            "doctor.static.v2",
+            "doctor.summary.v2",
+        ] {
+            assert!(capabilities.contains(&json!(id)));
+        }
+        assert_eq!(value["protocols"]["doctor"], 2);
+        assert_eq!(value["protocols"]["doctor_summary"], 2);
+        for kind in [
+            "doctor",
+            "doctor-summary",
+            "doctor-v2",
+            "doctor-summary-v2",
+            "capabilities",
+        ] {
             let schema = report(&cli(&path, &["schema", kind, "--format", "json"]), 0);
             let bundled: Value = serde_json::from_str(
                 &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(

@@ -77,6 +77,38 @@ fn all_independent_semantic_errors_are_located_in_one_pass() {
 }
 
 #[test]
+fn malformed_fields_preserve_declared_ids_and_independent_path_and_reference_errors() {
+    let bytes = br#"
+schema_version: 1
+elements:
+  - {id: api, paths: [123, ../offsite]}
+interfaces:
+  - {id: provided-api, element: api, direction: provided}
+  - {id: incomplete, direction: broken}
+edges:
+  - {from: api, to: undeclared}
+"#;
+    let invalid = errors(&settings(), bytes);
+    let diagnostics: Vec<_> = invalid
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.as_str(), d.field.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [
+            ("architecture.invalid_inventory", "api"), // missing kind
+            ("architecture.invalid_inventory", "api"), // non-string path
+            ("architecture.path_escape", "api"),
+            ("architecture.invalid_inventory", "incomplete"),
+            ("architecture.interface_direction", "incomplete"),
+            ("architecture.invalid_inventory", "edges[0]"),
+            ("architecture.unknown_element", "undeclared"),
+        ]
+    );
+}
+
+#[test]
 fn rejects_independently_malformed_rows_and_top_level_shapes() {
     let mut raw = inventory();
     raw["elements"][0]["unknown"] = json!("typo");

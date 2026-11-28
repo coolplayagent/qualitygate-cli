@@ -52,14 +52,18 @@ impl Report {
         }
     }
 
-    pub fn has_errors(&self) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|item| item.severity == DiagnosticSeverity::Error)
+    /// A v1 diagnostic has no severity member. V2 makes the blocking level explicit.
+    pub fn finalize(&mut self) {
+        self.complete = self.diagnostics.is_empty();
+        if self.schema_version == 2 {
+            for diagnostic in &mut self.diagnostics {
+                diagnostic.severity = Some(crate::domain::Severity::Error);
+            }
+        }
     }
 
     pub fn exit_code(&self) -> u8 {
-        if self.complete && !self.has_errors() {
+        if self.complete && self.diagnostics.is_empty() {
             0
         } else {
             2
@@ -67,16 +71,10 @@ impl Report {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DiagnosticSeverity {
-    Error,
-    Advisory,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
-    pub severity: DiagnosticSeverity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<crate::domain::Severity>,
     pub code: String,
     pub message: String,
     pub checks: Vec<String>,
@@ -88,7 +86,7 @@ pub struct Diagnostic {
 impl Diagnostic {
     pub fn new(code: &str, message: impl Into<String>, checks: Vec<String>) -> Self {
         Self {
-            severity: DiagnosticSeverity::Error,
+            severity: None,
             code: code.into(),
             message: message.into(),
             checks,
