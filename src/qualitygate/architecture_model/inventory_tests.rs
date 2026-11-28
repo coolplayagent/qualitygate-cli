@@ -109,6 +109,33 @@ edges:
 }
 
 #[test]
+fn non_mapping_rows_keep_table_locations_and_do_not_hide_later_references() {
+    let invalid = errors(
+        &settings(),
+        br#"
+schema_version: 1
+elements: [null, {id: api, kind: module, paths: [src/api]}]
+interfaces: [7, {id: reader, element: api, direction: required}]
+edges: [[], {from: api, to: absent, kind: uses}]
+"#,
+    );
+    let observed: Vec<_> = invalid
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.as_str(), d.field.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            ("architecture.invalid_inventory", "elements[0]"),
+            ("architecture.invalid_inventory", "interfaces[0]"),
+            ("architecture.invalid_inventory", "edges[0]"),
+            ("architecture.unknown_element", "absent"),
+        ]
+    );
+}
+
+#[test]
 fn rejects_independently_malformed_rows_and_top_level_shapes() {
     let mut raw = inventory();
     raw["elements"][0]["unknown"] = json!("typo");

@@ -65,7 +65,7 @@ pub fn validate_doctor_summary(value: &Value) -> Result<()> {
 }
 
 fn validate(source: &str, value: &Value) -> Result<()> {
-    let schema = document(source)?;
+    let schema = serde_json::from_str(source)?;
     let validator = jsonschema::draft202012::new(&schema)?;
     let errors: Vec<_> = validator
         .iter_errors(value)

@@ -74,6 +74,32 @@ mod tests {
     use crate::domain::{NextStep, doctor::Diagnostic};
 
     #[test]
+    fn diagnostic_severity_is_required_only_by_the_v2_summary_contract() {
+        for version in [1, 2] {
+            let mut report = Report::new("full".into(), false);
+            report.schema_version = version;
+            report.diagnostics.push(Diagnostic::new(
+                "config.type",
+                "Invalid configuration field",
+                Vec::new(),
+            ));
+            report.finalize();
+            let output = render(&report, None, crate::interfaces::cli::Format::Json).unwrap();
+            let mut summary: serde_json::Value = serde_json::from_str(&output).unwrap();
+            crate::config::preflight_schema::validate_doctor_summary(&summary).unwrap();
+            assert_eq!(summary["exit_code"], 2);
+            let diagnostic = summary["diagnostics"][0].as_object_mut().unwrap();
+            if version == 1 {
+                assert!(!diagnostic.contains_key("severity"));
+                diagnostic.insert("severity".into(), "error".into());
+            } else {
+                assert_eq!(diagnostic.remove("severity").unwrap(), "error");
+            }
+            assert!(crate::config::preflight_schema::validate_doctor_summary(&summary).is_err());
+        }
+    }
+
+    #[test]
     fn bounded_summary_preserves_counts_unicode_and_preflight_status() {
         let mut report = Report::new("full".into(), false);
         for _ in 0..100 {

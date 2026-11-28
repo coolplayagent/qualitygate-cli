@@ -132,6 +132,8 @@ async fn schema_exports_are_json_without_repository_or_configuration_discovery()
         "capabilities",
         "doctor",
         "doctor-summary",
+        "doctor-v2",
+        "doctor-summary-v2",
         "decision",
         "feedback",
         "project-rule",
@@ -149,6 +151,10 @@ async fn schema_exports_are_json_without_repository_or_configuration_discovery()
         let document: serde_json::Value = serde_json::from_str(&output).unwrap();
         assert!(document["$schema"].is_string(), "{schema}");
         assert!(document["$id"].is_string(), "{schema}");
+        if schema.starts_with("doctor") {
+            let version = if schema.ends_with("-v2") { 2 } else { 1 };
+            assert_eq!(document["properties"]["schema_version"]["const"], version);
+        }
     }
     let (output, code) = parse(&[
         "--root",

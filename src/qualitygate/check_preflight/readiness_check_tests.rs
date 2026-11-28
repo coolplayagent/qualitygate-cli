@@ -148,6 +148,41 @@ async fn static_preflight_never_runs_commands_and_explicit_probing_only_runs_dec
 }
 
 #[tokio::test]
+async fn architecture_errors_preserve_their_v2_contract_before_planning() {
+    let root = test_support::repository(
+        "schema_version: 1\narchitecture: {path: missing.yaml, source_paths: [src/**]}\n",
+    )
+    .await;
+    let options = test_support::options(root.path());
+    let missing = run(options.clone(), false).await;
+    assert_eq!(missing.exit_code(), 2);
+    assert_eq!(missing.diagnostics.len(), 1);
+    assert_eq!(
+        missing.diagnostics[0].code,
+        "architecture.model_unavailable"
+    );
+    assert_eq!(missing.schema_version, 2);
+
+    std::fs::write(
+        root.path().join("qualitygate.yaml"),
+        "schema_version: 1\narchitecture:\n  path: {}\n  source_paths: [src/**]\n",
+    )
+    .unwrap();
+    let malformed = run(options, false).await;
+    assert_eq!(malformed.exit_code(), 2);
+    let full = serde_json::to_value(&malformed).unwrap();
+    crate::config::preflight_schema::validate_doctor(&full).unwrap();
+    assert_eq!(full["schema_version"], 2);
+    assert_eq!(full["diagnostics"].as_array().unwrap().len(), 1);
+    let diagnostic = &full["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "architecture.invalid_inventory");
+    assert_eq!(diagnostic["severity"], "error");
+    assert_eq!(diagnostic["field"], "architecture");
+    assert_eq!(diagnostic["line"], 3);
+    assert!(diagnostic["column"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
 async fn unavailable_configuration_executable_or_snapshot_scope_remains_incomplete() {
     let root = test_support::repository("schema_version: 1\nchecks:\n  - id: missing\n    kind: command\n    argv: [qualitygate-unit-absent-493bf]\n").await;
     let report = run(test_support::options(root.path()), false).await;
