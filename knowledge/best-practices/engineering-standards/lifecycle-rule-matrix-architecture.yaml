@@ -1,0 +1,14 @@
+schema_version: 1
+inputs:
+  - id: configured-dependency-graph
+    status: enforced
+    rule_id: dependency-graph
+    lifecycle_stage: architecture
+    languages: [java, python, rust, typescript, go]
+    concerns: [architecture, dependencies]
+    enforcement: semantic-static
+    outcome: violation
+    source_ids: [aws-architecture, azure-waf]
+    evidence: [architecture-inventory, resolved-imports, directed-cycles, undeclared-dependencies]
+    applicability: Enabled policies with a declared architecture inventory and statically resolvable imports in source paths.
+    critical_adoption: Check local module resolution and the unresolved import count before drawing conclusions about the dependency graph.

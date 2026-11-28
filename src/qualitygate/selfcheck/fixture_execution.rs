@@ -225,6 +225,7 @@ fn observe(case: &Case, catalog: &Catalog) -> Result<Value> {
         Input::Runner { scenario } => tokio::runtime::Handle::current()
             .block_on(crate::selfcheck::selfcheck_io::runner(*scenario)),
         Input::Rule {
+            architecture,
             parameters,
             files,
             binary_files,
@@ -306,7 +307,24 @@ fn observe(case: &Case, catalog: &Catalog) -> Result<Value> {
                 let mut setting = builtin.defaults.clone();
                 setting.parameters.extend(parameters.clone());
                 let guidance = builtin.effective_diagnostic();
-                let mut result = dispatch::evaluate_with_guidance(
+                let architecture = architecture
+                    .as_deref()
+                    .map(|settings| -> Result<_> {
+                        let file = snapshot
+                            .files
+                            .get(&settings.path)
+                            .ok_or_else(|| settings.missing())?;
+                        Ok(crate::rule_engine::evaluation_facts::ArchitectureFacts {
+                            model: crate::architecture_model::inventory::Compiled::load(
+                                settings,
+                                &file.bytes,
+                            )?,
+                            local_config: None,
+                        })
+                    })
+                    .transpose()?;
+                let projects: Vec<_> = projects.iter().collect();
+                let mut result = dispatch::evaluate_bound(
                     &case.fixture.rule,
                     &builtin.implementation,
                     &setting,
@@ -316,6 +334,7 @@ fn observe(case: &Case, catalog: &Catalog) -> Result<Value> {
                         ..Default::default()
                     },
                     guidance.as_deref(),
+                    architecture.as_ref(),
                 );
                 result.rule_version = builtin.version;
                 result

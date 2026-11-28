@@ -1,0 +1,23 @@
+{
+  "issue80-explicit-use-minimal": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "pass",
+    "/diagnostic_count": 0,
+    "/metadata/observed_element_edges": 1
+  },
+  "issue80-undeclared-use-minimal": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "fail",
+    "/diagnostic_count": 1,
+    "/diagnostics/0/evidence/classification": "undeclared",
+    "/diagnostics/0/evidence/from": "A",
+    "/diagnostics/0/evidence/to": "B",
+    "/diagnostics/0/file": "src/A.ts"
+  }
+}

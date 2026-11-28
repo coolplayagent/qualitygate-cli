@@ -11,6 +11,91 @@ pub const MAX_PATTERNS: usize = 32;
 pub const MAX_PATTERN_BYTES: usize = 512;
 pub type CompiledPatterns = BTreeMap<String, Vec<(String, Regex)>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphUndeclared {
+    Report,
+    Incomplete,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DependencyGraphParameters {
+    pub layers: BTreeMap<String, usize>,
+    pub undeclared: GraphUndeclared,
+    pub max_unresolved_percent: u8,
+}
+
+impl DependencyGraphParameters {
+    pub const KEYS: &[&str] = &["layers", "undeclared", "max_unresolved_percent"];
+
+    pub fn from_parameters(values: &BTreeMap<String, Value>) -> Result<Self> {
+        let mut parameters = Self {
+            layers: BTreeMap::new(),
+            undeclared: GraphUndeclared::Report,
+            max_unresolved_percent: 0,
+        };
+        for (key, value) in values {
+            match key.as_str() {
+                "layers" => {
+                    let layers = value
+                        .as_array()
+                        .context("layers must be ordered groups of architecture element IDs")?;
+                    ensure!(layers.len() <= 256, "layers allows at most 256 groups");
+                    for (rank, layer) in layers.iter().enumerate() {
+                        let ids = layer
+                            .as_array()
+                            .context("Each layer must list its element IDs")?;
+                        ensure!(
+                            !ids.is_empty() && parameters.layers.len() + ids.len() <= 256,
+                            "layers requires nonempty groups and at most 256 element IDs"
+                        );
+                        for value in ids {
+                            let id = value.as_str().context("Layer element ID must be text")?;
+                            ensure!(
+                                !id.is_empty()
+                                    && id.len() <= 128
+                                    && id.bytes().all(|b| b.is_ascii_alphanumeric()
+                                        || matches!(b, b'.' | b'_' | b'-')),
+                                "Invalid architecture layer element ID"
+                            );
+                            ensure!(
+                                parameters.layers.insert(id.to_owned(), rank).is_none(),
+                                "Duplicate layer element ID: {id}"
+                            );
+                        }
+                    }
+                }
+                "undeclared" => {
+                    parameters.undeclared = match value.as_str() {
+                        Some("report") => GraphUndeclared::Report,
+                        Some("incomplete") => GraphUndeclared::Incomplete,
+                        _ => bail!("dependency-graph undeclared must be report or incomplete"),
+                    }
+                }
+                "max_unresolved_percent" => {
+                    let percent = value
+                        .as_u64()
+                        .filter(|n| *n <= 100)
+                        .context("max_unresolved_percent must be an integer from 0 through 100")?;
+                    parameters.max_unresolved_percent = percent as u8;
+                }
+                _ => bail!("Unsupported dependency-graph parameter: {key}"),
+            }
+        }
+        Ok(parameters)
+    }
+
+    pub fn validate_elements<'a>(&self, elements: impl Iterator<Item = &'a str>) -> Result<()> {
+        let known: BTreeSet<_> = elements.collect();
+        for id in self.layers.keys() {
+            ensure!(
+                known.contains(id.as_str()),
+                "Unknown architecture layer element ID: {id}"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub struct ArtifactHygieneParameters {
     pub binary_extensions: BTreeSet<String>,
@@ -369,6 +454,46 @@ impl<'a> LanguageContract<'a> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dependency_graph_parameters_bind_unique_layers_to_known_elements() {
+        let parse = |value| {
+            DependencyGraphParameters::from_parameters(&serde_json::from_value(value).unwrap())
+        };
+        let defaults = parse(json!({})).unwrap();
+        assert!(defaults.layers.is_empty());
+        assert_eq!(defaults.undeclared, GraphUndeclared::Report);
+        assert_eq!(defaults.max_unresolved_percent, 0);
+        let parameters = parse(json!({"layers":[["Core"],["App","UI"]],"undeclared":"incomplete","max_unresolved_percent":100})).unwrap();
+        assert_eq!(parameters.layers["Core"], 0);
+        assert_eq!(parameters.layers["UI"], 1);
+        assert_eq!(parameters.undeclared, GraphUndeclared::Incomplete);
+        assert_eq!(parameters.max_unresolved_percent, 100);
+        parameters
+            .validate_elements(["Core", "UI", "App"].into_iter())
+            .unwrap();
+        assert!(
+            parameters
+                .validate_elements(["UI", "App"].into_iter())
+                .unwrap_err()
+                .to_string()
+                .contains("Core")
+        );
+        for value in [
+            json!({"layers":{}}),
+            json!({"layers":["App"]}),
+            json!({"layers":[[]]}),
+            json!({"layers":[["App"],["App"]]}),
+            json!({"layers":[["bad/id"]]}),
+            json!({"layers":[[1]]}),
+            json!({"undeclared":"off"}),
+            json!({"max_unresolved_percent":101}),
+            json!({"max_unresolved_percent":0.5}),
+            json!({"unknown":false}),
+        ] {
+            assert!(parse(value.clone()).is_err(), "{value}");
+        }
+    }
     use super::*;
 
     #[test]

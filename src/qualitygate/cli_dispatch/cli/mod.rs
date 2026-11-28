@@ -147,6 +147,12 @@ enum SchemaKind {
     ProjectRule,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum BuiltinSchemaKind {
+    ImportBoundary,
+    DependencyGraph,
+}
+
 #[derive(Debug, Subcommand)]
 enum Rules {
     #[command(alias = "evidence")]
@@ -214,8 +220,8 @@ enum Rules {
     },
     /// Export the shipped project-rule or selected built-in parameter JSON Schema.
     Schema {
-        #[arg(long, value_parser = ["import-boundary"])]
-        builtin: Option<String>,
+        #[arg(long, value_enum)]
+        builtin: Option<BuiltinSchemaKind>,
     },
     /// Validate YAML/JSON rules, DSL semantics and current source bindings.
     Validate {
@@ -452,12 +458,16 @@ impl Cli {
             command: Rules::Schema { ref builtin },
         } = self.command
         {
-            let schema = tokio::task::spawn_blocking(if builtin.is_some() {
-                config::parameters::import_boundary_schema
-            } else {
-                config::rule_schema::document
-            })
-            .await??;
+            let export: fn() -> anyhow::Result<serde_json::Value> = match builtin {
+                Some(BuiltinSchemaKind::DependencyGraph) => {
+                    config::parameters::dependency_graph_schema
+                }
+                Some(BuiltinSchemaKind::ImportBoundary) => {
+                    config::parameters::import_boundary_schema
+                }
+                None => config::rule_schema::document,
+            };
+            let schema = tokio::task::spawn_blocking(export).await??;
             return Ok((serde_json::to_string_pretty(&schema)?, 0));
         }
         let root = application::repository_root::resolve(self.root).await?;

@@ -433,6 +433,18 @@ the check incomplete. Set `required: true` when the repository requires
 complete evidence for delivery. Inspect defaults and parameters with
 `rules describe no-committed-binaries` and `rules describe oversized-added-file`.
 
+## Architecture dependency graph
+
+Enable `shared/dependency-graph` by selecting the `shared` ruleset, declaring
+`architecture.path` and `source_paths`, and setting `rules.dependency-graph.enabled: true`.
+Use `rules describe dependency-graph` for `layers` (low to high), `undeclared`
+(`report` or `incomplete`) and `max_unresolved_percent` (0–100, default 0).
+Only inventory edges of kind `uses` authorize directed imports. Inspect
+`evidence.cycle` and its `hops` for actionable source locations; even permitted
+edges can form cycles. The unresolved ratio excludes proven external dependencies.
+A budget gap returns incomplete with no partial graph diagnostics. The runtime
+advertises `architecture.dependency-graph.v1`.
+
 ## Architecture rules
 
 `import-boundary` is packaged for Java, Python, Rust, TypeScript/JavaScript and

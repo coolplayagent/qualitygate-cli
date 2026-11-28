@@ -106,6 +106,7 @@ fn recheck_expansion_is_bounded_and_preserves_prior_execution_failure() {
                 max_bytes: exact,
                 ..Budget::default()
             },
+            false,
         );
         assert_eq!(result.diagnostics.len(), 1);
         assert_eq!(result.diagnostics[0].recheck.argv, argv);
@@ -169,6 +170,7 @@ fn truncation_cannot_turn_an_invalid_skip_into_usable_evidence() {
             max_bytes: 32,
             ..Budget::default()
         },
+        false,
     );
     assert!(result.diagnostics.is_empty());
     assert_eq!(result.execution.status, ExecutionStatus::Blocked);
@@ -238,4 +240,27 @@ fn every_project_rule_version_bounds_its_actual_emitted_record_count() {
         assert_eq!(result.diagnostics.len(), MAX_DIAGNOSTICS);
         assert!(result.execution.reason.unwrap().contains("10000 records"));
     }
+}
+
+#[test]
+fn atomic_recheck_publishes_only_complete_finding_sets() {
+    let mut output = result();
+    output.diagnostics = vec![finding("a"), finding("b")];
+    let argv = vec!["qualitygate".to_string(), "check".into()];
+    attach_atomic_recheck(&mut output, &argv);
+    assert!(output.diagnostics.iter().all(|d| d.recheck.argv == argv));
+    assert_eq!(output.diagnostics.len(), 2);
+
+    attach(
+        &mut output,
+        &argv,
+        Budget {
+            max_count: 1,
+            ..Budget::default()
+        },
+        true,
+    );
+    assert_eq!(output.execution.status, ExecutionStatus::Blocked);
+    assert!(output.diagnostics.is_empty());
+    assert_eq!(output.metadata["diagnostic_output"]["retained"], 0);
 }

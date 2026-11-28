@@ -110,7 +110,7 @@ pub(crate) async fn check_prepared(
     let environment_digest = crate::env::environment_digest()?;
     let policy::Loaded {
         catalog,
-        mut architecture,
+        architecture,
         evidence: policy,
         plan,
         protected_paths,
@@ -174,6 +174,18 @@ pub(crate) async fn check_prepared(
         None
     };
     let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
+    rule_context.architecture = architecture.map(|model| {
+        Arc::new(crate::rule_engine::evaluation_facts::ArchitectureFacts {
+            model,
+            local_config: (policy.trust == "local_candidate").then(|| {
+                crate::rule_engine::evaluation_facts::LocalGraphPolicy {
+                    path: options.config.clone(),
+                    digest: policy.config_digest.clone(),
+                    profile: options.profile.clone(),
+                }
+            }),
+        })
+    });
     let commands: std::collections::BTreeMap<_, _> = plan
         .commands
         .iter()
@@ -186,11 +198,12 @@ pub(crate) async fn check_prepared(
             continue;
         }
         if id == architecture::CHECK_ID
-            && let Some(model) = architecture.take()
+            && let Some(facts) = rule_context.architecture.clone()
         {
             let snapshot = Arc::clone(&snapshot);
             let result =
-                tokio::task::spawn_blocking(move || coverage::evaluate(&model, &snapshot)).await?;
+                tokio::task::spawn_blocking(move || coverage::evaluate(&facts.model, &snapshot))
+                    .await?;
             results.push(result);
             continue;
         }
@@ -465,7 +478,19 @@ pub(crate) async fn check_prepared(
     let diagnostic_recheck = recheck.clone();
     results = tokio::task::spawn_blocking(move || {
         for result in &mut results {
-            crate::adapters::diagnostic_budget::attach_recheck(result, &diagnostic_recheck);
+            let graph = catalog
+                .entries
+                .get(&result.id)
+                .and_then(|entry| entry.builtin.as_ref())
+                .is_some_and(|builtin| builtin.implementation == "dependency-graph");
+            if graph {
+                crate::adapters::diagnostic_budget::attach_atomic_recheck(
+                    result,
+                    &diagnostic_recheck,
+                );
+            } else {
+                crate::adapters::diagnostic_budget::attach_recheck(result, &diagnostic_recheck);
+            }
         }
         results
     })

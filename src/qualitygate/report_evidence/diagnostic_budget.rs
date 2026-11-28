@@ -175,13 +175,13 @@ impl Write for Meter {
 
 /// Replay arguments are also charged; an incomplete result keeps its original failure reason.
 pub fn attach_recheck(result: &mut CheckResult, argv: &[String]) {
-    attach(result, argv, Budget::default());
+    attach(result, argv, Budget::default(), false);
 }
-fn attach(result: &mut CheckResult, argv: &[String], mut budget: Budget) {
+fn attach(result: &mut CheckResult, argv: &[String], mut budget: Budget, atomic: bool) {
     for index in 0..result.diagnostics.len() {
         result.diagnostics[index].recheck.argv = argv.to_vec();
         if let Err(error) = budget.charge(&result.diagnostics[index]) {
-            result.diagnostics.truncate(index);
+            result.diagnostics.truncate(if atomic { 0 } else { index });
             budget.incomplete(result, "recheck_binding");
             let reason = match &result.execution.reason {
                 Some(previous) => format!("{previous}; {error:#}"),
@@ -195,6 +195,12 @@ fn attach(result: &mut CheckResult, argv: &[String], mut budget: Budget) {
             return;
         }
     }
+}
+
+/// Keep an indivisible set of observations unpublished if their final recheck
+/// arguments cannot fit the bounded diagnostic output.
+pub fn attach_atomic_recheck(result: &mut CheckResult, argv: &[String]) {
+    attach(result, argv, Budget::default(), true);
 }
 
 #[cfg(test)]

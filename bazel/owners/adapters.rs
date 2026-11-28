@@ -15,6 +15,12 @@ pub mod agent_runtime {
     pub use qualitygate_domain::agent_runtime::obligation_contracts;
 }
 
+#[path = "../../src/qualitygate/architecture_model"]
+pub mod architecture_model {
+    pub use qualitygate_config::architecture_model::inventory;
+    pub use qualitygate_domain::architecture_model::model;
+}
+
 #[path = "../../src/qualitygate/check_planning"]
 pub mod check_planning {
     pub use qualitygate_config::check_planning::dependencies;
@@ -178,6 +184,10 @@ pub mod rule_catalog {
 
 #[path = "../../src/qualitygate/builtin_rules"]
 pub mod builtin_rules {
+    #[path = "dependency_graph.rs"]
+    pub(crate) mod dependency_graph;
+    #[path = "graph_cycles.rs"]
+    pub(crate) mod graph_cycles;
     #[path = "artifact_hygiene.rs"]
     pub(crate) mod artifact_hygiene;
     #[path = "builtin_conventions.rs"]
@@ -239,6 +249,12 @@ pub mod check_preflight {
 
 #[path = "../../src/qualitygate/source_analysis"]
 pub mod source_analysis {
+    #[path = "graph_imports.rs"]
+    pub(crate) mod graph_imports;
+    #[path = "graph_resolution.rs"]
+    pub(crate) mod graph_resolution;
+    #[path = "graph_rust.rs"]
+    pub(crate) mod graph_rust;
     #[path = "analysis_workers.rs"]
     pub mod analysis_workers;
     #[path = "declaration_fields.rs"]

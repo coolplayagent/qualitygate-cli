@@ -1,0 +1,22 @@
+{
+  "issue80-permitted-layer-direction-typical": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "pass",
+    "/diagnostic_count": 0,
+    "/metadata/resolved_internal_imports": 1
+  },
+  "issue80-reverse-layer-direction-typical": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "fail",
+    "/diagnostic_count": 1,
+    "/diagnostics/0/evidence/classification": "reverse_dependency",
+    "/diagnostics/0/evidence/from": "B",
+    "/diagnostics/0/evidence/to": "A"
+  }
+}

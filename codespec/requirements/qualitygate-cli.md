@@ -428,8 +428,7 @@ tree-sitter 提供语法树能力，不自动提供类型解析、包坐标映�
 skills/qualitygate-cli/references/rules/
   core/          commit-message.yaml, diff-size.yaml, line-ending.yaml
   shared/        test-naming.yaml, comment-language.yaml, ai-code-traceability.yaml,
-                 parameterized-tests.yaml, security-sensitive-api.yaml,
-                 todo-marker.yaml, import-boundary.yaml
+                 parameterized-tests.yaml, security-sensitive-api.yaml, todo-marker.yaml, import-boundary.yaml, dependency-graph.yaml
   lang-java/     junit-naming.yaml, module-boundary.yaml, used-undeclared.yaml
   lang-python/   pytest-naming.yaml
 ```
@@ -885,6 +884,7 @@ OPERATOR-SET-01：v3 的去重与子集比较使用有界标量索引，在既�
 
 | 编号 | 要求 | 验收证据 |
 | --- | --- | --- |
+| ARCH-GRAPH-01 | 显式规则使用绑定快照和 uses 边检查每个简单有向环、反向及未声明依赖；超过图预算不输出部分诊断，解析不足保留缺口，可重放定位与指纹 | `tests/dependency_graph.rs`、`builtin_rules::dependency_graph`、`source_analysis::graph_imports` |
 | ARCH-MAP-01 | 可选架构清单绑定所选策略快照，未配置时保留预检 v1，配置清单后以 v2 汇总独立字段错误；检查变更路径的唯一归属；缺少必需映射返回 1，歧义或非法模型返回 2 | `tests/architecture_coverage.rs`、`architecture_model::inventory::tests` |
 | CONSTRAINT-01 | 有界严格条款清单绑定规范章节、解释、例子、有效检查定义及采用记录；来源保护、策略冻结、快照范围保持一致；未采用、过期、不支持、未运行和超时保留缺口；必需条款违规阻断，可选缺口可见，不能宣称自然语言提取已穷尽或标签提供了宿主强制能力 | `tests/constraint_coverage.rs`；`constraint_coverage::constraint::tests`；[条款覆盖](../../docs/zh/02-reference/07-constraint-coverage.md) |
 | OPERATOR-01 | 通过独立 v2 契约提供类型化有限算子，v1 拒绝新字段；所有声明事实完整且绑定后求值；空集合语义、错误类型、深度/节点/集合/字节/运算/时间共享预算明确；失败条件与执行缺口分开，保留已有违规和有界表达式/实体来源观察记录 | `tests/operators.rs`；`rule_catalog::operator::tests`；`rule_engine::operators_v2::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |

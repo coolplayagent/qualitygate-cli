@@ -2,6 +2,9 @@ use super::*;
 use crate::domain::evolution::{ActorKind, EvidenceKind, EvidenceRecord, Sensitivity};
 use serde_json::{Value, json};
 
+const ARCHIVED_MODEL: &[u8] =
+    b"schema_version: 1\nelements: [{id: core, kind: component, paths: ['*.txt', '*.ts']}]\n";
+
 pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, ValidateOptions) {
     fixture_with_inventory(false).await
 }
@@ -11,7 +14,7 @@ pub(crate) async fn fixture_with_inventory(
 ) -> (tempfile::TempDir, tempfile::TempDir, ValidateOptions) {
     let base_policy = "schema_version: 1\nrules: {line-ending: {enabled: false}}\n";
     let policy = if architecture {
-        format!("{base_policy}architecture: {{path: architecture.yaml, source_paths: ['*.txt']}}\n")
+        "schema_version: 1\nrulesets: [core, shared]\nrules: {line-ending: {enabled: false}, dependency-graph: {enabled: true}}\narchitecture: {path: architecture.yaml, source_paths: ['*.txt', '*.ts']}\n".to_owned()
     } else {
         base_policy.to_owned()
     };
@@ -53,9 +56,7 @@ pub(crate) async fn fixture_with_inventory(
         .to_owned();
     let mut files = vec![("qualitygate.yaml", policy.as_bytes(), false)];
     if architecture {
-        let inventory =
-            b"schema_version: 1\nelements: [{id: core, kind: component, paths: ['*.txt']}]\n";
-        files.push(("architecture.yaml", inventory.as_slice(), false));
+        files.push(("architecture.yaml", ARCHIVED_MODEL, false));
         // The case workspace cannot supply the policy package's inventory.
         std::fs::write(
             root.path().join("architecture.yaml"),
@@ -93,6 +94,17 @@ pub(crate) async fn fixture_with_inventory(
         ("held-out", CaseKind::HeldOut, "good\n", Expected::Pass),
         ("anchor", CaseKind::Anchor, "same\n", Expected::Pass),
     ] {
+        if architecture && name == "replay" {
+            std::fs::write(root.path().join("library.ts"), "export const value = 1;\n").unwrap();
+            std::fs::write(
+                root.path().join("client.ts"),
+                "import { value } from './library';\n",
+            )
+            .unwrap();
+            snapshot::run_git(root.path(), &["add", "client.ts", "library.ts"], None)
+                .await
+                .unwrap();
+        }
         std::fs::write(root.path().join(format!("{name}.txt")), content).unwrap();
         snapshot::run_git(root.path(), &["add", &format!("{name}.txt")], None)
             .await
@@ -148,6 +160,7 @@ pub(crate) async fn fixture_with_inventory(
         .into();
         if architecture {
             expectations.insert("architecture-coverage".into(), Expected::Pass);
+            expectations.insert("dependency-graph".into(), Expected::Pass);
         }
         cases.push(config::policy_acceptance::ValidationCase {
             evidence_ref: None,
@@ -226,6 +239,14 @@ async fn paired_validation_publishes_bound_reports_without_approving_candidate()
                 .find(|check| check.id == "architecture-coverage")
                 .unwrap();
             assert_eq!(coverage.metadata["architecture"]["elements"], 1);
+            let graph = report
+                .checks
+                .iter()
+                .find(|check| check.id == "dependency-graph")
+                .unwrap();
+            assert_eq!(graph.verdict, Some(crate::domain::Verdict::Pass));
+            assert_eq!(graph.metadata["resolved_internal_imports"], 1);
+            assert_eq!(graph.metadata["model_digest"], digest(ARCHIVED_MODEL));
             assert_eq!(report.scope, "task");
             assert_eq!(report.policy.trust, "protected_paired_evaluation");
         }

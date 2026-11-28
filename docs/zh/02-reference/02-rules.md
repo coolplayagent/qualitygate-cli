@@ -57,6 +57,61 @@ spec 匹配。直接调用 `crate::application::work()` 可以引入依赖而没
 为缺失语言补充边界，或用 `languages` 声明实际适用的语言。可通过 `rules describe import-boundary`
 查看参数，也可通过 `rules schema --builtin import-boundary` 导出参数 Schema。
 
+## 架构依赖图
+
+在 `shared` 规则集中显式启用 `dependency-graph`，并提供[架构清单](01-cli-commands.md#变更文件的架构归属)。
+下面的策略适用于含 `ledger` 和 `billing` 两个元素的仓库。
+
+```yaml
+schema_version: 1
+rulesets: [shared]
+architecture:
+  path: architecture.yaml
+  source_paths: ["src/**"]
+rules:
+  dependency-graph:
+    enabled: true
+    parameters:
+      layers: [[ledger], [billing]]
+      undeclared: report
+      max_unresolved_percent: 0
+```
+
+billing 导入 ledger 时，观察到的边是 `billing → ledger`。要允许该方向，在清单中添加
+`{from: billing, to: ledger, kind: uses}`。其他边类型及接口声明均不授予导入许可。
+`layers` 按从低到高的顺序列出元素 ID，同组同层。显式许可优先；缺少许可时，高层导入低层归为
+`reverse_dependency`，其余跨元素导入归为 `undeclared`。默认 required/error 设置下，
+反向依赖和有向环返回 1。未声明边在 `report` 模式返回 1，在 `incomplete` 模式返回 2，
+两种模式都保留导入证据。
+
+规则读取所选目标快照及绑定的策略。相同元素间的多次导入合并成一条图边，元素内部导入参与解析计数。
+每个不同的简单有向环单独报告，`evidence.cycle` 是闭合的元素 ID 路径，例如
+`["billing","ledger","billing"]`，`evidence.hops` 给出每一跳的导入证据。双向均有许可仍会报告实际形成的环。
+交付检查使用未修改文件补全图，诊断定位于本次范围内变更的导入或生效的本地架构策略变更。
+例如 `qualitygate check --staged --path src/billing --format json` 可以报告 billing 新增的一行导入，
+即便闭环的另一条边位于未改动的 ledger 中。`--path` 限定反馈位置。
+只修改目标模块或其清单也可能改变已有导入的解析结果。交付检查仅在该导入所在行或适用的本地架构策略有变更时，将发现归因于这条导入。
+
+| 语言 | 解析依据 |
+| --- | --- |
+| TypeScript / JavaScript | 相对路径的 ES 导入与重导出、字符串字面量动态导入、未被遮蔽的 CommonJS `require`。JavaScript 的 ES 导入要求精确文件路径。TypeScript 可将省略后缀的路径或目录 index 解析到唯一候选。CommonJS 尝试 Node 默认后缀 `.js`、`.json`、`.node`，路径末尾带斜杠时只查目录。裸别名、有歧义的 TypeScript 源文件替代路径，以及需要读取 package.json 才能决定的包入口均计入未解析。 |
+| Go | 就近的 `go.mod` 模块路径和目标包目录。包内生产源码应归属同一元素。 |
+| Java | 快照中的 package 和类型声明。单个静态成员导入通过其声明类型定位；包通配符和类型歧义计入未解析。 |
+| Python | 含 `__init__.py` 的包目录、显式模块及可唯一定位的子模块。动态名称及有歧义的重导出计入未解析。 |
+| Rust | Cargo 库或二进制入口、可达的 `mod` 声明、字面量 `#[path]` 文件、显式 `crate`、`self` 和 `super` 路径。裸别名、生成代码的引入和无法确认的目标计入未解析。 |
+
+`max_unresolved_percent` 为 0–100 的整数。分子是未解析导入数，分母是解析到仓内的导入数加上未解析数，
+均按目标计数、在边去重前统计，已确认的外部导入单独计数。严格超过阈值返回 2，等于阈值可继续，
+分母为零时未解析数为零。检查结果给出 `metadata.unresolved_imports` 和
+`metadata.unresolved_denominator`。范围内遇到不支持的源码语言、归属歧义或解析失败也会标记未完成；
+可用 `source_paths` 明确实际源码范围。
+
+最多扫描 10,000 个源文件和 100,000 条导入观察，建立的图最多包含 10,000 个元素节点、100,000 条不同的有向边。
+采集和分析共用 30 秒期限，诊断最多 10,000 条、合计 8 MiB。
+任一预算耗尽时返回 2，原因包含 `graph budget exceeded`，诊断列表为空。可通过
+`qualitygate rules describe dependency-graph` 查看参数，或执行 `qualitygate rules schema --builtin dependency-graph`
+导出 Schema。运行时能力 ID 是 `architecture.dependency-graph.v1`。
+
 ## 新增文件产物检查
 
 `no-committed-binaries` 和 `oversized-added-file` 是语言无关的共享规则，声明 `files`

@@ -1,0 +1,15 @@
+id: dependency-graph
+version: 1
+description: Check architecture element cycles, reverse dependencies, and undeclared imports
+implementation: dependency-graph
+language: [java, python, rust, typescript, go]
+requires_capabilities: [imports]
+defaults:
+  enabled: false
+  required: true
+  severity: error
+  parameters: {layers: [], undeclared: report, max_unresolved_percent: 0}
+standard_refs:
+  - {source_id: aws-architecture, controls: [architecture-review, dependency-boundary]}
+  - {source_id: azure-waf, controls: [architecture, security-boundary]}
+lifecycle_inputs: [configured-dependency-graph]

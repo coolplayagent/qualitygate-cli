@@ -90,6 +90,18 @@ pub fn evaluate_borrowed(
     facts: &crate::rule_engine::evaluation_facts::BorrowedRuleFacts<'_>,
     guidance: Option<&crate::domain::rule_guidance::Diagnostic>,
 ) -> CheckResult {
+    evaluate_bound(id, implementation, setting, snapshot, facts, guidance, None)
+}
+
+pub fn evaluate_bound(
+    id: &str,
+    implementation: &str,
+    setting: &RuleSetting,
+    snapshot: &Snapshot,
+    facts: &crate::rule_engine::evaluation_facts::BorrowedRuleFacts<'_>,
+    guidance: Option<&crate::domain::rule_guidance::Diagnostic>,
+    architecture: Option<&crate::rule_engine::evaluation_facts::ArchitectureFacts>,
+) -> CheckResult {
     let (projects, provenance) = (facts.projects, facts.provenance);
     let mut result = crate::adapters::diagnostic_budget::BuiltinResult::new(CheckResult::pending(
         id,
@@ -117,6 +129,29 @@ pub fn evaluate_borrowed(
                 .insert("git_trailers".into(), git.evidence().clone());
         }
         match implementation {
+            "dependency-graph" => {
+                let architecture =
+                    architecture.context("dependency-graph requires an architecture inventory")?;
+                let params =
+                    crate::domain::rule_parameters::DependencyGraphParameters::from_parameters(
+                        &setting.parameters,
+                    )?;
+                params.validate_elements(
+                    architecture
+                        .model
+                        .inventory()
+                        .elements
+                        .iter()
+                        .map(|e| e.id.as_str()),
+                )?;
+                crate::builtin_rules::dependency_graph::evaluate(
+                    &mut result,
+                    snapshot,
+                    &architecture.model,
+                    architecture.changed_policy_path(snapshot, id),
+                    &params,
+                )
+            }
             "artifact-hygiene" => {
                 crate::builtin_rules::artifact_hygiene::evaluate(&mut result, setting, snapshot)
             }
@@ -181,9 +216,15 @@ pub fn evaluate_borrowed(
     })()
     .and_then(|()| result.check_deadline());
     match evaluation {
+        Ok(()) if result.execution.status == ExecutionStatus::Blocked => {}
         Ok(()) if result.verdict != Some(Verdict::Skipped) => result.complete(),
         Ok(()) => {}
-        Err(error) => result.block(ExecutionStatus::Blocked, error.to_string()),
+        Err(error) => {
+            if implementation == "dependency-graph" {
+                result.diagnostics.clear();
+            }
+            result.block(ExecutionStatus::Blocked, error.to_string());
+        }
     }
     result.finish()
 }

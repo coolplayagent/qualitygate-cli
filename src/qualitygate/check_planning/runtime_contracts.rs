@@ -26,6 +26,7 @@ pub const CAPABILITIES: &[&str] = &[
     "reports.pyright.v1",
     "reports.project-diagnostics.v1",
     "architecture.coverage.v1",
+    "architecture.dependency-graph.v1",
     "constraints.coverage.v1",
     "rules.operators.v2",
     "rules.operators.v3",

@@ -231,6 +231,9 @@ const LIFECYCLE_SUPPLEMENTS: &[&str] = &[
         "../../../knowledge/best-practices/engineering-standards/lifecycle-rule-matrix-typescript.yaml"
     ),
     include_str!(
+        "../../../knowledge/best-practices/engineering-standards/lifecycle-rule-matrix-architecture.yaml"
+    ),
+    include_str!(
         "../../../knowledge/best-practices/engineering-standards/lifecycle-rule-matrix-artifacts.yaml"
     ),
 ];

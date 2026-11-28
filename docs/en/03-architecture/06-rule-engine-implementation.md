@@ -267,6 +267,16 @@ satisfy a declaration. `ai_only` additionally requires verified external Agent
 provenance; trailer mode requires commit-to-entity association. The result proves
 the declaration binding, not the truth of the declaration or code correctness.
 
+### `dependency-graph`
+
+Policy loading supplies the compiled inventory to both architecture checks, including
+frozen replay. The graph adapter indexes target source files, resolves imports against
+the same snapshot, then projects them onto element IDs. It enumerates simple cycles in
+strongly connected components and retains source/range evidence on each directed edge.
+Output publication is atomic under graph budgets; delivery attribution is applied using
+a changed import or the selected local policy declaration. See the [configuration and
+language limits](../02-reference/02-rules.md#architecture-dependency-graph).
+
 ### `import-boundary`
 
 The evaluator classifies parsed import nodes whose ranges intersect added lines.

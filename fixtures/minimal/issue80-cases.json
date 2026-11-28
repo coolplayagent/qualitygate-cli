@@ -1,0 +1,40 @@
+[
+  {
+    "id": "issue80-explicit-use-minimal",
+    "rule": "dependency-graph",
+    "description": "A declared use permits the observed local import.",
+    "input": {
+      "kind": "rule",
+      "architecture": {
+        "path": "architecture.yaml",
+        "source_paths": [
+          "src/**"
+        ]
+      },
+      "files": {
+        "architecture.yaml": "schema_version: 1\nelements:\n  - {id: A, kind: module, paths: [src/A.ts]}\n  - {id: B, kind: module, paths: [src/B.ts]}\nedges:\n  - {from: A, to: B, kind: uses}\n",
+        "src/A.ts": "import './B';\n",
+        "src/B.ts": "export const b = 1;\n"
+      }
+    }
+  },
+  {
+    "id": "issue80-undeclared-use-minimal",
+    "rule": "dependency-graph",
+    "description": "Removing permission exposes the observed A to B import.",
+    "input": {
+      "kind": "rule",
+      "architecture": {
+        "path": "architecture.yaml",
+        "source_paths": [
+          "src/**"
+        ]
+      },
+      "files": {
+        "architecture.yaml": "schema_version: 1\nelements:\n  - {id: A, kind: module, paths: [src/A.ts]}\n  - {id: B, kind: module, paths: [src/B.ts]}\n",
+        "src/A.ts": "import './B';\n",
+        "src/B.ts": "export const b = 1;\n"
+      }
+    }
+  }
+]
