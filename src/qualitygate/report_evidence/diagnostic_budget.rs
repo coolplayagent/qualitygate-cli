@@ -10,7 +10,8 @@ use std::{
     time::Instant,
 };
 
-pub(crate) struct Budget {
+/// Capacity shared by producers of bounded check diagnostics.
+pub struct Budget {
     count: usize,
     bytes: usize,
     max_count: usize,
@@ -52,7 +53,7 @@ impl Budget {
         Ok(())
     }
 
-    pub(crate) fn push(&mut self, result: &mut CheckResult, diagnostic: Diagnostic) -> Result<()> {
+    pub fn push(&mut self, result: &mut CheckResult, diagnostic: Diagnostic) -> Result<()> {
         if let Err(error) = self.charge(&diagnostic) {
             self.incomplete(result, "rule_evaluation");
             return Err(error);

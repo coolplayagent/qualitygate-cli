@@ -39,6 +39,10 @@ pub async fn render_failure(
         if let Some(diagnostic) = error.downcast_ref::<crate::domain::runtime::ConfigurationError>()
         {
             report["diagnostics"] = serde_json::json!([diagnostic]);
+        } else if let Some(errors) =
+            error.downcast_ref::<crate::architecture_model::model::ValidationErrors>()
+        {
+            report["diagnostics"] = serde_json::json!(&errors.diagnostics);
         }
         return report.to_string();
     }

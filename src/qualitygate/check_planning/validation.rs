@@ -9,6 +9,13 @@ pub(crate) fn validate(config: &Config) -> Result<()> {
 }
 
 pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
+    if let Some(settings) = &config.architecture {
+        let id = crate::architecture_model::model::CHECK_ID;
+        if config.rules.contains_key(id) || config.checks.iter().any(|check| check.id == id) {
+            bail!("Check ID {id} is reserved for configured architecture coverage");
+        }
+        crate::architecture_model::inventory::validate_settings(settings)?;
+    }
     crate::config::constraint_inventory::validate(config)?;
     crate::config::agent_contract::validate(config)?;
     crate::check_planning::runtime_validation::validate(&config.requires)?;

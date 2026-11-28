@@ -20,6 +20,11 @@ pub mod agent_runtime {
     pub use qualitygate_interfaces::agent_runtime::agent_run;
 }
 
+pub mod architecture_model {
+    pub use qualitygate_config::architecture_model::inventory;
+    pub use qualitygate_domain::architecture_model::model;
+}
+
 pub mod check_planning {
     pub use qualitygate_config::check_planning::{snapshot_inputs, trigger_selection};
     pub use qualitygate_domain::check_planning::selection_contracts;

@@ -57,7 +57,7 @@ async fn unsigned_or_rejected_candidate_cannot_become_active() {
 #[tokio::test]
 async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current_state() {
     let (root, external, options) =
-        crate::policy_lifecycle::validation_workflow::tests::fixture().await;
+        crate::policy_lifecycle::validation_workflow::tests::fixture_with_inventory(true).await;
     let id = options.candidate_id.clone();
     let baseline = options.baseline.clone();
     let trust_path = options.trust_store.clone();
@@ -111,6 +111,7 @@ async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current
     )
     .unwrap();
     assert_eq!(plan.evidence.trust, "signed_active_policy");
+    assert_eq!(plan.architecture.unwrap().matching("example.txt"), ["core"]);
     options.policy_ref = Some("other-policy".into());
     assert!(
         crate::policy_lifecycle::active_authentication::prepare_plan(
@@ -131,6 +132,16 @@ async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current
         .is_err()
     );
     let current_options = crate::application::test_support::options(root.path());
+    let mismatch = crate::application::check(current_options.clone())
+        .await
+        .unwrap();
+    assert!(!mismatch.gate.complete);
+    assert_eq!(mismatch.policy.changes, ["architecture.yaml"]);
+    let model_bytes = Store::open(root.path())
+        .unwrap()
+        .blob(&active.active.version.files["architecture.yaml"].digest)
+        .unwrap();
+    std::fs::write(root.path().join("architecture.yaml"), &model_bytes).unwrap();
     let projection =
         crate::application::agent_contract::project(current_options.clone(), "implementer".into())
             .await
@@ -164,6 +175,13 @@ async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current
     task_options.task = Some("tasks/unit.yaml".into());
     let (resolved, catalog) = scoped.frozen.resolve(&scoped.config).unwrap();
     let mut input = crate::application::test_support::snapshot(root.path());
+    input.files.insert(
+        "architecture.yaml".into(),
+        crate::snapshot::File {
+            bytes: model_bytes,
+            executable: false,
+        },
+    );
     input.scope_evidence.exclude = resolved.exclude.clone();
     input.scope_evidence.resource_exclusions.policy = resolved.unstructured_documents.clone();
     input.scope_evidence.resource_exclusions.protected_paths =

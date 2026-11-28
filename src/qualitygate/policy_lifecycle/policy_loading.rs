@@ -1,4 +1,5 @@
 use crate::{
+    architecture_model::inventory::Compiled,
     check_planning::{check_request::CheckOptions, snapshot_inputs},
     config::{self, Plan, Source, catalog::Catalog},
     domain::{PolicyEvidence, PolicyInputError},
@@ -10,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(crate) struct Loaded {
+    pub architecture: Option<Compiled>,
     pub catalog: Catalog,
     pub evidence: PolicyEvidence,
     pub plan: Plan,
@@ -85,6 +87,16 @@ async fn load_inner(
         let task = task_file
             .map(|file| config::parse_task(&file.bytes))
             .transpose()?;
+        let architecture = config
+            .architecture
+            .as_ref()
+            .map(|settings| {
+                let file = selected
+                    .get(&settings.path)
+                    .ok_or_else(|| settings.missing())?;
+                Compiled::load(settings, &file.bytes)
+            })
+            .transpose()?;
         let plan = Plan::build(&config, task.as_ref(), &options.profile)?;
         let mut changes = BTreeSet::new();
         if trusted.is_some() && validate_inputs {
@@ -104,6 +116,9 @@ async fn load_inner(
                 changes.insert(task.clone());
             }
             let mut builder = globset::GlobSetBuilder::new();
+            if let Some(settings) = &config.architecture {
+                builder.add(globset::Glob::new(&globset::escape(&settings.path))?);
+            }
             for asset in &config.verification_assets {
                 builder.add(globset::Glob::new(asset)?);
             }
@@ -139,7 +154,11 @@ async fn load_inner(
                 .clone()
                 .unwrap_or_else(|| options.config.clone()),
             config_digest: snapshot::digest(&file.bytes),
-            rules_digest: config::policy_promotion::rules_digest(&config, &catalog)?,
+            rules_digest: config::policy_promotion::bound_rules_digest(
+                &config,
+                &catalog,
+                architecture.as_ref(),
+            )?,
             task_contract_digest: task_file.map(|file| snapshot::digest(&file.bytes)),
             task_contract_source: options.task.clone(),
             trust: if trusted.is_some() {
@@ -152,6 +171,7 @@ async fn load_inner(
         };
         Ok((
             Loaded {
+                architecture,
                 constraint_bindings: config::constraint_inventory::bindings(&config, &catalog)?,
                 agent_bindings: config::agent_contract::bindings(&config, &catalog)?,
                 protected_paths,

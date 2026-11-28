@@ -20,8 +20,24 @@ pub fn rules_digest(
     config: &crate::config::Config,
     catalog: &crate::config::catalog::Catalog,
 ) -> Result<String> {
+    bound_rules_digest(config, catalog, None)
+}
+
+pub fn bound_rules_digest(
+    config: &crate::config::Config,
+    catalog: &crate::config::catalog::Catalog,
+    architecture: Option<&crate::architecture_model::inventory::Compiled>,
+) -> Result<String> {
     let mut subject = json!({"settings":config.rules,"definitions":catalog,
         "source_reviews":config.source_reviews,"engine_version":env!("CARGO_PKG_VERSION")});
+    match (&config.architecture, architecture) {
+        (Some(settings), Some(model)) => {
+            subject["architecture"] =
+                json!({"settings": settings, "inventory_digest": model.digest()});
+        }
+        (None, None) => {}
+        _ => bail!("Policy digest requires the selected architecture inventory and its settings"),
+    }
     if !config.constraints.is_empty() {
         subject["constraints"] = serde_json::to_value(&config.constraints)?;
     }
@@ -115,6 +131,20 @@ pub fn complete_evaluation(
     }
     let (baseline_config, baseline_catalog) = baseline_catalog.resolve(&baseline_config)?;
     let (candidate_config, candidate_catalog) = candidate_catalog.resolve(&candidate_config)?;
+    let baseline_architecture =
+        policy_candidates::load_architecture(store, &baseline, &baseline_config)?;
+    let baseline_rules = bound_rules_digest(
+        &baseline_config,
+        &baseline_catalog,
+        baseline_architecture.as_ref(),
+    )?;
+    let candidate_architecture =
+        policy_candidates::load_architecture(store, &proposed, &candidate_config)?;
+    let candidate_rules = bound_rules_digest(
+        &candidate_config,
+        &candidate_catalog,
+        candidate_architecture.as_ref(),
+    )?;
     let mut seen = BTreeSet::new();
     for case in &mut run.cases {
         if !seen.insert(case.id.clone()) {
@@ -134,20 +164,20 @@ pub fn complete_evaluation(
             bail!("Evaluation case changed its pinned snapshot or task");
         }
         let mut producers = Vec::new();
-        for (observation, policy, reference, config, catalog) in [
+        for (observation, policy, reference, config, expected_rules) in [
             (
                 &mut case.baseline,
                 &baseline,
                 &run.baseline_policy,
                 &baseline_config,
-                &baseline_catalog,
+                &baseline_rules,
             ),
             (
                 &mut case.candidate,
                 &proposed,
                 &run.candidate_policy,
                 &candidate_config,
-                &candidate_catalog,
+                &candidate_rules,
             ),
         ] {
             let report_ref = observation
@@ -162,7 +192,7 @@ pub fn complete_evaluation(
             let plan = crate::config::Plan::build(config, Some(&expected.task), "full")?;
             let gate = crate::domain::evaluate(&report.checks, &plan.required, &[]);
             if report.profile != "full"
-                || report.policy.rules_digest != rules_digest(config, catalog)?
+                || &report.policy.rules_digest != expected_rules
                 || report.plan.execution_order != plan.order
                 || report.plan.required_checks != plan.required
                 || report.plan.task_id != plan.task_id

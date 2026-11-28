@@ -37,7 +37,7 @@ different role access to I/O.
 | Collect and present evidence | `tool_evidence`, `tool_bridge`, `report_evidence` | Normalize tool facts, bridge external tools, and construct diagnostics and verification reports. |
 | Produce repair feedback | `repair_feedback` | Projects actionable feedback from the verification report. |
 | Export verified delivery | `delivery_export`, `snapshot::delivery` | Runs a full unfiltered check and archives the same snapshot when the gate passes with complete evidence. `snapshot::delivery` writes the archive. |
-| Govern policy and constraints | `policy_lifecycle`, `constraint_coverage` | Validate, activate, promote, and roll back policy versions. Bind constraint clauses to execution evidence. |
+| Govern policy and constraints | `policy_lifecycle`, `constraint_coverage`, `architecture_model` | Bind repository paths to declared architecture elements. Validate, activate, promote, and roll back policy versions. Bind constraint clauses to execution evidence. |
 | Review and accept | `external_acceptance`, `pilot_acceptance`, `judgment_review` | Authenticate attestations and manual evidence, validate pilot records, and obtain advisory judgments. |
 | Verify behavior | `compatibility_verification`, `test_effectiveness`, `selfcheck` | Run producer–consumer comparisons, test counterexamples against current and prior code, and check the bundled evaluator corpus. |
 | Operate the CLI and Agent | `cli_dispatch`, `agent_runtime` | Parse and dispatch CLI commands. Project Agent obligations and run the bounded host. |

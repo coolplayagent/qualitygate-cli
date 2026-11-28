@@ -23,6 +23,7 @@ pub const CAPABILITIES: &[&str] = &[
     "reports.pmd-suppressed.v1",
     "reports.pyright.v1",
     "reports.project-diagnostics.v1",
+    "architecture.coverage.v1",
     "constraints.coverage.v1",
     "rules.operators.v2",
     "rules.operators.v3",

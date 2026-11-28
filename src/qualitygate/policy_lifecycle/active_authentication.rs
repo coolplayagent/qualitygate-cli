@@ -141,6 +141,8 @@ fn prepare_inner(
         );
     }
     let store = Store::open(&options.root)?;
+    let architecture =
+        config::policy_candidates::load_architecture(&store, &active.version, &config)?;
     let task_bytes = options
         .task
         .as_ref()
@@ -175,7 +177,11 @@ fn prepare_inner(
         config_digest: active.version.files[&active.version.config_path]
             .digest
             .clone(),
-        rules_digest: config::policy_promotion::rules_digest(&config, &catalog)?,
+        rules_digest: config::policy_promotion::bound_rules_digest(
+            &config,
+            &catalog,
+            architecture.as_ref(),
+        )?,
         task_contract_digest: task_bytes.as_deref().map(crate::snapshot::digest),
         task_contract_source: options.task.clone(),
         trust: "signed_active_policy".into(),
@@ -183,6 +189,7 @@ fn prepare_inner(
         source_reviews: config::source_reviews::evidence(&config, &catalog)?,
     };
     Ok(crate::policy_lifecycle::policy_loading::Loaded {
+        architecture,
         constraint_bindings: config::constraint_inventory::bindings(&config, &catalog)?,
         agent_bindings: config::agent_contract::bindings(&config, &catalog)?,
         protected_paths: snapshot_inputs::resolved(

@@ -7,6 +7,7 @@ fn loaded(obligations: Vec<Obligation>) -> policy::Loaded {
         .map(|o| (o.id.clone(), "binding".into()))
         .collect();
     policy::Loaded {
+        architecture: None,
         catalog: config::catalog::Catalog {
             entries: Default::default(),
         },

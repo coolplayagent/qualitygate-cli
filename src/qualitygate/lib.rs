@@ -3,6 +3,7 @@
 pub mod adapters;
 pub mod agent_runtime;
 pub mod application;
+pub mod architecture_model;
 pub(crate) mod builtin_rules;
 pub(crate) mod check_inputs;
 pub mod check_planning;

@@ -60,6 +60,13 @@ pub mod compatibility_verification {
     pub mod compatibility_spec;
 }
 
+#[path = "../../src/qualitygate/architecture_model"]
+pub mod architecture_model {
+    #[path = "inventory.rs"]
+    pub mod inventory;
+    pub use qualitygate_domain::architecture_model::model;
+}
+
 #[path = "../../src/qualitygate/constraint_coverage"]
 pub mod constraint_coverage {
     #[path = "constraint_inventory.rs"]

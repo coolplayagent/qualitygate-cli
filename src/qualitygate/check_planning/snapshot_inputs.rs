@@ -21,6 +21,9 @@ pub fn protected_paths(config: &Config, configuration: &str, task: Option<&str>)
             .map(|provenance| globset::escape(&provenance.evidence_file)),
     );
     paths.push(globset::escape(configuration));
+    if let Some(settings) = &config.architecture {
+        paths.push(globset::escape(&settings.path));
+    }
     paths.extend(task.map(globset::escape));
     paths.extend(
         config

@@ -35,9 +35,20 @@ pub async fn invalid_request(profile: String, probe_tools: bool, message: &str) 
 pub async fn run(mut options: CheckOptions, probe_tools: bool) -> Report {
     let mut report = Report::new(options.profile.clone(), probe_tools);
     if let Err(error) = run_inner(&mut options, &mut report).await {
-        report
-            .diagnostics
-            .push(diagnostic("preflight.incomplete", &error, Vec::new()));
+        if let Some(errors) =
+            error.downcast_ref::<crate::architecture_model::model::ValidationErrors>()
+        {
+            report.diagnostics.extend(
+                errors
+                    .diagnostics
+                    .iter()
+                    .map(|e| config_diagnostic(e, Vec::new())),
+            );
+        } else {
+            report
+                .diagnostics
+                .push(diagnostic("preflight.incomplete", &error, Vec::new()));
+        }
         if error.downcast_ref::<PolicyInputError>().is_some()
             || error.downcast_ref::<ConfigurationError>().is_some()
         {
@@ -74,7 +85,10 @@ pub async fn run(mut options: CheckOptions, probe_tools: bool) -> Report {
                     .any(|probe| probe.attempted && item.operation == format!("tool:{}", probe.id))
         })
     });
-    report.complete = report.diagnostics.is_empty();
+    report
+        .diagnostics
+        .sort_by_key(|item| item.severity == DiagnosticSeverity::Advisory);
+    report.complete = !report.has_errors();
     remediation(&mut report);
     let (action, command, message) = if report.complete {
         (
@@ -118,6 +132,15 @@ async fn run_inner(options: &mut CheckOptions, report: &mut Report) -> Result<()
     let root = options.root.clone();
     options.root = tokio::task::spawn_blocking(move || root.canonicalize()).await??;
     let (initial, active) = doctor_plan::bootstrap(options).await?;
+    if initial.architecture.is_none() {
+        let mut advisory = Diagnostic::new(
+            "architecture.model_missing",
+            "No architecture inventory is configured; changed files are not checked for element ownership.",
+            Vec::new(),
+        );
+        advisory.severity = DiagnosticSeverity::Advisory;
+        report.diagnostics.push(advisory);
+    }
     report.policy = Some(initial.evidence.clone());
     report.planned_checks = initial.plan.order.clone();
     report.pending_delivery_checks = initial.plan.pending_delivery.clone();
@@ -175,7 +198,7 @@ async fn run_inner(options: &mut CheckOptions, report: &mut Report) -> Result<()
             message: "Default document/media exclusions are not read, verified or available to commands. Restore dependencies with unstructured_documents.retain or disable defaults with enabled: false; restored inputs still obey acquisition budgets.".into(),
         });
     }
-    if !report.diagnostics.is_empty() {
+    if report.has_errors() {
         return Ok(());
     }
     let snapshot = Arc::new(
@@ -213,7 +236,7 @@ async fn run_inner(options: &mut CheckOptions, report: &mut Report) -> Result<()
             loaded.plan.order.clone(),
         ));
     }
-    if report.diagnostics.is_empty() {
+    if !report.has_errors() {
         let selections =
             command_applicability::select(&loaded.plan, &snapshot, &loaded.protected_paths, false)
                 .await?;
@@ -237,7 +260,7 @@ async fn run_inner(options: &mut CheckOptions, report: &mut Report) -> Result<()
             let guard =
                 snapshot::InputGuard::for_snapshot(workspace.path(), Arc::clone(&snapshot)).await?;
             doctor_context::inspect(&applicable_plan, workspace.path(), &snapshot, report).await;
-            if report.probe_tools && report.diagnostics.is_empty() {
+            if report.probe_tools && !report.has_errors() {
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(PROBE_SECONDS),
                     doctor_context::probe(
@@ -412,14 +435,7 @@ fn remediation(report: &mut Report) {
 
 pub(crate) fn diagnostic(code: &str, error: &anyhow::Error, checks: Vec<String>) -> Diagnostic {
     if let Some(error) = error.downcast_ref::<ConfigurationError>() {
-        Diagnostic {
-            code: error.code.clone(),
-            message: error.message.clone(),
-            checks,
-            field: error.field.clone(),
-            line: error.line,
-            column: error.column,
-        }
+        config_diagnostic(error, checks)
     } else {
         Diagnostic::new(
             if error.downcast_ref::<PolicyInputError>().is_some() {
@@ -430,6 +446,18 @@ pub(crate) fn diagnostic(code: &str, error: &anyhow::Error, checks: Vec<String>)
             format!("{error:#}"),
             checks,
         )
+    }
+}
+
+fn config_diagnostic(error: &ConfigurationError, checks: Vec<String>) -> Diagnostic {
+    Diagnostic {
+        severity: DiagnosticSeverity::Error,
+        code: error.code.clone(),
+        message: error.message.clone(),
+        checks,
+        field: error.field.clone(),
+        line: error.line,
+        column: error.column,
     }
 }
 

@@ -31,6 +31,14 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "architecture_model",
+        &[
+            ("coverage", "application"),
+            ("inventory", "config"),
+            ("model", "domain"),
+        ],
+    ),
+    (
         "builtin_rules",
         &[
             ("artifact_hygiene", "adapters"),

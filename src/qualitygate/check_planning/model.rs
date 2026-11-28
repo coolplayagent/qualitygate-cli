@@ -37,6 +37,8 @@ fn dot() -> String {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<crate::architecture_model::model::Settings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<crate::domain::constraint::Constraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -87,6 +89,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             schema_version: 1,
+            architecture: None,
             constraints: Vec::new(),
             agent_obligations: Vec::new(),
             requires: Default::default(),

@@ -39,7 +39,14 @@ fn summary_keeps_large_blocked_report_in_unique_temporary_directories() {
         assert_eq!(summary["scope"], "preflight");
         assert_eq!(summary["exit_code"], 2);
         assert_eq!(summary["details_truncated"], true);
-        assert_eq!(summary["counts"]["diagnostics"], 60);
+        assert_eq!(summary["counts"]["diagnostics"], 61);
+        assert!(
+            summary["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["severity"] == "error")
+        );
         assert_eq!(summary["diagnostics"].as_array().unwrap().len(), 5);
         assert!(output.stdout.len() < 5000);
         let (full, path) = saved(&summary);

@@ -1,3 +1,4 @@
+use crate::architecture_model::model as architecture;
 use crate::config::*;
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
@@ -178,6 +179,10 @@ impl Plan {
         let ordered: BTreeSet<_> = order.iter().cloned().collect();
         let mut required: Vec<_> = all_required.intersection(&ordered).cloned().collect();
         let pending_delivery = all_required.difference(&ordered).cloned().collect();
+        if config.architecture.is_some() {
+            order.push(architecture::CHECK_ID.into());
+            required.push(architecture::CHECK_ID.into());
+        }
         if !config.constraints.is_empty() {
             order.push(crate::domain::constraint::CHECK_ID.into());
             if config.constraints.iter().any(|c| c.required) {
@@ -203,6 +208,39 @@ impl Plan {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn architecture_is_a_required_synthetic_check_in_both_profiles() {
+        let yaml = br#"
+schema_version: 1
+architecture: {path: architecture.yaml, source_paths: ['src/**'], require_mapping: false}
+checks:
+  - {id: verify, argv: [git, --version]}
+constraints:
+  - schema_version: 1
+    id: architecture-review
+    version: 1
+    statement: Review the design
+    required: false
+    source: {document: GUIDE.md, section: Architecture, content_hash: 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}
+    realization: {kind: unsupported, reason: manual review, evidence_owner: reviewer}
+"#;
+        let config = crate::config::parse(yaml).unwrap();
+        for profile in ["quick", "full"] {
+            let plan = Plan::build(&config, None, profile).unwrap();
+            assert!(plan.order.ends_with(&[
+                architecture::CHECK_ID.into(),
+                crate::domain::constraint::CHECK_ID.into(),
+            ]));
+            assert!(plan.required.iter().any(|id| id == architecture::CHECK_ID));
+            assert!(
+                !plan
+                    .pending_delivery
+                    .iter()
+                    .any(|id| id == architecture::CHECK_ID)
+            );
+        }
+    }
 
     #[test]
     fn reusable_planning_validates_task_contracts_without_requiring_yaml_loading() {

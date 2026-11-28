@@ -17,6 +17,7 @@ pub(crate) fn render(
         .take(DETAIL_LIMIT)
         .map(|item| {
             json!({
+                "severity": item.severity,
                 "code": brief(&item.code, &mut truncated),
                 "message": brief(&item.message, &mut truncated),
                 "field": item.field.as_ref().map(|field| brief(field, &mut truncated)),

@@ -19,6 +19,38 @@ qualitygate doctor --worktree --profile full --format json
 `capabilities` 只读；默认 `doctor` 不运行项目命令，`doctor --probe-tools` 会执行声明的工具探针。
 诊断、兼容性和初始化行为见[运行时与预检](06-runtime-and-preflight.md)。
 
+## 变更文件的架构归属
+
+在 `qualitygate.yaml` 中声明可选配置，即可在 quick 和 full 计划中启用必需检查 `architecture-coverage`。
+
+```yaml
+architecture:
+  path: architecture.yaml
+  source_paths: ["src/**"]
+  require_mapping: true
+```
+
+清单只定义一次元素，接口和边通过元素 ID 引用它们。
+
+```yaml
+schema_version: 1
+elements:
+  - {id: billing, kind: module, paths: ["src/billing/**"]}
+  - {id: ledger, kind: module, paths: ["src/ledger/**"]}
+interfaces:
+  - {id: balances, direction: provided, element: ledger}
+edges:
+  - {from: billing, to: ledger, kind: uses}
+```
+
+清单允许 1–256 个元素、最多 1024 条边、最多 1 MiB YAML。接口方向为 `provided` 或 `required`。路径和 glob 以仓库根目录为基准，使用 `**` 跨越目录层级。清单字节来自所选策略快照或冻结策略包。
+
+`doctor --format json` 会一起报告独立的清单错误，`field` 指向出错的 ID。未配置清单时只产生 `architecture.model_missing` 建议。配置了无效清单时，`check` 在执行检查前返回 2。
+
+`check` 对范围内的变更路径按元素 ID 去重。默认 `require_mapping: true`，缺少归属时返回 1，证据包含 `code: unmapped_element`、`path` 和 `matched_elements: []`。设为 false 时允许缺少归属。多个元素同时命中始终返回 2。重命名检查新路径，删除检查旧路径，`--path` 限定反馈范围。范围内零变更时检查成功。只改清单或缩小范围不会重新检查未变更的源码。
+
+检查结果中的 `metadata.architecture.elements` 和 `.interfaces` 分别给出元素数和接口数。未配置模型时计划和结果中省略该检查，消费者按零读取计数。运行时能力标识为 `architecture.coverage.v1`。
+
 ## 规则发现与编写
 
 ```bash

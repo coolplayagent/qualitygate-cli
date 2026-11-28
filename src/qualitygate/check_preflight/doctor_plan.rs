@@ -17,6 +17,9 @@ pub(crate) async fn bootstrap(
     let mut bootstrap = options.clone();
     let mut include = vec![globset::escape(&options.config)];
     include.extend(options.task.as_deref().map(globset::escape));
+    if let Some(settings) = &configuration.architecture {
+        include.push(globset::escape(&settings.path));
+    }
     if let Some(directory) = config::catalog::project_rules_directory(&configuration) {
         include.push(format!("{}/**", globset::escape(directory)));
     }

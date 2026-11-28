@@ -215,6 +215,13 @@ pub fn create_from_snapshot<'a>(
     )?;
     inventory.selected(&config).resolve(&config)?;
     let mut names = BTreeSet::from([config_path.to_owned()]);
+    if let Some(settings) = &config.architecture {
+        let (bytes, _) = files
+            .get(settings.path.as_str())
+            .ok_or_else(|| settings.missing())?;
+        crate::architecture_model::inventory::Compiled::load(settings, bytes)?;
+        names.insert(settings.path.clone());
+    }
     let mut builder = globset::GlobSetBuilder::new();
     for pattern in &config.verification_assets {
         builder.add(globset::Glob::new(pattern)?);
@@ -368,6 +375,26 @@ pub fn load_version(
             .unwrap_or_else(|| crate::config::catalog::PROJECT_RULES_DIR.into()),
     )?;
     Ok((version, config, catalog))
+}
+
+/// Read the declared model from the authenticated package's content-addressed blobs.
+pub fn load_architecture(
+    store: &Store,
+    version: &PolicyVersion,
+    config: &Config,
+) -> Result<Option<crate::architecture_model::inventory::Compiled>> {
+    config
+        .architecture
+        .as_ref()
+        .map(|settings| {
+            let file = version
+                .files
+                .get(&settings.path)
+                .ok_or_else(|| settings.missing())?;
+            let bytes = store.blob(&file.digest)?;
+            crate::architecture_model::inventory::Compiled::load(settings, &bytes)
+        })
+        .transpose()
 }
 
 pub fn candidate(store: &Store, id: &str) -> Result<(String, PolicyRevision)> {

@@ -32,7 +32,7 @@ Rust crate 使用显式顶层 owner 和无环依赖图。crate root 只声明 ow
 | 收集与呈现证据 | `tool_evidence`、`tool_bridge`、`report_evidence` | 归一化工具事实、桥接外部工具，构造诊断和验证报告。 |
 | 生成修复反馈 | `repair_feedback` | 从验证报告提取可执行的修复反馈。 |
 | 导出已验证的交付物 | `delivery_export`、`snapshot::delivery` | 运行完整且无路径过滤的检查，门禁通过且证据完整时归档同一快照。`snapshot::delivery` 负责写入归档。 |
-| 治理策略与约束 | `policy_lifecycle`、`constraint_coverage` | 验证、激活、提升和回滚策略版本，将约束条款绑定到执行证据。 |
+| 治理策略与约束 | `policy_lifecycle`、`constraint_coverage`、`architecture_model` | 将仓库路径映射到已声明的架构元素。验证、激活、提升和回滚策略版本，将约束条款绑定到执行证据。 |
 | 审查与验收 | `external_acceptance`、`pilot_acceptance`、`judgment_review` | 认证证明和人工证据，验证试点记录，获取咨询判断。 |
 | 验证行为 | `compatibility_verification`、`test_effectiveness`、`selfcheck` | 对照生产者与消费者，验证当前及先前代码上的测试反例，检查内置评估器语料。 |
 | 运行 CLI 与 Agent | `cli_dispatch`、`agent_runtime` | 解析和分派 CLI 命令，投影 Agent 义务并运行有界宿主。 |
