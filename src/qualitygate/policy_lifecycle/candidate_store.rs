@@ -43,6 +43,8 @@ impl FrozenCatalog {
     }
 }
 
+pub const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
+
 /// Arguments shared by creation from a Git snapshot and from an archived version.
 pub struct Proposal {
     pub actor: Actor,
@@ -175,120 +177,193 @@ pub fn create_from_snapshot<'a>(
         .context("Parent snapshot is missing the policy configuration")?
         .0;
     let config = crate::config::parse(bytes)?;
-    let builtins = Catalog::load(
-        &Config {
-            rulesets: crate::config::RULESETS
-                .iter()
-                .map(|name| (*name).into())
-                .collect(),
-            ..Config::default()
-        },
-        std::iter::empty(),
+    let package = PackageInputs::resolve(
+        config_path,
+        config,
+        files.iter().map(|(path, (bytes, _))| (*path, *bytes)),
+        files.keys().copied(),
     )?;
-    let directory = config
+    package.create(root, commit, &files, proposal)
+}
+
+fn project_directory(config: &Config) -> &str {
+    config
         .custom_rules
         .as_deref()
-        .unwrap_or(crate::config::catalog::PROJECT_RULES_DIR);
-    let project_config = Config {
-        custom_rules: Some(directory.into()),
-        ..Config::default()
-    };
-    let has_projects = files.keys().any(|name| {
-        name.starts_with(&format!("{directory}/"))
-            && (name.ends_with(".yaml") || name.ends_with(".yml"))
-    });
-    let projects = if has_projects || config.custom_rules.is_some() {
-        crate::config::project_inventory::parse(
-            &project_config,
-            files.iter().map(|(name, (bytes, _))| (*name, *bytes)),
-            crate::config::parallel::jobs(),
-        )?
-    } else {
-        BTreeMap::new()
-    };
-    let frozen = FrozenCatalog { builtins, projects };
-    let inventory = Inventory::from_catalogs(
-        Some(config.clone()),
-        frozen.builtins.clone(),
-        frozen.projects.clone(),
-        directory.into(),
-    )?;
-    inventory.selected(&config).resolve(&config)?;
-    let mut names = BTreeSet::from([config_path.to_owned()]);
-    let mut builder = globset::GlobSetBuilder::new();
-    for pattern in &config.verification_assets {
-        builder.add(globset::Glob::new(pattern)?);
-    }
-    builder.add(globset::Glob::new(&format!("{directory}/**"))?);
-    let matcher = builder.build()?;
-    names.extend(
-        files
-            .keys()
-            .filter(|name| matcher.is_match(name))
-            .map(|name| (*name).to_owned()),
+        .unwrap_or(crate::config::catalog::PROJECT_RULES_DIR)
+}
+
+/// A package retains definitions even for project rules that are not currently enabled.
+pub fn project_definitions<'a>(
+    config: &Config,
+    paths: impl Iterator<Item = &'a str>,
+) -> Result<Vec<&'a str>> {
+    let limit = crate::config::project_inventory::MAX_DEFINITIONS;
+    let prefix = format!("{}/", project_directory(config));
+    let definitions: Vec<_> = paths
+        .filter(|path| {
+            path.starts_with(&prefix) && (path.ends_with(".yaml") || path.ends_with(".yml"))
+        })
+        .take(limit + 1)
+        .collect();
+    anyhow::ensure!(
+        definitions.len() <= limit,
+        "Custom rule package exceeds 256 files or 1 MiB"
     );
-    names.extend(
-        config
-            .rules
-            .values()
-            .filter_map(|rule| rule.source.as_ref())
-            .map(|source| source.document.clone()),
-    );
-    names.extend(
-        frozen
-            .projects
-            .values()
-            .filter_map(|entry| entry.custom.as_ref())
-            .map(|rule| rule.source.document.clone()),
-    );
-    names.extend(config.constraints.iter().map(|c| c.source.document.clone()));
-    names.extend(
-        config
-            .agent_obligations
-            .iter()
-            .map(|o| o.source.document.clone()),
-    );
-    if names.len() > 4096 {
-        bail!("Policy package exceeds 4096 files");
-    }
-    let total: usize = names
-        .iter()
-        .map(|name| files.get(name.as_str()).map_or(0, |(bytes, _)| bytes.len()))
-        .sum();
-    if total > 32 * 1024 * 1024 {
-        bail!("Policy package exceeds 32 MiB");
-    }
-    Store::transaction(root, |store| {
-        let mut published = BTreeMap::new();
-        for name in names {
-            if crate::paths::relative(Path::new(&name))? != name {
-                bail!("Non-normalized policy package path");
-            }
-            let (bytes, executable) = files
-                .get(name.as_str())
-                .with_context(|| format!("Policy input is missing: {name}"))?;
-            published.insert(
-                name,
-                PolicyFile {
-                    digest: store.put_blob(bytes)?,
-                    executable: *executable,
-                },
-            );
-        }
-        let catalog_digest = store.put_record("catalog", &frozen)?;
-        let version = PolicyVersion {
-            schema_version: 1,
-            config_path: config_path.into(),
-            files: published,
-            catalog_digest,
-            source_commit: commit.into(),
+    Ok(definitions)
+}
+
+pub struct PackageInputs {
+    config_path: String,
+    config: Config,
+    frozen: FrozenCatalog,
+    names: BTreeSet<String>,
+}
+
+impl PackageInputs {
+    pub fn resolve<'a, 'b>(
+        config_path: &str,
+        config: Config,
+        project_files: impl Iterator<Item = (&'a str, &'a [u8])> + Clone,
+        available: impl Iterator<Item = &'b str>,
+    ) -> Result<Self> {
+        let builtins = Catalog::load(
+            &Config {
+                rulesets: crate::config::RULESETS
+                    .iter()
+                    .map(|name| (*name).into())
+                    .collect(),
+                ..Config::default()
+            },
+            std::iter::empty(),
+        )?;
+        let directory = project_directory(&config);
+        let project_config = Config {
+            custom_rules: Some(directory.into()),
+            ..Config::default()
         };
-        let parent = store.put_record("policy", &version)?;
-        if !store.index.policies.contains(&parent) {
-            store.index.policies.push(parent.clone());
+        let definitions =
+            project_definitions(&config, project_files.clone().map(|(path, _)| path))?;
+        let projects = if !definitions.is_empty() || config.custom_rules.is_some() {
+            crate::config::project_inventory::parse(
+                &project_config,
+                project_files,
+                crate::config::parallel::jobs(),
+            )?
+        } else {
+            BTreeMap::new()
+        };
+        let frozen = FrozenCatalog { builtins, projects };
+        frozen.resolve(&config)?;
+        let mut names = BTreeSet::from([config_path.to_owned()]);
+        if let Some(settings) = &config.architecture {
+            names.insert(settings.path.clone());
         }
-        create(store, &parent, &proposal)
-    })
+        let mut builder = globset::GlobSetBuilder::new();
+        for pattern in &config.verification_assets {
+            builder.add(globset::Glob::new(pattern)?);
+        }
+        builder.add(globset::Glob::new(&format!("{directory}/**"))?);
+        let matcher = builder.build()?;
+        names.extend(
+            available
+                .filter(|name| matcher.is_match(name))
+                .map(str::to_owned),
+        );
+        names.extend(
+            config
+                .rules
+                .values()
+                .filter_map(|rule| rule.source.as_ref())
+                .map(|source| source.document.clone()),
+        );
+        names.extend(
+            frozen
+                .projects
+                .values()
+                .filter_map(|entry| entry.custom.as_ref())
+                .map(|rule| rule.source.document.clone()),
+        );
+        names.extend(config.constraints.iter().map(|c| c.source.document.clone()));
+        names.extend(
+            config
+                .agent_obligations
+                .iter()
+                .map(|o| o.source.document.clone()),
+        );
+        if names.len() > 4096 {
+            bail!("Policy package exceeds 4096 files");
+        }
+        Ok(Self {
+            config_path: config_path.to_owned(),
+            config,
+            frozen,
+            names,
+        })
+    }
+
+    pub fn paths(&self) -> &BTreeSet<String> {
+        &self.names
+    }
+
+    pub fn create(
+        self,
+        root: &Path,
+        commit: &str,
+        files: &BTreeMap<&str, (&[u8], bool)>,
+        proposal: Proposal,
+    ) -> Result<Value> {
+        let Self {
+            config_path,
+            config,
+            frozen,
+            names,
+        } = self;
+        if let Some(settings) = &config.architecture {
+            let (bytes, _) = files
+                .get(settings.path.as_str())
+                .ok_or_else(|| settings.missing())?;
+            crate::architecture_model::inventory::Compiled::load(settings, bytes)?;
+        }
+        let total: usize = names
+            .iter()
+            .map(|name| files.get(name.as_str()).map_or(0, |(bytes, _)| bytes.len()))
+            .sum();
+        if total > MAX_PACKAGE_BYTES {
+            bail!("Policy package exceeds 32 MiB");
+        }
+        Store::transaction(root, |store| {
+            let mut published = BTreeMap::new();
+            for name in names {
+                if crate::paths::relative(Path::new(&name))? != name {
+                    bail!("Non-normalized policy package path");
+                }
+                let (bytes, executable) = files
+                    .get(name.as_str())
+                    .with_context(|| format!("Policy input is missing: {name}"))?;
+                published.insert(
+                    name,
+                    PolicyFile {
+                        digest: store.put_blob(bytes)?,
+                        executable: *executable,
+                    },
+                );
+            }
+            let catalog_digest = store.put_record("catalog", &frozen)?;
+            let version = PolicyVersion {
+                schema_version: 1,
+                config_path,
+                files: published,
+                catalog_digest,
+                source_commit: commit.into(),
+            };
+            let parent = store.put_record("policy", &version)?;
+            if !store.index.policies.contains(&parent) {
+                store.index.policies.push(parent.clone());
+            }
+            create(store, &parent, &proposal)
+        })
+    }
 }
 
 fn create(store: &mut Store, parent: &str, proposal: &Proposal) -> Result<Value> {
@@ -354,7 +429,7 @@ pub fn load_version(
             bail!("Invalid policy version path");
         }
         total += store.blob(&file.digest)?.len();
-        if total > 32 * 1024 * 1024 {
+        if total > MAX_PACKAGE_BYTES {
             bail!("Policy package exceeds 32 MiB");
         }
     }
@@ -368,6 +443,26 @@ pub fn load_version(
             .unwrap_or_else(|| crate::config::catalog::PROJECT_RULES_DIR.into()),
     )?;
     Ok((version, config, catalog))
+}
+
+/// Read the declared model from the authenticated package's content-addressed blobs.
+pub fn load_architecture(
+    store: &Store,
+    version: &PolicyVersion,
+    config: &Config,
+) -> Result<Option<crate::architecture_model::inventory::Compiled>> {
+    config
+        .architecture
+        .as_ref()
+        .map(|settings| {
+            let file = version
+                .files
+                .get(&settings.path)
+                .ok_or_else(|| settings.missing())?;
+            let bytes = store.blob(&file.digest)?;
+            crate::architecture_model::inventory::Compiled::load(settings, &bytes)
+        })
+        .transpose()
 }
 
 pub fn candidate(store: &Store, id: &str) -> Result<(String, PolicyRevision)> {

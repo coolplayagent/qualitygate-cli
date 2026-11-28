@@ -21,6 +21,12 @@ pub mod check_planning {
     pub mod runtime_contracts;
 }
 
+#[path = "../../src/qualitygate/architecture_model"]
+pub mod architecture_model {
+    #[path = "model.rs"]
+    pub mod model;
+}
+
 #[path = "../../src/qualitygate/constraint_coverage"]
 pub mod constraint_coverage {
     #[path = "constraint.rs"]

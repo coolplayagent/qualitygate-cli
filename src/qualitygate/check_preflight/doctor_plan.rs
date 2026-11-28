@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub(crate) async fn bootstrap(
     options: &mut CheckOptions,
+    report: &mut crate::domain::doctor::Report,
 ) -> Result<(policy::Loaded, Option<policy_active::Authenticated>)> {
     let active = policy_active::load(options.root.clone()).await?;
     let (_, configuration) =
@@ -17,6 +18,10 @@ pub(crate) async fn bootstrap(
     let mut bootstrap = options.clone();
     let mut include = vec![globset::escape(&options.config)];
     include.extend(options.task.as_deref().map(globset::escape));
+    if let Some(settings) = &configuration.architecture {
+        report.schema_version = 2;
+        include.push(globset::escape(&settings.path));
+    }
     if let Some(directory) = config::catalog::project_rules_directory(&configuration) {
         include.push(format!("{}/**", globset::escape(directory)));
     }

@@ -35,21 +35,30 @@ fn evidence(root: &Path) -> String {
 }
 
 fn create(root: &Path, reference: &str, evidence: &str) -> Value {
-    run(
-        root,
-        &[
-            "policy",
-            "candidate",
-            "create",
-            "--from-policy-ref",
-            reference,
-            "--evidence",
-            evidence,
-            "--reason",
-            "Enforce consistent endings",
-            "--actor",
-            "agent-fixture",
-        ],
+    create_with_status(root, reference, evidence, 0)
+}
+
+fn create_with_status(root: &Path, reference: &str, evidence: &str, status: i32) -> Value {
+    report(
+        &cli(
+            root,
+            &[
+                "policy",
+                "candidate",
+                "create",
+                "--from-policy-ref",
+                reference,
+                "--evidence",
+                evidence,
+                "--reason",
+                "Enforce consistent endings",
+                "--actor",
+                "agent-fixture",
+                "--format",
+                "json",
+            ],
+        ),
+        status,
     )
 }
 
@@ -63,6 +72,63 @@ fn fixture_policy() -> tempfile::TempDir {
     git(root.path(), &["add", "."]);
     git(root.path(), &["commit", "-qm", "parent policy"]);
     root
+}
+
+#[test]
+fn candidate_creation_skips_check_only_tool_resources_and_retains_policy_assets() {
+    let repo = fixture();
+    let root = repo.path();
+    let policy = json!({"schema_version": 1, "checks": [{
+        "id": "version", "argv": ["git", "--version"],
+        "tools": [{"id": "git", "argv": ["git","--version"], "inputs": ["manual.pdf"]}]
+    }], "verification_assets": ["reviewed/*.pdf"]});
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        serde_json::to_vec(&policy).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(root.join("manual.pdf"), vec![0; 3 * 1024 * 1024]).unwrap();
+    std::fs::write(root.join("zzz-unrelated.txt"), vec![0; 3 * 1024 * 1024]).unwrap();
+    std::fs::create_dir_all(root.join("reviewed/nested")).unwrap();
+    let asset = "reviewed/nested/spec.pdf";
+    std::fs::write(root.join(asset), b"policy-owned bytes").unwrap();
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["commit", "-qm", "policy with a check-only tool input"],
+    );
+
+    let blocked = report(&cli(root, &["check", "--format", "json"]), 2);
+    assert!(
+        blocked["gate"]["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("manual.pdf")
+    );
+    let checked = run(root, &["check", "--snapshot-max-file-mib", "3"]);
+    assert_eq!(checked["gate"]["complete"], true);
+    let evidence_ref = evidence(root);
+    let created = create(root, "HEAD", &evidence_ref);
+    let parent = created["revision"]["parent_policy_digest"]
+        .as_str()
+        .unwrap();
+    let archived = run(root, &["policy", "show", parent]);
+    let files = archived["version"]["files"].as_object().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files.contains_key("qualitygate.yaml"));
+    assert_eq!(
+        files[asset]["digest"],
+        qualitygate::snapshot::digest(b"policy-owned bytes")
+    );
+
+    std::fs::write(root.join(asset), vec![0; 3 * 1024 * 1024]).unwrap();
+    git(root, &["add", asset]);
+    git(root, &["commit", "-qm", "oversized verification asset"]);
+    let rejected = create_with_status(root, "HEAD", &evidence_ref, 2).to_string();
+    assert!(
+        rejected.contains(asset) && rejected.contains("snapshot-max-file-mib"),
+        "{rejected}"
+    );
 }
 
 #[test]
@@ -366,10 +432,16 @@ fn frozen_project_rules_and_catalog_survive_worktree_and_runtime_asset_changes()
     let root = fixture_policy();
     let root = root.path();
     std::fs::create_dir_all(root.join("qualitygate/rules")).unwrap();
+    let logo = "qualitygate/rules/logo.png";
+    let guide = "qualitygate/rules/diagram.png";
+    std::fs::write(root.join(logo), vec![0; 3 * 1024 * 1024]).unwrap();
+    std::fs::write(root.join(guide), b"reviewed diagram").unwrap();
+    let config = format!("schema_version: 1\nverification_assets: ['{guide}']\n");
+    std::fs::write(root.join("qualitygate.yaml"), &config).unwrap();
     let source = "# Rules\nReview dangerous patterns.\n";
-    std::fs::write(root.join("AGENTS.md"), source).unwrap();
+    std::fs::write(root.join("guidance.pdf"), source).unwrap();
     let definition = json!({"id":"project-signal","version":1,"language":["rust"],
-        "source":{"document":"AGENTS.md","section":"Rules","content_hash":qualitygate::snapshot::digest(source.as_bytes())},
+        "source":{"document":"guidance.pdf","section":"Rules","content_hash":qualitygate::snapshot::digest(source.as_bytes())},
         "requires_capabilities":["files"],"when":{"entity":"file"},"then":{"forbid_pattern":"danger"},"fix":"Review dangerous patterns."});
     std::fs::write(
         root.join("qualitygate/rules/project.yaml"),
@@ -385,14 +457,42 @@ fn frozen_project_rules_and_catalog_survive_worktree_and_runtime_asset_changes()
         .as_str()
         .unwrap();
     let policy = run(root, &["policy", "show", parent]);
-    assert_eq!(policy["version"]["files"].as_object().unwrap().len(), 3);
-    assert!(policy["version"]["files"]["hello.txt"].is_null());
+    let files = policy["version"]["files"].as_object().unwrap();
+    assert_eq!(files.len(), 4);
+    assert!(!files.contains_key(logo));
+    assert_eq!(
+        files[guide]["digest"],
+        qualitygate::snapshot::digest(b"reviewed diagram")
+    );
+    assert_eq!(
+        policy["version"]["files"]["guidance.pdf"]["digest"],
+        qualitygate::snapshot::digest(source.as_bytes())
+    );
+    git(root, &["rm", "-q", "guidance.pdf"]);
+    git(root, &["commit", "-qm", "missing project rule source"]);
+    let rejected = create_with_status(root, "HEAD", &evidence_ref, 2).to_string();
+    assert!(
+        rejected.contains("Policy input is missing: guidance.pdf"),
+        "{rejected}"
+    );
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        format!("{config}custom_rules: qualitygate/rules\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("guidance.pdf"), source).unwrap();
+    git(root, &["add", "qualitygate.yaml", "guidance.pdf"]);
+    git(root, &["commit", "-qm", "explicit project package"]);
+    let rejected = create_with_status(root, "HEAD", &evidence_ref, 2).to_string();
+    assert!(
+        rejected.contains(logo) && rejected.contains("snapshot-max-file-mib"),
+        "{rejected}"
+    );
     std::fs::write(
         root.join("qualitygate/rules/project.yaml"),
         "invalid YAML: [",
     )
     .unwrap();
-    std::fs::remove_file(root.join("AGENTS.md")).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_qualitygate"))
         .env(
             "QUALITYGATE_BUILTIN_RULES_DIR",

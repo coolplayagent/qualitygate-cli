@@ -20,7 +20,7 @@ pub fn parse(bytes: &[u8]) -> Result<Config> {
         bail!("Configuration exceeds {MAX_CONFIG_BYTES} bytes");
     }
     runtime::requirements(bytes)?;
-    let config: Config = runtime::decode(bytes).context("Invalid qualitygate YAML")?;
+    let config = runtime::policy(bytes).context("Invalid qualitygate YAML")?;
     validation::layout(&config, false)?;
     if config.custom_rules.is_none() {
         catalog::Catalog::load(&config, std::iter::empty())?.resolve(&config)?;

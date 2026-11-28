@@ -6,6 +6,7 @@ mod fact_workflow_tests;
 
 use super::rule_dispatch;
 use crate::application::*;
+use crate::architecture_model::{coverage, model as architecture};
 use crate::external_acceptance::provenance_preparation as provenance;
 use crate::test_effectiveness::paired_execution as test_effectiveness;
 use crate::{
@@ -109,6 +110,7 @@ pub(crate) async fn check_prepared(
     let environment_digest = crate::env::environment_digest()?;
     let policy::Loaded {
         catalog,
+        mut architecture,
         evidence: policy,
         plan,
         protected_paths,
@@ -181,6 +183,15 @@ pub(crate) async fn check_prepared(
         let mut produced = super::execution_outcome::ProducedEvidence::default();
         if id == constraint::CHECK_ID {
             // Aggregate after final external-evidence revalidation can block producers.
+            continue;
+        }
+        if id == architecture::CHECK_ID
+            && let Some(model) = architecture.take()
+        {
+            let snapshot = Arc::clone(&snapshot);
+            let result =
+                tokio::task::spawn_blocking(move || coverage::evaluate(&model, &snapshot)).await?;
+            results.push(result);
             continue;
         }
         let rule = plan.rules.get(id);

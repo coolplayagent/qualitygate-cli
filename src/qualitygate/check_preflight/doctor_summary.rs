@@ -16,13 +16,17 @@ pub(crate) fn render(
         .iter()
         .take(DETAIL_LIMIT)
         .map(|item| {
-            json!({
+            let mut diagnostic = json!({
                 "code": brief(&item.code, &mut truncated),
                 "message": brief(&item.message, &mut truncated),
                 "field": item.field.as_ref().map(|field| brief(field, &mut truncated)),
                 "line": item.line,
                 "column": item.column,
-            })
+            });
+            if let Some(severity) = item.severity {
+                diagnostic["severity"] = json!(severity);
+            }
+            diagnostic
         })
         .collect();
     let next_steps: Vec<_> = report.next_steps.iter().take(DETAIL_LIMIT).map(|item| {
@@ -30,7 +34,7 @@ pub(crate) fn render(
     }).collect();
     crate::interfaces::render::metadata(
         &json!({
-            "schema_version": 1,
+            "schema_version": report.schema_version,
             "kind": "doctor_summary",
             "scope": "preflight",
             "profile": report.profile,
@@ -68,6 +72,32 @@ fn brief(text: &str, truncated: &mut bool) -> String {
 mod tests {
     use super::*;
     use crate::domain::{NextStep, doctor::Diagnostic};
+
+    #[test]
+    fn diagnostic_severity_is_required_only_by_the_v2_summary_contract() {
+        for version in [1, 2] {
+            let mut report = Report::new("full".into(), false);
+            report.schema_version = version;
+            report.diagnostics.push(Diagnostic::new(
+                "config.type",
+                "Invalid configuration field",
+                Vec::new(),
+            ));
+            report.finalize();
+            let output = render(&report, None, crate::interfaces::cli::Format::Json).unwrap();
+            let mut summary: serde_json::Value = serde_json::from_str(&output).unwrap();
+            crate::config::preflight_schema::validate_doctor_summary(&summary).unwrap();
+            assert_eq!(summary["exit_code"], 2);
+            let diagnostic = summary["diagnostics"][0].as_object_mut().unwrap();
+            if version == 1 {
+                assert!(!diagnostic.contains_key("severity"));
+                diagnostic.insert("severity".into(), "error".into());
+            } else {
+                assert_eq!(diagnostic.remove("severity").unwrap(), "error");
+            }
+            assert!(crate::config::preflight_schema::validate_doctor_summary(&summary).is_err());
+        }
+    }
 
     #[test]
     fn bounded_summary_preserves_counts_unicode_and_preflight_status() {

@@ -88,7 +88,12 @@ is not governed by `QUALITYGATE_HOME`. No repository output files are created.
 Older runtimes retain `--format json`; redirect stdout to a temporary file and
 capture the CLI exit status before parsing it. Do not pass an unsupported flag.
 
-Validate the report with [doctor schema](schemas/doctor.schema.json). Retain
+Choose a schema using the report's `schema_version`. A policy without an
+architecture inventory uses the [v1 full schema](schemas/doctor.schema.json)
+and [v1 summary schema](schemas/doctor-summary.schema.json). Its optional
+`architecture.model_missing` action appears in `next_steps`. Architecture
+reports use the [v2 full schema](schemas/doctor-v2.schema.json) and
+[v2 summary schema](schemas/doctor-summary-v2.schema.json). Retain
 `scope: preflight`, identities, requested probe scope, diagnostics, unexecuted
 items, pending checks and `next_steps`. Treat `next_steps[].command` as argv and
 check it against the requested scope and existing authorization before execution.

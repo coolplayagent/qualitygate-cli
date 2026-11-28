@@ -52,6 +52,16 @@ impl Report {
         }
     }
 
+    /// A v1 diagnostic has no severity member. V2 makes the blocking level explicit.
+    pub fn finalize(&mut self) {
+        self.complete = self.diagnostics.is_empty();
+        if self.schema_version == 2 {
+            for diagnostic in &mut self.diagnostics {
+                diagnostic.severity = Some(crate::domain::Severity::Error);
+            }
+        }
+    }
+
     pub fn exit_code(&self) -> u8 {
         if self.complete && self.diagnostics.is_empty() {
             0
@@ -63,6 +73,8 @@ impl Report {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<crate::domain::Severity>,
     pub code: String,
     pub message: String,
     pub checks: Vec<String>,
@@ -74,6 +86,7 @@ pub struct Diagnostic {
 impl Diagnostic {
     pub fn new(code: &str, message: impl Into<String>, checks: Vec<String>) -> Self {
         Self {
+            severity: None,
             code: code.into(),
             message: message.into(),
             checks,

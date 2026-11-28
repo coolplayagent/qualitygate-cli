@@ -69,6 +69,14 @@ pub mod compatibility_verification {
     pub use qualitygate_config::compatibility_verification::compatibility_spec;
 }
 
+#[path = "../../src/qualitygate/architecture_model"]
+pub mod architecture_model {
+    #[path = "coverage.rs"]
+    pub mod coverage;
+    pub use qualitygate_config::architecture_model::inventory;
+    pub use qualitygate_domain::architecture_model::model;
+}
+
 #[path = "../../src/qualitygate/constraint_coverage"]
 pub mod constraint_coverage {
     #[path = "coverage_evaluation.rs"]

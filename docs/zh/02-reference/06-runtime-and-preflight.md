@@ -44,8 +44,7 @@ qualitygate schema doctor-summary --format json
 `complete: false` 和 `report: null`。其他退出码 2 仍表示预检受阻或未完成；
 保存报告不会将失败改为成功，也不会产生交付结论。
 
-为保持兼容，不带 `--summary` 的 `doctor --format json` 仍直接输出完整 doctor v1
-协议，不创建报告文件。旧安装应先查询能力再使用新选项；完整报告和摘要各有独立导出的 Schema。
+`doctor --format json` 直接输出完整报告。未配置架构清单时，完整报告和摘要使用已发布的 v1 协议；模型缺失建议出现在 `next_steps`，健康报告的 `diagnostics` 为空。启用架构清单后使用含诊断严重性的 v2 协议，架构校验错误也使用 v2。YAML 语法错误等导致策略无法加载的通用错误使用 v1。根据输出的 `schema_version`，完整报告使用 `schema doctor` 或 `schema doctor-v2` 校验，摘要使用 `schema doctor-summary` 或 `schema doctor-summary-v2` 校验。保存的完整报告与摘要版本一致。
 
 ## 配置要求
 

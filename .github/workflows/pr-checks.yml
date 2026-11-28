@@ -361,6 +361,7 @@ jobs:
       PURE_DOMAIN_MODULES: |
         agent_runtime::obligation_contracts::
         agent_runtime::host_decisions::
+        architecture_model::model::
         check_planning::project::
         check_planning::runtime_contracts::
         check_planning::selection_contracts::

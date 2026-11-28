@@ -52,10 +52,16 @@ An unavailable directory, failed write or report above 16 MiB produces exit 2,
 Exit 2 otherwise preserves the original blocked/incomplete preflight meaning;
 saving a report never changes it to success. No delivery verdict is issued.
 
-For compatibility, `doctor --format json` without `--summary` still emits the
-full doctor v1 protocol directly and creates no report file. Query the capability
-before using `--summary` with an older installation. The saved full report and
-the summary have separate exported schemas.
+`doctor --format json` returns the full report directly. With no architecture
+configuration, full and summary reports follow the published v1 schemas.
+The missing-model hint appears in `next_steps`, so a healthy v1 report keeps
+`diagnostics` empty. A policy with an architecture inventory opts into v2
+reports, which include diagnostic severity. Architecture validation errors also
+use v2. A general error that prevents policy loading, such as malformed YAML,
+uses v1. Check the output's `schema_version` to choose `schema doctor` or
+`schema doctor-v2` for full reports and `schema doctor-summary` or
+`schema doctor-summary-v2` for summaries. A saved report has the same version
+as its summary.
 
 ## Policy requirements
 

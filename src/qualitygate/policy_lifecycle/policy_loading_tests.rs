@@ -63,3 +63,63 @@ fn commonmark_recognition_preserves_raw_titles_and_exact_crlf_section_bytes() {
     let (rule, files) = source(&document, "**Policy**", expected);
     validate_source(&rule, &files).unwrap();
 }
+
+#[tokio::test]
+async fn architecture_changes_bind_to_local_evidence_and_cannot_replace_ref_inventory() {
+    use crate::application::test_support::{options, repository};
+    let config =
+        "schema_version: 1\narchitecture: {path: architecture.yaml, source_paths: ['src/**']}\n";
+    let root = repository(config).await;
+    let path = root.path().join("architecture.yaml");
+    let original = "schema_version: 1\nelements: [{id: old, kind: module, paths: ['src/**']}]\n";
+    std::fs::write(&path, original).unwrap();
+    snapshot::run_git(root.path(), &["add", "architecture.yaml"], None)
+        .await
+        .unwrap();
+    snapshot::run_git(
+        root.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "inventory",
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+
+    let mut opts = options(root.path());
+    crate::check_inputs::prepare(&mut opts, None).await.unwrap();
+    let capture = || async {
+        Arc::new(
+            snapshot::capture_with_options(root.path(), &opts.selection, &opts.snapshot_options)
+                .await
+                .unwrap(),
+        )
+    };
+    let initial = load_plan(&capture().await, &opts).await.unwrap();
+    std::fs::write(&path, original.replace("id: old", "id: new")).unwrap();
+    let changed = capture().await;
+    let local = load_plan(&changed, &opts).await.unwrap();
+    assert_eq!(initial.evidence.config_digest, local.evidence.config_digest);
+    assert_ne!(initial.evidence.rules_digest, local.evidence.rules_digest);
+    assert_eq!(local.architecture.unwrap().matching("src/lib.rs"), ["new"]);
+
+    opts.policy_ref = Some("HEAD".into());
+    let mut invalid = Vec::new();
+    let trusted = load(&changed, &opts, &mut invalid).await.unwrap();
+    assert_eq!(
+        trusted.architecture.unwrap().matching("src/lib.rs"),
+        ["old"]
+    );
+    assert_eq!(trusted.evidence.rules_digest, initial.evidence.rules_digest);
+    assert_eq!(trusted.evidence.changes, ["architecture.yaml"]);
+    assert_eq!(invalid.len(), 1);
+    assert!(invalid[0].contains("architecture.yaml"));
+}

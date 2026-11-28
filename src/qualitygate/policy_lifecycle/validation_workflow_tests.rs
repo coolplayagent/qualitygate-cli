@@ -3,8 +3,19 @@ use crate::domain::evolution::{ActorKind, EvidenceKind, EvidenceRecord, Sensitiv
 use serde_json::{Value, json};
 
 pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, ValidateOptions) {
-    let policy = "schema_version: 1\nrules: {line-ending: {enabled: false}}\n";
-    let root = crate::application::test_support::repository(policy).await;
+    fixture_with_inventory(false).await
+}
+
+pub(crate) async fn fixture_with_inventory(
+    architecture: bool,
+) -> (tempfile::TempDir, tempfile::TempDir, ValidateOptions) {
+    let base_policy = "schema_version: 1\nrules: {line-ending: {enabled: false}}\n";
+    let policy = if architecture {
+        format!("{base_policy}architecture: {{path: architecture.yaml, source_paths: ['*.txt']}}\n")
+    } else {
+        base_policy.to_owned()
+    };
+    let root = crate::application::test_support::repository(&policy).await;
     let external = crate::application::test_support::tempdir();
     let base = String::from_utf8(
         snapshot::run_git(root.path(), &["rev-parse", "HEAD"], None)
@@ -40,11 +51,23 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Validate
         .as_str()
         .unwrap()
         .to_owned();
+    let mut files = vec![("qualitygate.yaml", policy.as_bytes(), false)];
+    if architecture {
+        let inventory =
+            b"schema_version: 1\nelements: [{id: core, kind: component, paths: ['*.txt']}]\n";
+        files.push(("architecture.yaml", inventory.as_slice(), false));
+        // The case workspace cannot supply the policy package's inventory.
+        std::fs::write(
+            root.path().join("architecture.yaml"),
+            "wrong live inventory",
+        )
+        .unwrap();
+    }
     let created = policy_candidates::create_from_snapshot(
         root.path(),
         "qualitygate.yaml",
         &base,
-        [("qualitygate.yaml", policy.as_bytes(), false)],
+        files,
         policy_candidates::Proposal {
             actor: author.clone(),
             reason: "Require LF".into(),
@@ -118,6 +141,14 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Validate
         .unwrap()
         .trim()
         .to_string();
+        let mut expectations: std::collections::BTreeMap<_, _> = [
+            ("line-ending".into(), expected),
+            ("probe".into(), Expected::Pass),
+        ]
+        .into();
+        if architecture {
+            expectations.insert("architecture-coverage".into(), Expected::Pass);
+        }
         cases.push(config::policy_acceptance::ValidationCase {
             evidence_ref: None,
             id: name.into(),
@@ -125,11 +156,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Validate
             base: previous,
             head,
             task,
-            expectations: [
-                ("line-ending".into(), expected),
-                ("probe".into(), Expected::Pass),
-            ]
-            .into(),
+            expectations,
         });
     }
     let suite = config::policy_acceptance::ValidationSuite {
@@ -173,7 +200,7 @@ pub(crate) async fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Validate
 
 #[tokio::test]
 async fn paired_validation_publishes_bound_reports_without_approving_candidate() {
-    let (root, _external, options) = fixture().await;
+    let (root, _external, options) = fixture_with_inventory(true).await;
     let id = options.candidate_id.clone();
     let (result, code) = validate(options).await.unwrap();
     assert_eq!(code, 0, "{result:#}");
@@ -193,6 +220,12 @@ async fn paired_validation_publishes_bound_reports_without_approving_candidate()
                 .record(observation.report_ref.as_ref().unwrap(), "check_report")
                 .unwrap();
             assert!(report.gate.complete);
+            let coverage = report
+                .checks
+                .iter()
+                .find(|check| check.id == "architecture-coverage")
+                .unwrap();
+            assert_eq!(coverage.metadata["architecture"]["elements"], 1);
             assert_eq!(report.scope, "task");
             assert_eq!(report.policy.trust, "protected_paired_evaluation");
         }
@@ -357,6 +390,38 @@ async fn candidate_acquisition_pins_git_parent_and_reuses_only_published_policy_
         reason: "Review retained policy inputs".into(),
         evidence: revision.evidence_refs.clone(),
     };
+    // A policy-owned path is acquired even when its suffix is normally excluded.
+    let inventory = b"schema_version: 1\nelements: [{id: core, kind: module, paths: ['src/**']}]\n";
+    std::fs::write(root.path().join("architecture.pdf"), inventory).unwrap();
+    std::fs::write(
+        root.path().join("qualitygate.yaml"),
+        b"schema_version: 1\narchitecture: {path: architecture.pdf, source_paths: ['src/**']}\n",
+    )
+    .unwrap();
+    snapshot::run_git(
+        root.path(),
+        &["add", "architecture.pdf", "qualitygate.yaml"],
+        None,
+    )
+    .await
+    .unwrap();
+    snapshot::run_git(
+        root.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "policy input",
+        ],
+        None,
+    )
+    .await
+    .unwrap();
     let head = snapshot::resolve_commit(root.path(), "HEAD").await.unwrap();
     // Dirty configuration is not admitted into a proposal whose parent is a Git commit.
     std::fs::write(
@@ -378,6 +443,10 @@ async fn candidate_acquisition_pins_git_parent_and_reuses_only_published_policy_
     let archived = policy_candidates::show(root.path(), "policy", parent).unwrap();
     assert_eq!(archived["config"]["schema_version"], 1);
     assert_eq!(archived["version"]["source_commit"], head);
+    assert_eq!(
+        archived["version"]["files"]["architecture.pdf"]["digest"],
+        digest(inventory)
+    );
     let reused = crate::policy_lifecycle::candidate_acquisition::create(
         root.path().into(),
         "qualitygate.yaml".into(),

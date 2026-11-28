@@ -35,6 +35,7 @@ pub struct ValidateOptions {
 }
 
 struct PreparedPolicy {
+    architecture: Option<crate::architecture_model::inventory::Compiled>,
     version: PolicyVersion,
     config: config::Config,
     catalog: config::catalog::Catalog,
@@ -78,7 +79,9 @@ fn prepare(options: &ValidateOptions, evaluator: &str) -> Result<Prepared> {
     let load = |reference: &str| -> Result<_> {
         let (version, config, frozen) = policy_candidates::load_version(&store, reference)?;
         let (config, catalog) = frozen.resolve(&config)?;
+        let architecture = policy_candidates::load_architecture(&store, &version, &config)?;
         Ok(Arc::new(PreparedPolicy {
+            architecture,
             version,
             config,
             catalog,
@@ -490,7 +493,11 @@ fn prepare_check(
         config_digest: policy.version.files[&policy.version.config_path]
             .digest
             .clone(),
-        rules_digest: config::policy_promotion::rules_digest(&policy.config, &policy.catalog)?,
+        rules_digest: config::policy_promotion::bound_rules_digest(
+            &policy.config,
+            &policy.catalog,
+            policy.architecture.as_ref(),
+        )?,
         task_contract_digest: Some(digest(&serde_json::to_vec(task)?)),
         task_contract_source: Some(task.task_id.clone()),
         trust: "protected_paired_evaluation".into(),
@@ -498,6 +505,7 @@ fn prepare_check(
         source_reviews: config::source_reviews::evidence(&policy.config, &policy.catalog)?,
     };
     Ok(crate::policy_lifecycle::policy_loading::Loaded {
+        architecture: policy.architecture.clone(),
         agent_bindings: config::agent_contract::bindings(&policy.config, &policy.catalog)?,
         constraint_bindings: config::constraint_inventory::bindings(
             &policy.config,
