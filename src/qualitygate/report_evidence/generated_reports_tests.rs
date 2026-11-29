@@ -350,7 +350,8 @@ async fn target_escalation_preserves_other_diagnostic_severities_and_report_iden
     spec.require_branch_coverage = false;
     spec.coverage_paths = vec!["*.rs".into()];
     let bytes = br#"{"issues":[],"coverage_files":["source.rs"],"coverage":[
-        {"file":"source.rs","line":1,"hits":1},{"file":"source.rs","line":2,"hits":0}]}"#;
+        {"file":"source.rs","line":1,"hits":1,"branches_found":0,"branches_hit":0},
+        {"file":"source.rs","line":2,"hits":0,"branches_found":0,"branches_hit":0}]}"#;
     for configured in [None, Some(Severity::Error)] {
         command.severity = configured;
         let mut result = CheckResult::pending("analysis", true, Severity::Error);
