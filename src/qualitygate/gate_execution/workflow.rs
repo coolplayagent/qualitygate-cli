@@ -83,7 +83,8 @@ pub(crate) async fn check_and_snapshot(
     } else {
         (policy::load(&snapshot, &options, &mut invalid).await?, None)
     };
-    let report = check_prepared(
+    // Keep the execution future off the snapshot and CLI dispatch stacks.
+    let report = Box::pin(check_prepared(
         options,
         Arc::clone(&snapshot),
         loaded,
@@ -91,7 +92,7 @@ pub(crate) async fn check_and_snapshot(
         true,
         active,
         None,
-    )
+    ))
     .await?;
     Ok((report, snapshot))
 }
