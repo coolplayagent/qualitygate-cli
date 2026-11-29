@@ -259,7 +259,7 @@ orchestration dependencies.
 
 Miri selects the pure modules from a reviewed inventory in the workflow. The
 architecture gate requires that inventory to match every pure module in the
-ownership table. Each of the four Miri shards lists its selected tests, rejects
+ownership table. Each of the five Miri shards lists its selected tests, rejects
 an empty selection, then runs the same selection; uploaded inventories make the
 executed scope reviewable. Miri and ASan remain separate from stable checks.
 

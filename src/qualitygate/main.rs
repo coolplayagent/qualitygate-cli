@@ -15,6 +15,10 @@ async fn run(parsed: Result<Cli, clap::Error>) -> std::process::ExitCode {
             return std::process::ExitCode::from(code);
         }
     };
+    if let Err(error) = cli.validate_output() {
+        eprintln!("{error}");
+        return std::process::ExitCode::from(2);
+    }
     let format = cli.output_format();
     let failure_context = cli.failure_context();
     match cli.run().await {
@@ -41,6 +45,10 @@ mod tests {
         for (args, expected) in [
             (vec!["qualitygate", "--help"], 0),
             (vec!["qualitygate", "unknown-command"], 2),
+            (
+                vec!["qualitygate", "--format", "sarif", "--envelope", "check"],
+                2,
+            ),
             (
                 vec!["qualitygate", "--format", "json", "schema", "decision"],
                 0,

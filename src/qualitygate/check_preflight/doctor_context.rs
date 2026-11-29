@@ -246,7 +246,11 @@ async fn probe_until(
             }
             let mut single = command.clone();
             single.tools = vec![tool.clone()];
-            let mut result = CheckResult::pending(&check.id, command.required, command.severity);
+            let mut result = CheckResult::pending(
+                &check.id,
+                command.required,
+                command.severity.unwrap_or_default(),
+            );
             probe.attempted = true;
             let collected = tokio::time::timeout(
                 remaining,

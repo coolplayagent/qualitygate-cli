@@ -24,6 +24,7 @@ fn artifact() -> Artifact {
 
 fn diagnostic(index: usize) -> Diagnostic {
     Diagnostic {
+        severity: None,
         id: format!("issue-{index}"),
         fingerprint: "same-fingerprint".into(),
         file: Some("source.rs".into()),

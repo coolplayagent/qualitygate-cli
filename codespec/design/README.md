@@ -17,3 +17,11 @@ The [pilot design](pilot.md) brings together the current v10 trial, its closeout
 conditions and phases A–O. Start with the [trial protocol](pilot.md#本轮协议与收尾条件)
 for inputs, responsibilities and outstanding evidence. Use the [version guide](pilot.md#版本与证据导航)
 when replaying a previously sealed manifest.
+
+[Rule health](rule-health.md) defines retained report inputs, aggregation, incomplete results and output for issue #85.
+
+[SARIF output and two-level coverage](check-output-and-coverage.md) specifies how the report preserves check decisions and how to distinguish a coverage warning from a blocking finding.
+
+The [language policy and capability matrix design](language-policy-and-capabilities.md) covers added-path enforcement and adapter discovery.
+
+[Policy suppressions and scoped exceptions](quality-ledger.md) defines the rule-level ledger and its report contract.

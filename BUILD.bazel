@@ -24,6 +24,11 @@ filegroup(
 )
 
 filegroup(
+    name = "rule_health_fixtures",
+    srcs = glob(["tests/fixtures/rule_health/three_runs/*.json"]),
+)
+
+filegroup(
     name = "fixture_assets",
     srcs = glob(["fixtures/**/*.json"]),
 )

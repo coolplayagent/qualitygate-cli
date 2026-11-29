@@ -110,6 +110,7 @@ fn invalid_snapshot_or_policy_always_blocks() {
 fn diagnostics_drive_verdict_and_summary_counts_checks_separately() {
     let mut failed = passed("test");
     failed.diagnostics.push(Diagnostic {
+        severity: None,
         id: "d1".into(),
         fingerprint: "fp1".into(),
         file: None,

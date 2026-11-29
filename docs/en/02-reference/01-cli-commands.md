@@ -155,3 +155,64 @@ and [pilot evaluation](../04-contributor-guide/04-pilot-evaluation.md).
 ---
 
 [Previous: Evaluating adoption in a real repository](../01-user-guide/05-real-repository-pilot.md) · [Contents](../README.md) · [Next: Built-in and custom rules](02-rules.md)
+
+### Rule health
+
+`qualitygate rules health --reports evidence --format json` aggregates check
+IDs across retained, unfiltered reports. Place JSON reports directly in
+`evidence/`, or use the `evidence/run-*/report.json` layout from
+`check --output-dir`. Use a finished collection in a directory under the repository root. Keep the directory and its ancestors in place while reading. The command
+also accepts `--format table` and `--format markdown`. Export its JSON
+contract with `qualitygate schema rule-health`.
+
+Each row gives run and verdict counts, active and suppressed diagnostics,
+matched entities and unmatched suppressions. A skipped run counts toward
+`runs` only. If any contributing check lacks a suppression ledger, its
+aggregate `suppressed` is null. `first_seen` and `last_seen` are the earliest
+and latest available check execution timestamps in Unix milliseconds. Missing
+times remain null. Use these observations to review rules. The command does
+not produce individual rankings.
+
+The limit is 256 files of up to 16 MiB each with a shared 30-second deadline.
+Duplicate run IDs count once when the report bytes match. Conflicts, invalid
+reports and input-limit failures produce exit 2 without partial statistics.
+
+## SARIF code scanning
+
+Run `qualitygate check --format sarif` to emit SARIF 2.1.0. Redirect stdout to
+a file for CI. With `--output-dir DIR`, the run directory also contains
+`report.sarif`. Exit codes 0, 1 and 2 indicate pass, violation and incomplete
+execution. Inspect invocation notifications for missing tools and timeouts.
+
+GitHub Actions steps after checkout and installation, with the job granted
+`security-events: write`:
+
+```yaml
+- run: qualitygate check --format sarif > qualitygate.sarif
+- uses: github/codeql-action/upload-sarif@v4
+  if: always()
+  with:
+    sarif_file: qualitygate.sarif
+```
+
+GitLab Ultimate ingests SARIF findings from a successful producer job.
+Use a second job to enforce the original decision. This example requires
+a runner with qualitygate installed. [GitLab SARIF report artifacts](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportssarif)
+
+```yaml
+qualitygate-scan:
+  script:
+    - code=0; qualitygate check --format sarif > qualitygate.sarif || code=$?
+    - echo "$code" > gate-exit
+    - test "$code" -le 1
+  artifacts:
+    when: always
+    reports:
+      sarif: qualitygate.sarif
+    paths: [gate-exit]
+
+qualitygate-decision:
+  needs: [qualitygate-scan]
+  script:
+    - exit "$(cat gate-exit)"
+```

@@ -341,3 +341,99 @@ fn cobertura_roots_and_staged_coverage_bind_to_the_selected_source_and_policy() 
     fixture.run(0, &[]);
     fixture.run(2, &["--policy-ref", "HEAD"]);
 }
+
+#[test]
+fn coverage_floor_target_and_explicit_severity_use_selected_counts() {
+    let mut f = Fixture::new();
+    let spec = &mut f.policy["checks"][0]["reports"][0];
+    spec["format"] = json!("diagnostics");
+    spec["minimum_coverage"] = json!(80);
+    spec["target_coverage"] = json!(95);
+    f.configure();
+    std::fs::write(f.root.path().join("src/a.py"), "def new():\n    return 1\n").unwrap();
+    for (hit, status, code) in [
+        (75, "below_floor", 1),
+        (85, "below_target", 0),
+        (96, "meets_target", 0),
+    ] {
+        f.input(&json!({"issues":[],"branch_coverage":true,"coverage_files":["src/a.py"],
+            "coverage":[{"file":"src/a.py","line":1,"hits":1,"branches_found":100,"branches_hit":hit}]}).to_string());
+        for report in [
+            f.run(code, &[]),
+            report(&cli(f.root.path(), &["check", "--format", "json"]), code),
+        ] {
+            let check = &report["checks"][0];
+            let evidence = &check["metadata"]["target/coverage:coverage"];
+            assert_eq!(evidence["status"], status);
+            assert_eq!(evidence["floor"], 80.0);
+            assert_eq!(evidence["target"], 95.0);
+            assert_eq!(evidence["branch_percent"], hit as f64);
+            let findings = check["diagnostics"].as_array().unwrap();
+            if status == "meets_target" {
+                assert!(findings.is_empty());
+            } else {
+                assert_eq!(
+                    findings[0]["severity"],
+                    if code == 0 { "warning" } else { "error" }
+                );
+                assert_eq!(findings[0]["evidence"]["status"], status);
+            }
+        }
+        if status == "below_target" {
+            f.policy["checks"][0]["severity"] = json!("error");
+            f.configure();
+            f.run(1, &[]);
+            f.policy["checks"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("severity");
+            f.configure();
+        }
+    }
+    for floor in [json!(96), Value::Null] {
+        f.policy["checks"][0]["reports"][0]["minimum_coverage"] = floor;
+        f.configure();
+        let output = cli(f.root.path(), &["check", "--format", "json"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("target_coverage"));
+    }
+}
+
+#[test]
+fn coverage_target_advisories_permit_consumers_while_mixed_findings_block_them() {
+    let mut f = Fixture::new();
+    let spec = &mut f.policy["checks"][0]["reports"][0];
+    spec["format"] = json!("diagnostics");
+    spec["minimum_coverage"] = json!(50);
+    spec["target_coverage"] = json!(95);
+    f.policy["checks"].as_array_mut().unwrap().push(json!({
+        "id":"consumer","argv":["git","--version"],"depends_on":["coverage"]
+    }));
+    f.configure();
+    std::fs::write(f.root.path().join("src/a.py"), "def new():\n    return 2\n").unwrap();
+    let mut data = json!({"issues":[],"branch_coverage":true,"coverage_files":["src/a.py"],
+        "coverage":[{"file":"src/a.py","line":1,"hits":1,"branches_found":4,"branches_hit":3}]});
+    f.input(&data.to_string());
+
+    let report = f.run(0, &[]);
+    assert_eq!(report["checks"][0]["verdict"], "fail");
+    assert_eq!(report["checks"][1]["verdict"], "pass");
+    assert_eq!(f.run(0, &["--envelope"])["gate"]["warning_count"], 1);
+    let sarif = common::report(&cli(f.root.path(), &["check", "--format", "sarif"]), 0);
+    assert_eq!(sarif["runs"][0]["results"][0]["level"], "warning");
+
+    data["issues"] = json!([{"rule":"lint","file":"src/a.py","line":1,"message":"blocking issue"}]);
+    f.input(&data.to_string());
+    let report = f.run(2, &[]);
+    let findings = report["checks"][0]["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(report["checks"][1]["execution"]["status"], "blocked");
+    let sarif = common::report(&cli(f.root.path(), &["check", "--format", "sarif"]), 2);
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert!(results.iter().any(|finding| finding["level"] == "warning"));
+    assert!(results.iter().any(|finding| finding["level"] == "error"));
+    assert_eq!(
+        sarif["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+}

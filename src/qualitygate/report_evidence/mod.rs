@@ -15,6 +15,8 @@ pub(crate) mod render;
 pub(crate) mod report;
 pub(crate) mod report_gate;
 pub(crate) mod report_sources;
+pub mod rule_health;
+pub(crate) mod sarif_output;
 pub(crate) mod test_counts;
 pub mod tool_reports;
 pub(crate) mod verification;

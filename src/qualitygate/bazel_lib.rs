@@ -204,3 +204,8 @@ pub mod tool_evidence {
     pub use qualitygate_adapters::tool_evidence::{inventory, normalization};
     pub use qualitygate_domain::tool_evidence::{contracts, decimal, schema};
 }
+
+pub mod quality_ledger {
+    pub use qualitygate_config::quality_ledger::entries;
+    pub use qualitygate_application::quality_ledger::evaluation;
+}

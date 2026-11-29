@@ -239,3 +239,9 @@ pub mod tool_evidence {
     pub use qualitygate_domain::tool_evidence::decimal;
     pub use qualitygate_domain::tool_evidence::schema;
 }
+
+#[path = "../../src/qualitygate/quality_ledger"]
+pub mod quality_ledger {
+    #[path = "entries.rs"]
+    pub mod entries;
+}

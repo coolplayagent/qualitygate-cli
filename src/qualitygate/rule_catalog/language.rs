@@ -10,6 +10,8 @@ pub struct Language {
     pub marker_options: &'static [&'static str],
 }
 
+pub const ALLOW_LIST_CHECK: &str = "language-allow-list";
+
 /// Project-rule capabilities provided by the syntax adapters.
 pub const SYNTAX_CAPABILITIES: &[&str] = &["test_methods", "annotations", "comments", "imports"];
 

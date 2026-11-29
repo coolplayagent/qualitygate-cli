@@ -178,22 +178,45 @@ pub fn attach_recheck(result: &mut CheckResult, argv: &[String]) {
     attach(result, argv, Budget::default(), false);
 }
 fn attach(result: &mut CheckResult, argv: &[String], mut budget: Budget, atomic: bool) {
-    for index in 0..result.diagnostics.len() {
-        result.diagnostics[index].recheck.argv = argv.to_vec();
-        if let Err(error) = budget.charge(&result.diagnostics[index]) {
-            result.diagnostics.truncate(if atomic { 0 } else { index });
-            budget.incomplete(result, "recheck_binding");
-            let reason = match &result.execution.reason {
-                Some(previous) => format!("{previous}; {error:#}"),
-                None => format!("{error:#}"),
-            };
-            let status = match result.execution.status {
-                ExecutionStatus::Completed | ExecutionStatus::NotRun => ExecutionStatus::Blocked,
-                status => status,
-            };
-            result.block(status, reason);
-            return;
+    let mut charge = |items: &mut Vec<Diagnostic>| -> Result<()> {
+        for (index, diagnostic) in items.iter_mut().enumerate() {
+            diagnostic.recheck.argv = argv.to_vec();
+            if let Err(error) = budget.charge(diagnostic) {
+                items.truncate(index);
+                return Err(error);
+            }
         }
+        Ok(())
+    };
+    let active = charge(&mut result.diagnostics);
+    if active.is_err()
+        && let Some(suppressed) = &mut result.suppressed_diagnostics
+    {
+        suppressed.clear();
+    }
+    let charged = active.and_then(|()| {
+        if let Some(suppressed) = &mut result.suppressed_diagnostics {
+            charge(suppressed)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = charged {
+        if atomic {
+            result.diagnostics.clear();
+            if let Some(suppressed) = &mut result.suppressed_diagnostics {
+                suppressed.clear();
+            }
+        }
+        budget.incomplete(result, "recheck_binding");
+        let reason = match &result.execution.reason {
+            Some(previous) => format!("{previous}; {error:#}"),
+            None => format!("{error:#}"),
+        };
+        let status = match result.execution.status {
+            ExecutionStatus::Completed | ExecutionStatus::NotRun => ExecutionStatus::Blocked,
+            status => status,
+        };
+        result.block(status, reason);
     }
 }
 

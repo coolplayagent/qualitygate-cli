@@ -4,6 +4,7 @@ fn report_for(assignment: &Assignment, snapshot: &str, run_id: &str, issues: &[&
     let mut check = CheckResult::pending("check", true, Severity::Error);
     for issue in issues {
         check.diagnostics.push(Diagnostic {
+            severity: None,
             id: (*issue).into(),
             fingerprint: (*issue).into(),
             file: Some("src/lib.rs".into()),

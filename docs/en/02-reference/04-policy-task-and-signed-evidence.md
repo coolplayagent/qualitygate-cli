@@ -128,3 +128,46 @@ digest binds this evidence, including the complete excluded inventory. Excluded
 content bytes are not hashed. Doctor budgets and init preflight expose the same
 reason-separated evidence with bounded path details and complete counts; inspect
 `details_truncated`. The existing `excluded_paths` remains the combined inventory.
+
+## Diagnostic suppressions and scoped exceptions
+
+Copy the exact `checks[].diagnostics[].fingerprint` and check ID from a full
+`check --format json` report. Record both in the selected policy.
+
+```yaml
+rules: {line-ending: {}}
+suppressions:
+  - id: reviewed-wire-format
+    rule_id: line-ending
+    fingerprint: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    category: false_positive
+    reason: The protocol fixture requires CRLF
+    owner: protocol-team
+    expires_on: "2028-12-31"
+exceptions:
+  - id: legacy-export
+    rule_id: line-ending
+    scope: {paths: ['legacy/**']}
+    reason: Migrate the remaining legacy exporters
+    owner: migration-team
+    expires_on: "2028-12-31"
+```
+
+Replace the example fingerprint with the value from your report. Suppressions
+accept `false_positive`, `accepted_risk`, `migration` or `tool_limitation`.
+Owner and expiry are optional for a suppression. Matched findings move to
+`checks[].suppressed_diagnostics` with their original evidence. The check's
+metadata lists matched ledger entries and counts unmatched entries.
+`summary.suppressed` reports the total in the full report and check envelope.
+The retained array is absent for a policy without suppressions.
+
+An exception affects one rule's applicability. Its scope needs paths, languages
+or both. A file must match both dimensions when both are specified. A single
+exception must cover the entire nonempty changed range to skip the rule. Partial
+coverage runs the rule and lists the exception IDs under `metadata.exceptions.partial`.
+An optional `approval_ref` identifies the approval record. List the selected
+policy with `policy exceptions list --format json` or `--format table`.
+
+Expiry dates include the entire named UTC day. An expired suppression in the selected
+policy or an expired exception covering its changed range yields an
+incomplete gate. Policies allow 4096 suppression entries and 256 exceptions.

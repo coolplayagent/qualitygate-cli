@@ -49,6 +49,7 @@ pub(crate) async fn run(
     } else {
         args.path
     };
+    let persist_sarif = format == Format::Sarif && args.output_dir.is_some();
     let options = CheckOptions {
         root,
         config,
@@ -114,8 +115,25 @@ pub(crate) async fn run(
         .await??;
         return Ok((output, code));
     }
+    let destination = if persist_sarif {
+        Some(
+            PathBuf::from(
+                &report
+                    .context
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Missing report location"))?
+                    .report_path,
+            )
+            .with_file_name("report.sarif"),
+        )
+    } else {
+        None
+    };
     let severity = args.severity;
     let output =
         tokio::task::spawn_blocking(move || render::report(report, format, severity)).await??;
+    if let Some(path) = destination {
+        application::persist_sarif(&path, &output).await?;
+    }
     Ok((output, code))
 }

@@ -28,6 +28,7 @@ fn artifact() -> Artifact {
 
 fn diagnostic() -> Diagnostic {
     Diagnostic {
+        severity: None,
         id: "review".into(),
         fingerprint: "review-1".into(),
         file: None,
@@ -148,6 +149,7 @@ fn rebinding_an_envelope_cannot_hide_changed_check_evidence() {
         ),
         ("/execution/omissions", json!(["hidden"])),
         ("/gate/warning_count", json!(1)),
+        ("/summary/suppressed", json!(1)),
         ("/gate/execution_gap_count", json!(1)),
         ("/gate/pending_check_count", json!(1)),
         ("/evidence_refs", json!([artifact()])),
@@ -397,4 +399,23 @@ fn feedback_cannot_claim_a_different_run_snapshot_gate_or_omission_inventory() {
     let mut changed = envelope;
     changed.payload["acceptance"]["omitted"] = json!(null);
     rejects_rebound(changed, "omission count conflicts");
+}
+
+#[test]
+fn retained_v1_envelope_keeps_its_original_identity_without_a_summary_field() {
+    let mut envelope = DecisionEnvelope::from_check(&report()).unwrap();
+    envelope.protocol_version = "1.0.0".into();
+    envelope.summary = None;
+    envelope.payload["summary"]
+        .as_object_mut()
+        .unwrap()
+        .remove("suppressed");
+    rebound(&mut envelope);
+    let historical = serde_json::to_vec(&envelope).unwrap();
+    assert!(DecisionEnvelope::parse(&historical).is_ok());
+    let mut altered = serde_json::to_value(&envelope).unwrap();
+    altered["summary"] = Value::Null;
+    assert!(DecisionEnvelope::parse(&serde_json::to_vec(&altered).unwrap()).is_err());
+    envelope.protocol_version = PROTOCOL_VERSION.into();
+    rejects_rebound(envelope, "Decision summary conflicts");
 }

@@ -28,6 +28,7 @@ pub use crate::policy_lifecycle::promotion_store as policy_promotion;
 pub use crate::policy_lifecycle::rollback_store as policy_rollback;
 pub use crate::policy_lifecycle::source_reviews;
 pub use crate::policy_lifecycle::validation_store as policy_validation;
+pub use crate::quality_ledger::entries as ledger;
 pub use crate::report_evidence::decision_schema;
 pub use crate::rule_catalog::catalog;
 pub use crate::rule_catalog::categories;

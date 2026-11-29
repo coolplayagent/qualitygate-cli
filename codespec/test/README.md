@@ -163,8 +163,9 @@ project-fact and CLI integration suites retain their assertions after relocation
 
 The Miri workflow lists all pure `feature::module::` prefixes in
 `jobs.miri.env.PURE_DOMAIN_MODULES`; `architecture_business_ownership_inventory_is_unique_and_miri_covers_pure_modules`
-compares this inventory with every module assigned to the pure owner. The evolution, pilot-base,
-pilot-versions and other-domain shards preserve the previous partition. Every
+compares this inventory with every module assigned to the pure owner. The five
+shards are `evolution`, `pilot-base`, `pilot-versions`, `feedback` and
+`other-domain`. The `feedback` shard runs all feedback projection tests. Every
 shard records its selected tests, fails if none are selected, and executes the
 same filters. These inventories are uploaded independently from the stable
 checks and ASan evidence.

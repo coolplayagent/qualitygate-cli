@@ -76,7 +76,11 @@ async fn execute_guarded(
         && let Err(error) =
             crate::tool_evidence::normalization::validate_invocation(spec, &check.argv)
     {
-        let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+        let mut result = CheckResult::pending(
+            &check.id,
+            check.required,
+            check.severity.unwrap_or_default(),
+        );
         result.block(
             ExecutionStatus::Blocked,
             format!("Fact producer invocation is invalid: {error:#}"),
@@ -85,7 +89,11 @@ async fn execute_guarded(
     }
     let missing = crate::env::missing_required(&check.required_env);
     if !missing.is_empty() {
-        let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+        let mut result = CheckResult::pending(
+            &check.id,
+            check.required,
+            check.severity.unwrap_or_default(),
+        );
         result.block(
             ExecutionStatus::Blocked,
             format!(
@@ -99,7 +107,11 @@ async fn execute_guarded(
         return result;
     }
     if let Err(error) = inputs.verify().await {
-        let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+        let mut result = CheckResult::pending(
+            &check.id,
+            check.required,
+            check.severity.unwrap_or_default(),
+        );
         result.block(
             ExecutionStatus::Blocked,
             format!("Command was not executed: {error:#}"),
@@ -142,7 +154,11 @@ async fn execute_checked(
         deadline,
         coverage,
     } = context;
-    let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+    let mut result = CheckResult::pending(
+        &check.id,
+        check.required,
+        check.severity.unwrap_or_default(),
+    );
     result.applicability = Applicability::Applicable;
     result.execution.argv = check.argv.clone();
     result.execution.cwd = Some(check.cwd.clone());

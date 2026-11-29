@@ -314,3 +314,26 @@ or end-to-end acceptance.
 | Staged/diff/MR identities, dirty worktrees, resource budgets and report/CLI boundaries | `snapshot::merge_request::tests`, `snapshot::selected_preflight::scenario_tests`, `snapshot::delivery::tests`, `report_evidence::report::comparison_tests`, `report_evidence::render::tests`, binary `tests::process_boundary_distinguishes_help_parser_failure_success_and_execution_gap` |
 | Small-budget shared-path, cross-file and escaping scenarios retain real public 16 MiB boundaries | `report_evidence::tool_reports::diagnostic_budget_tests`, `report_evidence::tool_reports::json_budget::tests` |
 | Child-group SIGTERM does not terminate the runner; CLI emits incomplete evidence and exits 2, then a passing run exits 0 | `runner::tests::child_group_sigterm_does_not_terminate_the_runner_or_its_next_command`; integration `tests/execution.rs::unix::child_group_sigterm_leaves_cli_alive_with_an_incomplete_report_and_exit_two` |
+
+## Rule health (#85)
+
+The three retained reports in `tests/fixtures/rule_health/three_runs` drive the
+CLI test in `tests/rule_health.rs`. It checks the counts, both text headers,
+exported schema and incomplete output for malformed, missing and empty input.
+`report_evidence::rule_health::tests` exercises run-directory discovery,
+duplicate and conflicting IDs, older reports, confinement and resource limits.
+See the [aggregation contract](../../../codespec/design/rule-health.md).
+
+## Language policy and adapter matrix
+
+The CLI tests in `tests/language_policy.rs` cover exit codes 0, 1 and 2,
+allowlist evidence, snapshot selection, unknown files, initialization with
+unsupported languages and repeatable schema-valid output. The planning and
+CLI unit tests check duplicate and unknown names, synthetic ID collisions
+and every published row against the registry used for rule validation.
+
+SARIF output (#81) is exercised by `sarif_preserves_gate_exits_locations_and_artifact_selection` and `levels_ranges_and_unlocated_findings_follow_diagnostic_evidence`. Two-level coverage (#84) is exercised by `coverage_floor_target_and_explicit_severity_use_selected_counts` in both delivery and repository scopes.
+
+### #82 / #83
+
+Fingerprint match, retained evidence, unmatched and expired entries, full/partial scope, listing and envelope schema — `tests/quality_ledger.rs`, `quality_ledger::entries::tests`.

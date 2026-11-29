@@ -45,6 +45,7 @@ fn append(m: &mut Manifest, reports: &mut Reports, index: usize, workflow: Workf
     let mut check = CheckResult::pending("check", true, Severity::Error);
     if fail {
         check.diagnostics.push(Diagnostic {
+            severity: None,
             id: "bug".into(),
             fingerprint: "fp".into(),
             file: Some("src/lib.rs".into()),

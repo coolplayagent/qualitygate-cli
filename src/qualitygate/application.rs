@@ -30,6 +30,7 @@ pub use crate::policy_lifecycle::validation_workflow as policy_validation;
 pub use crate::repair_feedback::feedback_rendering as feedback;
 pub(crate) use crate::report_evidence::generated_reports;
 pub(crate) use crate::report_evidence::project_reports;
+pub use crate::report_evidence::rule_health;
 pub(crate) use crate::report_evidence::test_counts;
 pub use crate::rule_catalog::rule_context;
 pub use crate::selfcheck::fixture_execution as selfcheck;
@@ -53,3 +54,5 @@ pub(crate) use crate::domain::*;
 pub(crate) use crate::{config, snapshot};
 #[cfg(test)]
 pub(crate) use std::sync::Arc;
+
+pub use crate::quality_ledger::evaluation as ledger;

@@ -358,3 +358,77 @@ fn task_acceptance_is_merged_and_quick_reports_pending_delivery() {
     assert_eq!(full["plan"]["acceptance"]["behavior"], "behavior-test");
     assert_eq!(full["checks"][1]["execution"]["exit_code"], 4);
 }
+
+#[test]
+fn sarif_preserves_gate_exits_locations_and_artifact_selection() {
+    let root = fixture();
+    let run = |code| report(&cli(root.path(), &["check", "--format", "sarif"]), code);
+    let early = run(2);
+    assert_eq!(
+        early["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    report(&cli(root.path(), &["init", "--format", "json"]), 0);
+    assert_eq!(run(0)["runs"][0]["results"], serde_json::json!([]));
+    std::fs::write(root.path().join("a #.txt"), "bad\r\n").unwrap();
+    let full = report(&cli(root.path(), &["check", "--format", "json"]), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let log = report(
+        &cli(
+            root.path(),
+            &[
+                "check",
+                "--format",
+                "sarif",
+                "--output-dir",
+                dir.path().to_str().unwrap(),
+            ],
+        ),
+        1,
+    );
+    assert_eq!(log["version"], "2.1.0");
+    assert!(log["$schema"].is_string());
+    let result = &log["runs"][0]["results"][0];
+    assert_eq!(result["ruleId"], "line-ending");
+    assert_eq!(
+        result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "a%20%23.txt"
+    );
+    assert_eq!(
+        result["partialFingerprints"]["qualitygate/v1"],
+        full["checks"][0]["diagnostics"][0]["fingerprint"]
+    );
+    let path = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("report.sarif");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(),
+        log
+    );
+    for args in [
+        &["check", "--envelope", "--format", "sarif"][..],
+        &["rules", "list", "--format", "sarif"],
+    ] {
+        let output = cli(root.path(), args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .to_lowercase()
+                .contains("sarif")
+        );
+    }
+    std::fs::write(
+        root.path().join("qualitygate.yaml"),
+        "schema_version: 1\nchecks: [{id: tool, argv: [missing-command-qg-sarif-fixture]}]\n",
+    )
+    .unwrap();
+    let missing = run(2);
+    let invocation = &missing["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], false);
+    assert!(invocation["toolExecutionNotifications"][0]["message"]["text"].is_string());
+}

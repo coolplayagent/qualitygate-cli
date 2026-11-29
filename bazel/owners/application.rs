@@ -230,6 +230,8 @@ pub mod report_evidence {
     pub mod project_reports;
     #[path = "report_gate.rs"]
     pub mod report_gate;
+    #[path = "rule_health.rs"]
+    pub mod rule_health;
     #[path = "report_sources.rs"]
     pub mod report_sources;
     #[path = "test_counts.rs"]
@@ -361,4 +363,10 @@ pub mod tool_evidence {
     pub use qualitygate_domain::tool_evidence::contracts;
     pub use qualitygate_domain::tool_evidence::decimal;
     pub use qualitygate_domain::tool_evidence::schema;
+}
+
+#[path = "../../src/qualitygate/quality_ledger"]
+pub mod quality_ledger {
+    #[path = "evaluation.rs"]
+    pub mod evaluation;
 }

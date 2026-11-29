@@ -59,6 +59,19 @@ async fn parser_failure_retains_machine_location_and_action_without_claiming_suc
     assert_eq!(result["diagnostics"][0]["column"], 3);
     assert_eq!(result["diagnostics"][0]["field"], "rules.bad");
     assert_eq!(result["next_steps"][0]["action"], "repair_configuration");
+    let log: serde_json::Value =
+        serde_json::from_str(&render_failure(&error, cli::Format::Sarif, context.clone()).await)
+            .unwrap();
+    assert_eq!(
+        log["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    assert!(
+        log["runs"][0]["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("unknown field")
+    );
     let text = render_failure(&error, cli::Format::Table, context.clone()).await;
     assert!(text.contains("unknown field"));
     let ordinary = anyhow::anyhow!("snapshot unavailable");

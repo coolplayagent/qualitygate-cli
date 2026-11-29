@@ -157,6 +157,7 @@ filegroup(
         "check_planning/dependencies.rs",
         "check_planning/dependencies_tests.rs",
         "check_planning/initialization.rs",
+        "quality_ledger/entries.rs",
         "check_planning/loading.rs",
         "check_planning/model.rs",
         "check_planning/parallel.rs",
@@ -312,6 +313,7 @@ filegroup(
         "builtin_rules/dependency_graph.rs",
         "builtin_rules/dependency_graph_tests.rs",
         "builtin_rules/graph_cycles.rs",
+        "builtin_rules/language_allow_list.rs",
         "builtin_rules/language_syntax.rs",
         "builtin_rules/language_syntax_tests.rs",
         "builtin_rules/native_syntax.rs",
@@ -397,6 +399,7 @@ filegroup(
         "application.rs",
         "check_planning/check_request.rs",
         "check_planning/command_applicability.rs",
+        "quality_ledger/evaluation.rs",
         "check_planning/command_applicability_tests.rs",
         "architecture_model/coverage_tests.rs",
         "architecture_model/coverage.rs",
@@ -470,6 +473,8 @@ filegroup(
         "report_evidence/report_gate_tests.rs",
         "report_evidence/report_sources.rs",
         "report_evidence/report_sources_tests.rs",
+        "report_evidence/rule_health.rs",
+        "report_evidence/rule_health_tests.rs",
         "report_evidence/test_counts.rs",
         "rule_catalog/rule_context.rs",
         "selfcheck/fixture_execution.rs",
@@ -490,6 +495,8 @@ rust_library(
     crate_root = "//bazel:owners/application.rs",
     srcs = [":application_sources"],
     compile_data = [
+        "//:rule_schemas",
+        "//:rule_health_fixtures",
         "//src/qualitygate:agent_runtime/host_decisions.rs",
         "//src/qualitygate/snapshot:delivery.rs",
     ],
@@ -544,6 +551,7 @@ filegroup(
         "policy_lifecycle/rule_lifecycle.rs",
         "report_evidence/failure.rs",
         "report_evidence/render.rs",
+        "report_evidence/sarif_output.rs",
         "//bazel:owners/interfaces.rs",
     ],
 )
@@ -568,6 +576,7 @@ rust_library(
 rust_test(
     name = "interfaces_unit_tests",
     crate = ":interfaces",
+    compile_data = ["//:rule_health_fixtures"],
     aliases = aliases(
         normal_dev = True,
         proc_macro_dev = True,

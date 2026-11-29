@@ -13,6 +13,9 @@ fn loaded(obligations: Vec<Obligation>) -> policy::Loaded {
         },
         evidence: test_support::policy(),
         plan: config::Plan {
+            exceptions: vec![],
+            suppressions: vec![],
+            languages: Vec::new(),
             rules: Default::default(),
             commands: vec![],
             order: vec!["unit".into()],

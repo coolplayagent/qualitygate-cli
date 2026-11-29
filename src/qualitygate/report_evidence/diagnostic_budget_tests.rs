@@ -264,3 +264,25 @@ fn atomic_recheck_publishes_only_complete_finding_sets() {
     assert!(output.diagnostics.is_empty());
     assert_eq!(output.metadata["diagnostic_output"]["retained"], 0);
 }
+
+#[test]
+fn suppressed_findings_share_the_active_replay_budget() {
+    for atomic in [false, true] {
+        let mut result = result();
+        result.diagnostics.push(finding("one"));
+        result.suppressed_diagnostics = Some(vec![finding("two")]);
+        result.complete();
+        attach(
+            &mut result,
+            &["replay".into()],
+            Budget {
+                max_count: 1,
+                ..Budget::default()
+            },
+            atomic,
+        );
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+        assert_eq!(result.diagnostics.len(), usize::from(!atomic));
+        assert!(result.suppressed_diagnostics.unwrap().is_empty());
+    }
+}

@@ -22,7 +22,10 @@
       "const": "urn:qualitygate:decision:1"
     },
     "protocol_version": {
-      "const": "1.0.0"
+      "enum": [
+        "1.0.0",
+        "1.1.0"
+      ]
     },
     "decision_id": {
       "type": "string",
@@ -245,6 +248,19 @@
     },
     "payload": {
       "type": "object"
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "suppressed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "suppressed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
   "allOf": [
@@ -299,6 +315,33 @@
               }
             }
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "protocol_version": {
+            "const": "1.1.0"
+          },
+          "command_kind": {
+            "enum": [
+              "check",
+              "feedback"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "summary"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "summary"
+          ]
         }
       }
     }

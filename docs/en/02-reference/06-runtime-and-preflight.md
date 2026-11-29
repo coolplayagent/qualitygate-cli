@@ -19,6 +19,21 @@ capability IDs, protocol schema versions and resource limits. Two builds sharing
 a version can have different executable digests. The digest identifies bytes;
 it does not authenticate a release or replace review of a development build.
 
+Inspect the registered syntax adapters with `qualitygate capabilities --format table`.
+The rows appear in registry order with columns for name, extensions, syntax
+capabilities and marker options. Automation can read the same rows from
+`languages[]` in JSON output. Explicit language declarations in `rules validate`
+use this registry to check each requested syntax capability.
+
+A top-level policy entry such as `languages: [rust]` adds the required
+`language-allow-list` check to both profiles. For each added path in the
+selected snapshot, a registered extension outside the allowlist produces a
+`language-not-allowed` diagnostic and exit 1. Read
+`checks[].metadata.undetected_languages` for the number of unclassified
+added paths, such as `README.md`. Duplicate or unknown names produce exit 2.
+An empty or omitted allowlist disables the check. Initialization writes the
+registered languages found during discovery into a new policy.
+
 `doctor` defaults to worktree/full. It accepts `--worktree`, `--staged`, `--diff
 BASE..HEAD`, worktree `--base`, `--profile`, `--task`, `--policy-ref`, and the four
 snapshot budget options shared with `check`. It does not accept MR, path-filter,

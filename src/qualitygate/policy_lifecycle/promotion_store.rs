@@ -38,6 +38,12 @@ pub fn bound_rules_digest(
         (None, None) => {}
         _ => bail!("Policy digest requires the selected architecture inventory and its settings"),
     }
+    if !config.suppressions.is_empty() {
+        subject["suppressions"] = serde_json::to_value(&config.suppressions)?;
+    }
+    if !config.exceptions.is_empty() {
+        subject["exceptions"] = serde_json::to_value(&config.exceptions)?;
+    }
     if !config.constraints.is_empty() {
         subject["constraints"] = serde_json::to_value(&config.constraints)?;
     }
