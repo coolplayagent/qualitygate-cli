@@ -432,6 +432,33 @@ async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_
     .await
     .unwrap();
     std::fs::write(root.path().join("source.rs"), "fn changed() {}\r\n").unwrap();
+    let sarif_dir = tempfile::tempdir().unwrap();
+    let (text, status) = parse(&[
+        "--root",
+        root.path().to_str().unwrap(),
+        "check",
+        "--format",
+        "sarif",
+        "--output-dir",
+        sarif_dir.path().to_str().unwrap(),
+    ])
+    .run()
+    .await
+    .unwrap();
+    assert_eq!(status, 1);
+    let sarif: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let run = &sarif["runs"][0];
+    assert_eq!(run["tool"]["driver"]["rules"][0]["id"], "line-ending");
+    assert_eq!(run["invocations"][0]["executionSuccessful"], true);
+    assert_eq!(run["results"][0]["ruleId"], "line-ending");
+    let saved = std::fs::read_dir(sarif_dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("report.sarif");
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), text);
     for flags in [
         vec![],
         vec!["--feedback"],
@@ -797,4 +824,135 @@ async fn library_dispatch_rejects_incompatible_sarif_options() {
                 .contains("sarif")
         );
     }
+}
+
+#[tokio::test]
+async fn rule_health_dispatch_publishes_the_same_retained_counts_in_all_formats() {
+    let root = tempfile::tempdir().unwrap();
+    let retained = root.path().join("reports");
+    std::fs::create_dir(&retained).unwrap();
+    std::fs::write(
+        retained.join("failing.json"),
+        include_bytes!("../../../../tests/fixtures/rule_health/three_runs/run-3.json"),
+    )
+    .unwrap();
+    // A broken working policy cannot invalidate observations from earlier runs.
+    std::fs::write(root.path().join("qualitygate.yaml"), "[").unwrap();
+    let args = ["rules", "health", "--reports", "reports"];
+    let (value, code) = dispatch(root.path(), &args).await.unwrap();
+    assert_eq!(code, 0);
+    let (schema, code) = dispatch(root.path(), &["schema", "rule-health"])
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    assert!(
+        jsonschema::draft202012::new(&schema)
+            .unwrap()
+            .is_valid(&value)
+    );
+    let row = &value["rules"][0];
+    assert_eq!(row["rule"], "X");
+    assert_eq!(row["fail"], 1);
+    assert_eq!(row["diagnostics"], 1);
+    assert_eq!(row["suppressed"], 1);
+
+    for (format, expected) in [
+        ("table", "X\t1\t0\t1\t0\t1\t1\t3\t3000\t3001\t0"),
+        (
+            "markdown",
+            "| X | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 3000 | 3001 | 0 |",
+        ),
+    ] {
+        let mut argv = vec!["--root", root.path().to_str().unwrap(), "--format", format];
+        argv.extend(args);
+        let (rendered, code) = parse(&argv).run().await.unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(rendered.lines().last(), Some(expected));
+    }
+    std::fs::write(retained.join("truncated.json"), "{").unwrap();
+    let err = dispatch(root.path(), &args).await.unwrap_err();
+    assert!(format!("{err:#}").contains("truncated.json"));
+}
+
+#[tokio::test]
+async fn language_policy_dispatch_reads_added_paths_from_the_selected_snapshot() {
+    let repo = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    crate::snapshot::run_git(root, &["init", "--quiet", "--template="], None)
+        .await
+        .unwrap();
+    crate::snapshot::run_git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=unit@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "base",
+        ],
+        None,
+    )
+    .await
+    .unwrap();
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nlanguages: [rust]\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src.rs"), "fn main() {}\n").unwrap();
+    crate::snapshot::run_git(root, &["add", "qualitygate.yaml", "src.rs"], None)
+        .await
+        .unwrap();
+    std::fs::write(root.join("script.py"), "print(1)\n").unwrap();
+
+    let destination = output.path().to_str().unwrap();
+    let (staged, code) = dispatch(root, &["check", "--staged", "--output-dir", destination])
+        .await
+        .unwrap();
+    assert_eq!(code, 0, "{staged}");
+    let id = crate::domain::language::ALLOW_LIST_CHECK;
+    assert_eq!(staged["plan"]["execution_order"], serde_json::json!([id]));
+    assert_eq!(staged["checks"][0]["matched_entities"], 1);
+    assert_eq!(staged["checks"][0]["metadata"]["undetected_languages"], 1);
+    assert_eq!(staged["checks"][0]["diagnostics"], serde_json::json!([]));
+
+    let (worktree, code) = dispatch(root, &["check", "--worktree", "--output-dir", destination])
+        .await
+        .unwrap();
+    assert_eq!(code, 1);
+    let check = &worktree["checks"][0];
+    assert_eq!(check["id"], id);
+    assert_eq!(check["metadata"]["allowlist"], serde_json::json!(["rust"]));
+    assert_eq!(
+        check["diagnostics"][0]["evidence"],
+        serde_json::json!({"code":"language-not-allowed","language":"python","path":"script.py"})
+    );
+}
+
+#[tokio::test]
+async fn markdown_adapter_matrix_preserves_the_machine_readable_language_rows() {
+    let (markdown, code) = parse(&["capabilities", "--format", "markdown"])
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    let yaml = markdown
+        .trim_end()
+        .strip_prefix("```yaml\n")
+        .unwrap()
+        .strip_suffix("```")
+        .unwrap();
+    let report: serde_json::Value = serde_norway::from_str(yaml).unwrap();
+    assert_eq!(
+        report["languages"],
+        serde_json::to_value(crate::domain::language::LANGUAGES).unwrap()
+    );
+    assert_eq!(report["cli_version"], env!("CARGO_PKG_VERSION"));
 }

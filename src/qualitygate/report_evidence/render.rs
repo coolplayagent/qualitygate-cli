@@ -441,6 +441,38 @@ mod tests {
     }
 
     #[test]
+    fn sarif_distinguishes_incomplete_checks_and_report_level_gaps_after_filtering() {
+        let mut report = sample_report();
+        report.checks[0].block(crate::domain::ExecutionStatus::TimedOut, "deadline");
+        report.gate = evaluate(&report.checks, &[], &[]);
+        let log: serde_json::Value = serde_json::from_str(
+            &super::report(report, Format::Sarif, Some(Severity::Warning)).unwrap(),
+        )
+        .unwrap();
+        let run = &log["runs"][0];
+        assert_eq!(run["results"].as_array().unwrap().len(), 1);
+        assert_eq!(run["results"][0]["level"], "warning");
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+            "deadline"
+        );
+        let mut report = sample_report();
+        report.gate = evaluate(&report.checks, &[], &["configuration changed".into()]);
+        let log: serde_json::Value =
+            serde_json::from_str(&super::report(report, Format::Sarif, None).unwrap()).unwrap();
+        assert_eq!(
+            log["runs"][0]["invocations"][0]["executionSuccessful"],
+            false
+        );
+        assert!(
+            log["runs"][0]["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("configuration changed")
+        );
+    }
+
+    #[test]
     fn report_output_preserves_evidence_and_limits_severity_filter_to_diagnostics() {
         let report = sample_report();
         let expected = serde_json::to_string_pretty(&report).unwrap();

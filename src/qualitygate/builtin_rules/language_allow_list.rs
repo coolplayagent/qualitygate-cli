@@ -57,9 +57,8 @@ mod tests {
     use super::*;
     use crate::{domain::Verdict, snapshot::Change};
 
-    #[test]
-    fn allowlist_compares_classified_additions_inside_feedback_scope() {
-        let mut snapshot = Snapshot {
+    fn snapshot() -> Snapshot {
+        Snapshot {
             root: ".".into(),
             identity: crate::snapshot::Identity {
                 mode: "worktree".into(),
@@ -75,7 +74,12 @@ mod tests {
             base_files: Default::default(),
             commits: Vec::new(),
             path_filter: Some("src".into()),
-        };
+        }
+    }
+
+    #[test]
+    fn allowlist_compares_classified_additions_inside_feedback_scope() {
+        let mut snapshot = snapshot();
         for (path, kind) in [
             ("src/main.rs", "added"),
             ("src/module.ts", "added"),
@@ -101,5 +105,25 @@ mod tests {
         assert_eq!(rejected.verdict, Some(Verdict::Fail));
         assert_eq!(rejected.diagnostics.len(), 1);
         assert_eq!(rejected.diagnostics[0].evidence["path"], "src/module.ts");
+    }
+    #[test]
+    fn overflowing_added_language_findings_keeps_the_check_incomplete() {
+        let mut snapshot = snapshot();
+        let change = Change {
+            kind: "added".into(),
+            old_path: None,
+            added_lines: Default::default(),
+            removed_lines: Default::default(),
+        };
+        for index in 0..=crate::domain::MAX_DIAGNOSTICS {
+            snapshot
+                .changes
+                .insert(format!("src/Module{index}.java"), change.clone());
+        }
+        let result = evaluate(&snapshot, &["rust".into()]);
+        assert_eq!(result.verdict, None);
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+        assert_eq!(result.metadata["diagnostic_output"]["complete"], false);
+        assert!(result.diagnostics.len() <= crate::domain::MAX_DIAGNOSTICS);
     }
 }

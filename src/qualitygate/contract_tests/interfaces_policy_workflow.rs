@@ -276,21 +276,24 @@ fn signed(root: &Path, request: &Value, decision: &str) -> PathBuf {
     path
 }
 
-async fn dispatch(root: &std::path::Path, args: &[&str]) -> (Value, u8) {
+fn command(root: &Path, format: &str, args: &[&str]) -> crate::interfaces::cli::Cli {
     use clap::Parser;
-    let cli = crate::interfaces::cli::Cli::try_parse_from(
+    crate::interfaces::cli::Cli::try_parse_from(
         [
             "qualitygate",
             "--root",
             root.to_str().unwrap(),
             "--format",
-            "json",
+            format,
         ]
         .into_iter()
         .chain(args.iter().copied()),
     )
-    .unwrap();
-    let (text, code) = cli.run().await.unwrap();
+    .unwrap()
+}
+
+async fn dispatch(root: &std::path::Path, args: &[&str]) -> (Value, u8) {
+    let (text, code) = command(root, "json", args).run().await.unwrap();
     (serde_json::from_str(&text).unwrap(), code)
 }
 
@@ -369,6 +372,29 @@ async fn policy_dispatch_keeps_signed_transition_and_lifecycle_evidence_separate
     assert_eq!(context["review_trust"], "signed_active_policy");
     let (config, _) = dispatch(root.path(), &["config", "--show"]).await;
     assert_eq!(config["review_trust"], "signed_active_policy");
+    // Even a well-formed candidate exception must not shadow the approved inventory.
+    let local_path = root.path().join("qualitygate.yaml");
+    let saved = std::fs::read(&local_path).unwrap();
+    let mut shadow: Value = serde_norway::from_slice(&saved).unwrap();
+    shadow["exceptions"] = json!([{"id":"local","rule_id":"line-ending","scope":{"paths":["**"]},
+        "owner":"local","reason":"draft","expires_on":"2099-01-01"}]);
+    std::fs::write(&local_path, shadow.to_string()).unwrap();
+    let list = ["policy", "exceptions", "list"];
+    let (view, code) = dispatch(root.path(), &list).await;
+    assert_eq!(code, 0);
+    assert_eq!(view["exceptions"], json!([]));
+    assert_eq!(view["policy_source"], promoted["payload"]["active_policy"]);
+    let original_trust = std::fs::read(&trust).unwrap();
+    let mut revoked: Value = serde_json::from_slice(&original_trust).unwrap();
+    revoked["evaluators"] = json!([digest(b"other evaluator")]);
+    std::fs::write(&trust, revoked.to_string()).unwrap();
+    let error = command(root.path(), "json", &list).run().await.unwrap_err();
+    assert!(
+        error.to_string().contains("no longer authorized"),
+        "{error:#}"
+    );
+    std::fs::write(&trust, original_trust).unwrap();
+    std::fs::write(local_path, saved).unwrap();
     let (request, _) = dispatch(
         root.path(),
         &[
@@ -402,4 +428,88 @@ async fn policy_dispatch_keeps_signed_transition_and_lifecycle_evidence_separate
     )
     .await;
     assert_eq!(code, 0);
+}
+
+#[tokio::test]
+async fn policy_ledger_dispatch_preserves_active_findings_and_explains_scope_and_expiry() {
+    let mut policy = json!({"schema_version":1,"rules":{"line-ending":{}},
+        "exceptions":[{"id":"legacy","rule_id":"line-ending","scope":{"paths":["legacy/**"]},
+            "owner":"team","reason":"external format","expires_on":"2099-12-31"}],
+        "checks":[{"id":"verify","argv":["git","--version"]}]});
+    let repo = repository(&policy.to_string()).await;
+    let root = repo.path();
+    std::fs::create_dir(root.join("legacy")).unwrap();
+    std::fs::write(root.join("legacy/wire.txt"), "wire\r\n").unwrap();
+    let (skipped, code) = dispatch(root, &["check"]).await;
+    assert_eq!(code, 0);
+    let check = |report: &Value| {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["id"] == "line-ending")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(check(&skipped)["applicability"], "not_applicable");
+    let list = ["policy", "exceptions", "list"];
+    for format in ["table", "markdown"] {
+        let (table, code) = command(root, format, &list).run().await.unwrap();
+        assert_eq!(code, 0);
+        assert!(table.contains("expires_on") && table.contains("active"));
+    }
+    std::fs::write(root.join("new.txt"), "fixture\r\n").unwrap();
+    let (failed, code) = dispatch(root, &["check"]).await;
+    assert_eq!(code, 1);
+    let original = check(&failed);
+    assert_eq!(
+        original["metadata"]["exceptions"]["partial"],
+        json!(["legacy"])
+    );
+    let findings = original["diagnostics"].as_array().unwrap();
+    let fingerprint = &findings
+        .iter()
+        .find(|finding| finding["file"] == "new.txt")
+        .unwrap()["fingerprint"];
+    policy["suppressions"] = json!([{"id":"wire-format","rule_id":"line-ending","fingerprint":fingerprint,
+        "category":"tool_limitation","owner":"protocol","reason":"wire format"},
+        {"id":"unused","rule_id":"line-ending","fingerprint":format!("sha256:{}", "a".repeat(64)),
+            "category":"accepted_risk","reason":"unused record"}]);
+    let policy_path = root.join("qualitygate.yaml");
+    std::fs::write(&policy_path, policy.to_string()).unwrap();
+    let (mixed, code) = dispatch(root, &["check", "--envelope"]).await;
+    assert_eq!(code, 1);
+    let result = check(&mixed["payload"]);
+    assert_eq!(result["diagnostics"][0]["file"], "legacy/wire.txt");
+    assert_eq!(result["suppressed_diagnostics"][0]["file"], "new.txt");
+    assert_eq!(result["metadata"]["unmatched_suppressions"], 1);
+    assert_eq!(mixed["summary"]["suppressed"], 1);
+    std::fs::remove_file(root.join("legacy/wire.txt")).unwrap();
+    let (passed, code) = dispatch(root, &["check"]).await;
+    assert_eq!(code, 0);
+    assert_eq!(check(&passed)["verdict"], "pass");
+    policy["suppressions"][0]["expires_on"] = json!("2001-01-01");
+    policy["exceptions"][0]["expires_on"] = json!("2001-01-01");
+    std::fs::write(&policy_path, policy.to_string()).unwrap();
+    let (blocked, code) = dispatch(root, &["check"]).await;
+    assert_eq!(code, 2);
+    assert!(
+        check(&blocked)["execution"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("expired suppression wire-format")
+    );
+    assert_eq!(check(&blocked)["diagnostics"][0]["file"], "new.txt");
+    std::fs::write(root.join("legacy/wire.txt"), "wire\r\n").unwrap();
+    let (excluded, code) = dispatch(root, &["check", "--path", "legacy"]).await;
+    assert_eq!(code, 2);
+    assert!(
+        check(&excluded)["execution"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("expired exception legacy")
+    );
+    let (view, code) = dispatch(root, &list).await;
+    assert_eq!(code, 0);
+    assert_eq!(view["exceptions"][0]["status"], "expired");
 }

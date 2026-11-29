@@ -3,7 +3,7 @@ use crate::{
     config::{
         RuleSetting,
         catalog::Entry,
-        ledger::{Exception, Suppression},
+        ledger::{Exception, Expiry, Suppression},
     },
     domain::{CheckResult, ExecutionStatus, Verdict},
     snapshot::Snapshot,
@@ -19,7 +19,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Coverage {
     partial: Vec<String>,
-    full: Option<String>,
+    full: Vec<(Expiry, String)>,
     blocker: Option<String>,
 }
 impl Coverage {
@@ -33,7 +33,7 @@ impl Coverage {
     pub(crate) fn outcome(&self, result: &mut CheckResult) -> bool {
         if let Some(reason) = &self.blocker {
             result.block(ExecutionStatus::Blocked, reason);
-        } else if let Some(reason) = &self.full {
+        } else if let Some((_, reason)) = self.full.first() {
             result.skip(reason);
         } else {
             return false;
@@ -47,9 +47,72 @@ impl Coverage {
                 .insert("exceptions".into(), json!({"partial":self.partial}));
         }
     }
+    pub(crate) fn into_expiries(self) -> Vec<(Expiry, String)> {
+        self.full
+    }
+
     pub(crate) fn blocker(&self) -> Option<&str> {
         self.blocker.as_deref()
     }
+}
+
+struct Selector {
+    paths: globset::GlobSet,
+    languages: Vec<String>,
+    independent: bool,
+}
+
+impl Selector {
+    fn new(paths: &[String], languages: &[String], independent: bool) -> Result<Self> {
+        let mut globs = GlobSetBuilder::new();
+        for path in paths {
+            globs.add(Glob::new(path)?);
+        }
+        Ok(Self {
+            paths: globs.build()?,
+            languages: languages.to_vec(),
+            independent,
+        })
+    }
+}
+
+fn selectors(entry: &Entry, setting: &RuleSetting) -> Result<Vec<Selector>> {
+    if let Some(rule) = &entry.custom {
+        // Producer facts can depend on inputs outside every syntax selector.
+        if !rule.fact_sources.is_empty() {
+            return Ok(vec![Selector::new(&[], &[], true)?]);
+        }
+        let mut result = vec![Selector::new(
+            &rule.applies_to.paths,
+            &rule.language,
+            false,
+        )?];
+        for source in rule.sources.values() {
+            result.push(Selector::new(
+                &source.applies_to.paths,
+                &source.language,
+                true,
+            )?);
+        }
+        return Ok(result);
+    }
+    // An ecosystem label cannot narrow manifest or whole-graph changes.
+    // Only configured file selectors constrain a built-in rule's changed paths.
+    let strings = |key| -> Result<Vec<String>> {
+        setting
+            .parameters
+            .get(key)
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map(Option::unwrap_or_default)
+            .map_err(Into::into)
+    };
+    Ok(vec![Selector::new(
+        &strings("paths")?,
+        &strings("languages")?,
+        false,
+    )?])
 }
 
 pub(crate) fn coverage(
@@ -63,34 +126,7 @@ pub(crate) fn coverage(
     if entries.is_empty() {
         return Ok(result);
     }
-    let mut paths = GlobSetBuilder::new();
-    let mut languages: Vec<&str> = Vec::new();
-    if let Some(rule) = &entry.custom {
-        // Named sources may contribute paths outside the primary selector. Use the
-        // entire change in that case, so a narrow primary source cannot hide another.
-        if rule.sources.is_empty() && rule.fact_sources.is_empty() {
-            for pattern in &rule.applies_to.paths {
-                paths.add(Glob::new(pattern)?);
-            }
-            languages.extend(rule.language.iter().map(String::as_str));
-        }
-    } else if entry.builtin.is_some() {
-        // The package language describes an ecosystem. Only explicit selectors
-        // constrain the changed paths of an executable built-in rule.
-        if let Some(patterns) = setting.parameters.get("paths").and_then(|v| v.as_array()) {
-            for pattern in patterns.iter().filter_map(|v| v.as_str()) {
-                paths.add(Glob::new(pattern)?);
-            }
-        }
-        if let Some(names) = setting
-            .parameters
-            .get("languages")
-            .and_then(|v| v.as_array())
-        {
-            languages.extend(names.iter().filter_map(|v| v.as_str()));
-        }
-    }
-    let paths = paths.build()?;
+    let selectors = selectors(entry, setting)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut range = Vec::new();
     for (path, delta) in &snapshot.changes {
@@ -111,12 +147,15 @@ pub(crate) fn coverage(
                 Instant::now() < deadline,
                 "Exception scope evaluation exceeded its deadline"
             );
-            if !snapshot.feedback_includes(name) || !paths.is_empty() && !paths.is_match(name) {
-                continue;
-            }
             let language =
                 crate::domain::language::for_text_source(name, file.map_or(&[][..], |f| &f.bytes));
-            if languages.is_empty() || language.is_some_and(|name| languages.contains(&name)) {
+            if selectors.iter().any(|selector| {
+                (selector.independent || snapshot.feedback_includes(name))
+                    && (selector.paths.is_empty() || selector.paths.is_match(name))
+                    && (selector.languages.is_empty()
+                        || language
+                            .is_some_and(|lang| selector.languages.iter().any(|item| item == lang)))
+            }) {
                 range.push((name, language));
             }
         }
@@ -154,7 +193,7 @@ pub(crate) fn coverage(
                     .blocker
                     .get_or_insert_with(|| format!("expired {reason}"));
             } else {
-                result.full.get_or_insert(reason);
+                result.full.push((exception.expires_on.clone(), reason));
             }
         }
     }
@@ -277,16 +316,16 @@ mod tests {
             added_lines: Default::default(),
             removed_lines: Default::default(),
         };
-        assert!(evaluate(&snapshot).full.is_none());
+        assert!(evaluate(&snapshot).full.is_empty());
         snapshot
             .changes
             .insert("legacy/A.java".into(), change.clone());
-        assert!(evaluate(&snapshot).full.is_some());
+        assert!(!evaluate(&snapshot).full.is_empty());
         change.kind = "renamed".into();
         change.old_path = Some("new/pom.xml".into());
         snapshot.changes.insert("legacy/pom.xml".into(), change);
         let partial = evaluate(&snapshot);
-        assert!(partial.full.is_none());
+        assert!(partial.full.is_empty());
         assert_eq!(partial.partial, ["old"]);
     }
 
@@ -294,17 +333,53 @@ mod tests {
     fn a_suppressed_finding_cannot_repair_an_execution_gap() {
         let mut result = CheckResult::pending("rule", true, crate::domain::Severity::Error);
         let diagnostic: crate::domain::Diagnostic=serde_json::from_value(json!({
-            "id":"finding","fingerprint":"key","message":"review","evidence":{},"fix":"repair","recheck":{"argv":[]}
+            "id":"finding","fingerprint":format!("sha256:{}", "a".repeat(64)),"message":"review","evidence":{},"fix":"repair","recheck":{"argv":[]}
         })).unwrap();
         result.diagnostics.push(diagnostic);
         result.block(ExecutionStatus::TimedOut, "deadline");
-        let entry =
-            serde_json::from_value(json!({"id":"waive","rule_id":"rule","fingerprint":"key",
-            "category":"accepted_risk","reason":"known"}))
-            .unwrap();
+        let entry = serde_json::from_value(
+            json!({"id":"waive","rule_id":"rule","fingerprint":format!("sha256:{}", "a".repeat(64)),
+            "category":"accepted_risk","reason":"known"}),
+        )
+        .unwrap();
         suppress(&mut result, &[&entry], 0);
         assert_eq!(result.suppressed_diagnostics.unwrap().len(), 1);
         assert_eq!(result.execution.status, ExecutionStatus::TimedOut);
         assert_eq!(result.verdict, None);
+    }
+    #[test]
+    fn named_sources_keep_their_independent_scope_without_including_unrelated_changes() {
+        let mut snapshot =
+            crate::application::test_support::snapshot(std::path::Path::new("fixture"));
+        snapshot.path_filter = Some("legacy".into());
+        let entry:Entry=serde_json::from_value(json!({"origin":"fixture","package":"project","custom":{
+            "schema_version":3,"id":"files","version":1,"source":{"document":"docs.md","section":"test","content_hash":"unit"},
+            "when":{"entity":"file"},"fix":"review","applies_to":{"paths":["legacy/**"]},"sources":{"tests":{
+                "when":{"entity":"file"},"applies_to":{"paths":["tests/**"]},"requires_capabilities":["files"]
+            }}
+        }})).unwrap();
+        let exceptions = [serde_json::from_value(
+            json!({"id":"e","rule_id":"files","owner":"team","reason":"migration",
+            "scope":{"paths":["legacy/**"],"languages":["rust"]},"expires_on":"2099-01-01"}),
+        )
+        .unwrap()];
+        let change = crate::snapshot::Change {
+            kind: "added".into(),
+            old_path: None,
+            added_lines: Default::default(),
+            removed_lines: Default::default(),
+        };
+        snapshot
+            .changes
+            .insert("legacy/a.rs".into(), change.clone());
+        snapshot
+            .changes
+            .insert("docs/notes.md".into(), change.clone());
+        let eval = |s: &Snapshot| coverage(&exceptions, &entry, &entry.defaults(), s, 0).unwrap();
+        assert!(!eval(&snapshot).full.is_empty());
+        snapshot.changes.insert("tests/a.rs".into(), change);
+        let c = eval(&snapshot);
+        assert!(c.full.is_empty());
+        assert_eq!(c.partial, ["e"]);
     }
 }

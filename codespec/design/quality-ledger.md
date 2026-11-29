@@ -1,7 +1,9 @@
 # Rule suppressions and scoped exceptions (#82, #83)
 
 The selected policy carries two bounded lists. A suppression binds one configured
-rule and its canonical diagnostic fingerprint to an explicit category and reason.
+rule and its diagnostic fingerprint to an explicit category and reason. Loading
+normalizes hexadecimal SHA-256 fingerprints to the emitted lowercase spelling
+before validation checks for duplicate bindings.
 An exception binds a configured rule to path globs and/or languages, an owner,
 a reason and an inclusive UTC calendar date. The config loader checks identities,
 scope and dates before the plan copies entries from the selected policy.

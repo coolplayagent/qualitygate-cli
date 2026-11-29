@@ -89,11 +89,21 @@ pub struct DecisionEnvelope {
     pub policy: DecisionPolicy,
     pub execution: DecisionExecution,
     pub gate: DecisionGate,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_summary"
+    )]
     pub summary: Option<DecisionSummary>,
     pub evidence_refs: Vec<Artifact>,
     pub verification: VerificationBoundary,
     pub payload: Value,
+}
+
+fn present_summary<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<DecisionSummary>, D::Error> {
+    DecisionSummary::deserialize(input).map(Some)
 }
 
 fn digest(bytes: &[u8]) -> String {

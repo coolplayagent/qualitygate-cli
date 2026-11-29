@@ -413,6 +413,9 @@ fn retained_v1_envelope_keeps_its_original_identity_without_a_summary_field() {
     rebound(&mut envelope);
     let historical = serde_json::to_vec(&envelope).unwrap();
     assert!(DecisionEnvelope::parse(&historical).is_ok());
+    let mut altered = serde_json::to_value(&envelope).unwrap();
+    altered["summary"] = Value::Null;
+    assert!(DecisionEnvelope::parse(&serde_json::to_vec(&altered).unwrap()).is_err());
     envelope.protocol_version = PROTOCOL_VERSION.into();
     rejects_rebound(envelope, "Decision summary conflicts");
 }

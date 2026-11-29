@@ -329,3 +329,61 @@ async fn baseline_file_reports_normalize_workspace_locations_before_ratchet_comp
             .any(|a| a.path.ends_with("baseline-report-0"))
     );
 }
+
+#[tokio::test]
+async fn target_escalation_preserves_other_diagnostic_severities_and_report_identity() {
+    let workspace = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let mut snapshot = crate::application::test_support::snapshot(workspace.path());
+    snapshot.files.insert(
+        "source.rs".into(),
+        snapshot::File {
+            bytes: b"one\ntwo\n".to_vec(),
+            executable: false,
+        },
+    );
+    let snapshot = Arc::new(snapshot);
+    let mut command = check(true);
+    let spec = &mut command.reports[0];
+    spec.minimum_coverage = Some(50.);
+    spec.target_coverage = Some(100.);
+    spec.require_branch_coverage = false;
+    spec.coverage_paths = vec!["*.rs".into()];
+    let bytes = br#"{"issues":[],"coverage_files":["source.rs"],"coverage":[
+        {"file":"source.rs","line":1,"hits":1},{"file":"source.rs","line":2,"hits":0}]}"#;
+    for configured in [None, Some(Severity::Error)] {
+        command.severity = configured;
+        let mut result = CheckResult::pending("analysis", true, Severity::Error);
+        let original = crate::adapters::rules::diagnostic(
+            "other",
+            None,
+            None,
+            "a separate warning".into(),
+            json!({}),
+            "repair",
+            "other",
+        );
+        result.diagnostics.push(crate::domain::Diagnostic {
+            severity: Some(Severity::Warning),
+            ..original
+        });
+        assert!(
+            collect(
+                &command,
+                workspace.path(),
+                artifacts.path(),
+                &snapshot,
+                &mut result,
+                bytes
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(result.diagnostics[0].severity, Some(Severity::Warning));
+        assert_eq!(
+            result.diagnostics[1].severity,
+            Some(configured.unwrap_or(Severity::Warning))
+        );
+        assert_eq!(result.diagnostics[1].evidence["status"], "below_target");
+    }
+}

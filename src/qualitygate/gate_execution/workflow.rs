@@ -185,11 +185,9 @@ pub(crate) async fn check_prepared(
     let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
     let ledger_now = config::policy_store::now()?;
     let mut ledger_gaps = Vec::new();
+    let mut exception_expiries = Vec::new();
     let mut suppressions = std::collections::BTreeMap::<_, Vec<_>>::new();
     for entry in &plan.suppressions {
-        if let Some(reason) = entry.expired_reason(ledger_now) {
-            ledger_gaps.push(reason);
-        }
         suppressions
             .entry(entry.rule_id.as_str())
             .or_default()
@@ -460,6 +458,7 @@ pub(crate) async fn check_prepared(
             if let Some(reason) = coverage.blocker() {
                 ledger_gaps.push(reason.to_owned());
             }
+            exception_expiries.extend(coverage.into_expiries());
         }
         if let Some(entries) = suppressions.remove(id.as_str()) {
             crate::quality_ledger::evaluation::suppress(&mut result, &entries, ledger_now);
@@ -601,10 +600,18 @@ pub(crate) async fn check_prepared(
             result.suppressed_diagnostics.get_or_insert_with(Vec::new);
         }
     }
-    if (!plan.suppressions.is_empty() || !plan.exceptions.is_empty())
-        && config::policy_store::now()? / 86400 != ledger_now / 86400
-    {
-        invalid.push("Ledger evaluation crossed a UTC date boundary; recheck expiry".into());
+    if !plan.suppressions.is_empty() || !exception_expiries.is_empty() {
+        let completed_at = config::policy_store::now()?.max(ledger_now);
+        ledger_gaps.extend(
+            plan.suppressions
+                .iter()
+                .filter_map(|entry| entry.expired_reason(completed_at)),
+        );
+        for (expiry, reason) in exception_expiries {
+            if expiry.expired(completed_at) {
+                ledger_gaps.push(format!("expired {reason} during the check"));
+            }
+        }
     }
     invalid.extend(ledger_gaps);
     let summary = Summary::from_checks(&results);

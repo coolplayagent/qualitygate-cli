@@ -59,11 +59,24 @@ pub enum Category {
 pub struct Suppression {
     pub id: String,
     pub rule_id: String,
+    #[serde(deserialize_with = "fingerprint")]
     pub fingerprint: String,
     pub category: Category,
     pub reason: String,
     pub owner: Option<String>,
     pub expires_on: Option<Expiry>,
+}
+
+/// Match identities using the same canonical spelling as emitted diagnostics.
+fn fingerprint<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let mut value = String::deserialize(input)?;
+    value.make_ascii_lowercase();
+    if !crate::domain::digest::is_sha256(&value) {
+        return Err(serde::de::Error::custom(
+            "Expected a sha256 fingerprint and 64 hexadecimal digits",
+        ));
+    }
+    Ok(value)
 }
 
 impl Suppression {
@@ -223,6 +236,9 @@ mod tests {
         }
         let mut other = s.clone();
         other["id"] = json!("another");
+        other["fingerprint"] = json!(format!("SHA256:{}", "A".repeat(64)));
+        let normalized: Suppression = serde_json::from_value(other.clone()).unwrap();
+        assert_eq!(normalized.fingerprint, s["fingerprint"].as_str().unwrap());
         assert!(!valid(vec![s.clone(), other], vec![]));
         assert!(!valid(vec![s.clone(), s], vec![]));
         for key in ["expires_on", "owner", "reason"] {

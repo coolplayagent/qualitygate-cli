@@ -120,3 +120,22 @@ fn explicitly_null_command_or_task_severity_is_invalid() {
     );
     assert!(serde_json::from_value::<Acceptance>(json!({"id":"verify","description":"condition","verification":{"check_id":"unit","argv":["tool"]},"severity":null})).is_err());
 }
+
+#[test]
+fn coverage_target_requires_an_ordered_pair_within_the_percentage_range() {
+    for (floor, target, valid) in [
+        (Some(0.), 0., true),
+        (Some(100.), 100., true),
+        (Some(95.), 90., false),
+        (Some(0.), 101., false),
+        (Some(0.), -1., false),
+        (None, 95., false),
+    ] {
+        let config = serde_json::from_value(json!({"schema_version":1,"checks":[{
+            "id":"coverage","argv":["tool"],"reports":[{"path":"cov","format":"lcov",
+            "coverage_paths":["src/**"],"minimum_coverage":floor,"target_coverage":target}]
+        }]}))
+        .unwrap();
+        assert_eq!(validate(&config).is_ok(), valid, "{floor:?}/{target}");
+    }
+}

@@ -576,6 +576,7 @@ rust_library(
 rust_test(
     name = "interfaces_unit_tests",
     crate = ":interfaces",
+    compile_data = ["//:rule_health_fixtures"],
     aliases = aliases(
         normal_dev = True,
         proc_macro_dev = True,

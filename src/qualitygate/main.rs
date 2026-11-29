@@ -46,6 +46,10 @@ mod tests {
             (vec!["qualitygate", "--help"], 0),
             (vec!["qualitygate", "unknown-command"], 2),
             (
+                vec!["qualitygate", "--format", "sarif", "--envelope", "check"],
+                2,
+            ),
+            (
                 vec!["qualitygate", "--format", "json", "schema", "decision"],
                 0,
             ),
