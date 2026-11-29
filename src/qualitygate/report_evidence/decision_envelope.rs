@@ -605,7 +605,8 @@ impl DecisionEnvelope {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let envelope: Self = serde_json::from_slice(bytes)?;
+        // Track parse positions as the input is consumed, including on malformed envelopes.
+        let envelope: Self = serde_json::from_reader(bytes)?;
         envelope.validate()?;
         Ok(envelope)
     }

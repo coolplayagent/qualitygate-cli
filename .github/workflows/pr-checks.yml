@@ -416,7 +416,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [evolution, pilot-base, pilot-versions, other-domain]
+        shard: [evolution, pilot-base, pilot-versions, feedback, other-domain]
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install nightly --profile minimal --component miri
@@ -435,9 +435,12 @@ jobs:
             pilot-versions)
               filters=(pilot_acceptance::pilot_contracts::tests::v)
               ;;
+            feedback)
+              filters=(repair_feedback::feedback_projection::)
+              ;;
             other-domain)
               mapfile -t filters < <(printf '%s' "$PURE_DOMAIN_MODULES")
-              filters+=(--skip policy_lifecycle::evolution:: --skip pilot_acceptance::pilot_contracts::tests::)
+              filters+=(--skip policy_lifecycle::evolution:: --skip pilot_acceptance::pilot_contracts::tests:: --skip repair_feedback::feedback_projection::)
               ;;
             *)
               echo "Unknown Miri shard" >&2
