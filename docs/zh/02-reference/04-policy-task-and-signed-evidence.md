@@ -99,3 +99,20 @@ diff/MR 和历史快照。排除的资源不进入命令执行目录，不接受
 验证摘要绑定这些证据与完整排除清单，不哈希被排除的内容。doctor 预算及 init 预检提供
 同样的分类证据，但路径详情有上限、总数完整，须查看 `details_truncated`。原有
 `excluded_paths` 仍为两类排除的合并清单。
+
+## 按指纹抑制诊断和按范围豁免规则
+
+从 `check --format json` 复制 `checks[].id` 和
+`checks[].diagnostics[].fingerprint`。在策略 `suppressions` 中填写
+`id`、`rule_id`、`fingerprint`、`category`、`reason`，可选填
+`owner` 和 `expires_on`。分类为 `false_positive`、`accepted_risk`、
+`migration`、`tool_limitation`。命中项保存在 `suppressed_diagnostics`，
+报告及 check envelope 的 `summary.suppressed` 提供总数。
+
+`exceptions` 按规则的变更范围判定适用性。每项包含 `id`、`rule_id`、
+`scope`、`owner`、`reason`、`expires_on`，可选填 `approval_ref`。
+`scope.paths` 支持仓库相对 glob，`scope.languages` 接受注册语言。
+两者同时声明时取交集。完整覆盖使检查跳过，部分覆盖时照常执行并记录
+`metadata.exceptions.partial`。使用 `policy exceptions list --format json`
+或 `--format table` 查看当前策略中的记录和状态。
+截止日期包含当天（UTC）。已过期的抑制记录或完全覆盖的过期豁免会使门禁返回 2。

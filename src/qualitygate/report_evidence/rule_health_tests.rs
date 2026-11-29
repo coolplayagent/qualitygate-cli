@@ -23,6 +23,8 @@ fn aggregates_file_and_run_directory_observations_and_deduplicates_bytes() {
     );
     let mut old = serde_json::from_slice::<Value>(PASS).unwrap();
     old["run_id"] = json!("old");
+    old["summary"]["pass"] = json!(0);
+    old["summary"]["incomplete"] = json!(1);
     let check = &mut old["checks"][0];
     check
         .as_object_mut()
@@ -57,8 +59,21 @@ fn malformed_conflicting_or_filtered_reports_reject_the_collection() {
     }
     let mut filtered: Value = serde_json::from_slice(FAIL).unwrap();
     filtered["summary"]["diagnostics_filtered"] = json!(1);
-    fs::write(invalid, filtered.to_string()).unwrap();
+    fs::write(&invalid, filtered.to_string()).unwrap();
     assert!(format!("{:#}", collect(root, Path::new(".")).unwrap_err()).contains("unfiltered"));
+    filtered["summary"]["diagnostics_filtered"] = json!(0);
+    filtered["summary"]["diagnostics_total"] = json!(17);
+    fs::write(&invalid, filtered.to_string()).unwrap();
+    assert!(
+        format!("{:#}", collect(root, Path::new(".")).unwrap_err()).contains("summary disagrees")
+    );
+    filtered["summary"]["diagnostics_total"] = json!(1);
+    filtered["checks"][0]["metadata"]["unmatched_suppressions"] = json!(-1);
+    fs::write(invalid, filtered.to_string()).unwrap();
+    assert!(
+        format!("{:#}", collect(root, Path::new(".")).unwrap_err())
+            .contains("Invalid unmatched_suppressions")
+    );
 }
 
 #[test]

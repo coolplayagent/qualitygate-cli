@@ -459,9 +459,7 @@ pub(crate) async fn check_prepared(
         {
             invalid.push(reason);
         }
-        if result.execution.status == ExecutionStatus::Completed
-            && result.verdict == Some(Verdict::Pass)
-        {
+        if result.satisfies_prerequisite() {
             passing.insert(result.id.clone());
             rule_context.publish(&result.id, produced);
         }

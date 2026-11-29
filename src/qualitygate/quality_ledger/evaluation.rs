@@ -67,7 +67,9 @@ pub(crate) fn coverage(
             }
             languages.extend(rule.language.iter().map(String::as_str));
         }
-    } else if let Some(rule) = &entry.builtin {
+    } else if entry.builtin.is_some() {
+        // The package language describes an ecosystem. Only explicit selectors
+        // constrain the changed paths of an executable built-in rule.
         if let Some(patterns) = setting.parameters.get("paths").and_then(|v| v.as_array()) {
             for pattern in patterns.iter().filter_map(|v| v.as_str()) {
                 paths.add(Glob::new(pattern)?);
@@ -79,8 +81,6 @@ pub(crate) fn coverage(
             .and_then(|v| v.as_array())
         {
             languages.extend(names.iter().filter_map(|v| v.as_str()));
-        } else {
-            languages.extend(rule.language.iter().map(String::as_str));
         }
     }
     let paths = paths.build()?;
@@ -222,4 +222,43 @@ pub(crate) fn suppress(
         result.block(ExecutionStatus::Blocked, message);
     }
     expired
+}
+
+/// List entries from the same authenticated policy authority as the check command.
+pub async fn list(root: std::path::PathBuf, path: String) -> Result<serde_json::Value> {
+    let active = crate::application::policy_active::load(root.clone()).await?;
+    if let Some(active) = &active {
+        ensure!(
+            active.active.evaluator_digest() == crate::application::evaluator_digest().await?,
+            "Active policy requires revalidation with this evaluator executable"
+        );
+    }
+    tokio::task::spawn_blocking(move || {
+        let (policy, source) = if let Some(active) = active {
+            (
+                active.active.frozen.resolve(&active.active.config)?.0,
+                active.active.reference,
+            )
+        } else {
+            let config = crate::config::read(&root, path.as_ref())?;
+            let catalog = crate::config::catalog::read(&root, &config)?;
+            (catalog.resolve(&config)?, path)
+        };
+        let now = crate::config::policy_store::now()?;
+        let rows = policy
+            .exceptions
+            .iter()
+            .map(|entry| {
+                let mut row = serde_json::to_value(entry)?;
+                row["status"] = json!(if entry.expires_on.expired(now) {
+                    "expired"
+                } else {
+                    "active"
+                });
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({"kind":"policy_exceptions","policy_source":source,"exceptions":rows}))
+    })
+    .await?
 }

@@ -1,6 +1,6 @@
 //! Typed execution evidence; report metadata is only a display projection.
 
-use crate::domain::{CheckResult, ExecutionStatus, ProjectFacts, Verdict};
+use crate::domain::{CheckResult, ProjectFacts};
 use crate::tool_evidence::contracts::ToolFacts;
 
 #[derive(Default)]
@@ -18,8 +18,7 @@ pub(crate) struct ExecutionOutcome {
 
 impl ExecutionOutcome {
     pub(crate) fn new(check_result: CheckResult, evidence: ProducedEvidence) -> Self {
-        let usable = check_result.execution.status == ExecutionStatus::Completed
-            && check_result.verdict == Some(Verdict::Pass);
+        let usable = check_result.satisfies_prerequisite();
         Self {
             check_result,
             evidence: if usable {

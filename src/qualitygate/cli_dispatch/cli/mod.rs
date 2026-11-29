@@ -370,6 +370,9 @@ impl Cli {
     /// Dispatch once into a heap-owned future so unrelated commands do not
     /// contribute temporary slots to every poll of a nested check operation.
     pub fn run(self) -> CommandFuture {
+        if let Err(error) = self.validate_output() {
+            return Box::pin(std::future::ready(Err(error)));
+        }
         if let Command::Check(args) = self.command {
             Box::pin(check::run(
                 self.root,

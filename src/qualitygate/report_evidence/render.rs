@@ -59,7 +59,9 @@ pub(crate) fn metadata(
     if format == Format::Json {
         return Ok(serde_json::to_string_pretty(value)?);
     }
-    if let Some(rows) = value["exceptions"].as_array() {
+    if value["kind"] == "policy_exceptions"
+        && let Some(rows) = value["exceptions"].as_array()
+    {
         let keys = ["id", "rule_id", "owner", "expires_on", "status"];
         let markdown = format == Format::Markdown;
         let separator = if markdown { " | " } else { "\t" };

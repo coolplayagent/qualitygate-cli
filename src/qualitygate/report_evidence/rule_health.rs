@@ -1,6 +1,6 @@
 //! Bounded read-only aggregation of retained check reports.
 
-use crate::domain::{CheckResult, Report, Verdict};
+use crate::domain::{CheckResult, Report, Summary, Verdict};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -158,6 +158,10 @@ fn observe_file(
     ensure!(
         report.summary.diagnostics_filtered == 0,
         "Expected an unfiltered retained report"
+    );
+    ensure!(
+        report.summary == Summary::from_checks(&report.checks),
+        "Report summary disagrees with retained checks"
     );
     let digest = crate::domain::digest::sha256(&bytes);
     if let Some(prior) = runs.insert(report.run_id.clone(), digest.clone()) {

@@ -138,3 +138,7 @@ selfcheck 执行随包 fixtures 并与独立 golden 对照。试点命令校验�
 
 最多读取 256 个文件，单个文件上限 16 MiB，共用 30 秒时限。相同运行 ID、
 相同字节的报告只计一次。冲突、损坏或超出预算会返回退出码 2，不输出部分统计。
+
+## SARIF 代码扫描
+
+`qualitygate check --format sarif` 将结果写到标准输出。指定 `--output-dir DIR` 时，本次运行的目录中还会保存 `report.sarif`。退出码 0、1、2 分别表示通过、发现违规、检查不完整。缺少工具和执行超时的原因可在 `toolExecutionNotifications` 中查看。GitHub 和 GitLab 的接入示例见[英文命令参考](../../en/02-reference/01-cli-commands.md#sarif-code-scanning)。

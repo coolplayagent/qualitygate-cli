@@ -780,3 +780,21 @@ async fn capabilities_matrix_matches_registry_and_validator_in_declaration_order
     }
     assert!(lines.next().is_none());
 }
+
+#[tokio::test]
+async fn library_dispatch_rejects_incompatible_sarif_options() {
+    for args in [
+        vec!["rules", "list", "--format", "sarif"],
+        vec!["check", "--format", "sarif", "--envelope"],
+    ] {
+        assert!(
+            parse(&args)
+                .run()
+                .await
+                .unwrap_err()
+                .to_string()
+                .to_lowercase()
+                .contains("sarif")
+        );
+    }
+}

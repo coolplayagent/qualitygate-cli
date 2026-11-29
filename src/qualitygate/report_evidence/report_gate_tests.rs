@@ -830,3 +830,58 @@ fn delivery_multilocation_finding_displays_the_changed_location() {
     assert_eq!(result.diagnostics[0].file.as_deref(), Some("src/a.rs"));
     assert_eq!(result.diagnostics[0].range.as_ref().unwrap().start_line, 2);
 }
+
+#[test]
+fn coverage_levels_compare_each_required_measurement_at_inclusive_boundaries() {
+    for (floor, target, hit, branches, required, status) in [
+        (0.0, 0.0, 0, 0, true, "meets_target"),
+        (0.0, 100.0, 0, 100, true, "below_target"),
+        (100.0, 100.0, 1, 99, true, "below_floor"),
+        (80.0, 95.0, 1, 80, true, "below_target"),
+        (80.0, 95.0, 1, 95, true, "meets_target"),
+        (80.0, 95.0, 1, 0, false, "meets_target"),
+    ] {
+        let mut spec = coverage_spec("changed_lines");
+        spec.minimum_coverage = Some(floor);
+        spec.target_coverage = Some(target);
+        spec.require_branch_coverage = required;
+        let mut result = pending();
+        let data = coverage(&[("src/a.rs", 2, hit, 100, branches)]);
+        apply_data(&mut result, &spec, data, None).unwrap();
+        assert_eq!(result.metadata["report:coverage"]["status"], status);
+        assert_eq!(result.diagnostics.is_empty(), status == "meets_target");
+    }
+}
+
+#[test]
+fn two_level_coverage_distinguishes_floor_and_target_for_lines_and_required_branches() {
+    for (line_hits, branch_hits, floor, target, status, severity) in [
+        (0, 2, 0.0, 0.0, "meets_target", None),
+        (0, 2, 0.0, 100.0, "below_target", Some(Severity::Warning)),
+        (0, 2, 50.0, 100.0, "below_floor", Some(Severity::Error)),
+        (1, 1, 50.0, 100.0, "below_target", Some(Severity::Warning)),
+        (1, 1, 100.0, 100.0, "below_floor", Some(Severity::Error)),
+        (1, 2, 100.0, 100.0, "meets_target", None),
+    ] {
+        let mut spec = coverage_spec("changed_lines");
+        spec.minimum_coverage = Some(floor);
+        spec.target_coverage = Some(target);
+        let mut result = pending();
+        apply_data(
+            &mut result,
+            &spec,
+            coverage(&[("src/a.rs", 2, line_hits, 2, branch_hits)]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.metadata["report:coverage"]["status"], status);
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .map(|d| d.severity.unwrap())
+                .collect::<Vec<_>>(),
+            severity.into_iter().collect::<Vec<_>>()
+        );
+    }
+}

@@ -331,3 +331,9 @@ allowlist evidence, snapshot selection, unknown files, initialization with
 unsupported languages and repeatable schema-valid output. The planning and
 CLI unit tests check duplicate and unknown names, synthetic ID collisions
 and every published row against the registry used for rule validation.
+
+SARIF output (#81) is exercised by `sarif_preserves_gate_exits_locations_and_artifact_selection` and `levels_ranges_and_unlocated_findings_follow_diagnostic_evidence`. Two-level coverage (#84) is exercised by `coverage_floor_target_and_explicit_severity_use_selected_counts` in both delivery and repository scopes.
+
+### #82 / #83
+
+Fingerprint match, retained evidence, unmatched and expired entries, full/partial scope, listing and envelope schema — `tests/quality_ledger.rs`, `quality_ledger::entries::tests`.

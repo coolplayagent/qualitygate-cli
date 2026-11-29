@@ -23,6 +23,13 @@ fn schema_one() -> u32 {
 fn yes() -> bool {
     true
 }
+// Absence inherits the default. A present value must name a severity.
+fn explicit_severity<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Severity>, D::Error> {
+    Severity::deserialize(deserializer).map(Some)
+}
+
 fn timeout() -> u64 {
     300
 }
@@ -219,7 +226,11 @@ pub struct CommandCheck {
     pub timeout_seconds: u64,
     #[serde(default = "yes")]
     pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "explicit_severity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub severity: Option<Severity>,
     #[serde(default)]
     pub depends_on: Vec<String>,
@@ -420,7 +431,11 @@ pub struct Acceptance {
     pub verification: Verification,
     #[serde(default = "yes")]
     pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "explicit_severity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub severity: Option<Severity>,
 }
 

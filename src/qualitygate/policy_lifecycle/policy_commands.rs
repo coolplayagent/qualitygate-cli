@@ -218,6 +218,14 @@ pub(crate) async fn run(
     config_path: String,
     command: Policy,
 ) -> Result<(Value, u8)> {
+    if matches!(
+        command,
+        Policy::Exceptions {
+            command: Exceptions::List
+        }
+    ) {
+        return Ok((application::ledger::list(root, config_path).await?, 0));
+    }
     match command {
         Policy::RollbackSubject {
             to,
@@ -323,9 +331,7 @@ pub(crate) async fn run(
     }
     tokio::task::spawn_blocking(move || {
         let result = match command {
-            Policy::Exceptions {
-                command: Exceptions::List,
-            } => crate::config::rule_query::exceptions(&root, &config_path)?,
+            Policy::Exceptions { .. } => unreachable!("policy selection runs asynchronously"),
 
             Policy::RollbackSubject { .. } | Policy::Rollback { .. } => {
                 unreachable!("rollback authorization runs asynchronously")

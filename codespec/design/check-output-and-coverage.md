@@ -19,6 +19,9 @@ single-threshold behavior when the target is absent. With a target, a floor
 violation is an error. A target shortfall defaults to warning and accepts an
 explicit check severity. Carry the finding severity through the gate and output
 projections so a warning in a multi-report command cannot hide a blocking error.
+A completed producer with only target advisories retains its findings and can
+supply evidence to dependents and mapped constraints. A mixed set containing
+a floor violation or ordinary failing diagnostic still blocks its dependents.
 
 ## Verification
 

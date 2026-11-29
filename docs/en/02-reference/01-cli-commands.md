@@ -195,13 +195,24 @@ GitHub Actions steps after checkout and installation, with the job granted
     sarif_file: qualitygate.sarif
 ```
 
-GitLab CI job using a runner with qualitygate installed:
+GitLab Ultimate ingests SARIF findings from a successful producer job.
+Use a second job to enforce the original decision. This example requires
+a runner with qualitygate installed. [GitLab SARIF report artifacts](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportssarif)
 
 ```yaml
-qualitygate:
+qualitygate-scan:
   script:
-    - qualitygate check --format sarif > qualitygate.sarif
+    - code=0; qualitygate check --format sarif > qualitygate.sarif || code=$?
+    - echo "$code" > gate-exit
+    - test "$code" -le 1
   artifacts:
     when: always
-    paths: [qualitygate.sarif]
+    reports:
+      sarif: qualitygate.sarif
+    paths: [gate-exit]
+
+qualitygate-decision:
+  needs: [qualitygate-scan]
+  script:
+    - exit "$(cat gate-exit)"
 ```

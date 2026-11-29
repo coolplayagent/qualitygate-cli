@@ -301,3 +301,9 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 `tests/language_policy.rs` 覆盖退出码 0、1、2、允许列表证据、快照选择、未知文件、
 包含未注册语言的仓库初始化，以及可重复且符合 Schema 的输出。规划和 CLI 单元测试
 覆盖重复和未知语言、合成检查 ID 冲突，并逐行核对矩阵与规则校验所用的注册表。
+
+#81 的 SARIF 输出由 `sarif_preserves_gate_exits_locations_and_artifact_selection` 和 `levels_ranges_and_unlocated_findings_follow_diagnostic_evidence` 验证。#84 的双阈值由 `coverage_floor_target_and_explicit_severity_use_selected_counts` 在交付与仓库两种范围中验证。
+
+### #82 / #83
+
+指纹匹配、抑制证据、过期和未匹配条目、完整和部分覆盖、列表及 envelope schema — `tests/quality_ledger.rs`, `quality_ledger::entries::tests`.

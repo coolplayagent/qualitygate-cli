@@ -109,3 +109,14 @@ fn language_allowlist_requires_unique_registered_names_and_a_distinct_check_id()
             .contains("reserved")
     );
 }
+
+#[test]
+fn explicitly_null_command_or_task_severity_is_invalid() {
+    assert!(
+        serde_json::from_value::<CommandCheck>(
+            json!({"id":"check","argv":["tool"],"severity":null})
+        )
+        .is_err()
+    );
+    assert!(serde_json::from_value::<Acceptance>(json!({"id":"verify","description":"condition","verification":{"check_id":"unit","argv":["tool"]},"severity":null})).is_err());
+}

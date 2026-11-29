@@ -157,6 +157,7 @@ async fn collect_current(
         };
         let previous = baseline.remove(&index);
         let effectiveness = check.test_effectiveness.is_some();
+        let configured_severity = check.severity;
         let spec = spec.clone();
         let mut next = result.clone();
         let snapshot = Arc::clone(snapshot);
@@ -201,18 +202,18 @@ async fn collect_current(
             crate::report_evidence::report_gate::apply(
                 &mut next, &spec, data, previous, &snapshot, &workspace,
             )?;
+            if let Some(configured) = configured_severity {
+                for diagnostic in &mut next.diagnostics[before..] {
+                    if diagnostic.severity == Some(crate::domain::Severity::Warning) {
+                        diagnostic.severity = Some(configured);
+                    }
+                }
+            }
             let found = found || next.diagnostics.len() > before;
             Ok::<_, anyhow::Error>((next, found, coverage))
         })
         .await??;
         *result = next;
-        if let Some(configured) = check.severity {
-            for diagnostic in &mut result.diagnostics {
-                if diagnostic.severity == Some(crate::domain::Severity::Warning) {
-                    diagnostic.severity = Some(configured);
-                }
-            }
-        }
         collected.findings |= found;
         let coverage = coverage.and_then(|coverage| {
             if let Some(coverage) = coverage {

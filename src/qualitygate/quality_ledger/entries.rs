@@ -150,3 +150,85 @@ fn validate_entry(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn utc_expiry_requires_a_calendar_date_and_includes_the_entire_date() {
+        for bad in [
+            "2023-02-29",
+            "2025-2-1",
+            "2025-04-31",
+            "2025-01-01T00:00:00Z",
+            "bad",
+        ] {
+            assert!(Expiry::try_from(bad.to_owned()).is_err(), "{bad}");
+        }
+        for (iso, epoch) in [
+            ("1970-01-01", 0),
+            ("2000-02-29", 951782400),
+            ("2024-12-31", 1735603200),
+        ] {
+            let date = Expiry::try_from(iso.to_owned()).unwrap();
+            assert!(!date.expired(epoch + 86399));
+            assert!(date.expired(epoch + 86400));
+        }
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_ledger_entries_fail_configuration_loading() {
+        let s = json!({"id":"waive","rule_id":"line-ending","fingerprint":format!("sha256:{}", "a".repeat(64)),
+            "category":"migration","reason":"temporary"});
+        let e = json!({"id":"except","rule_id":"line-ending","scope":{"paths":["legacy/**"]},
+            "expires_on":"2099-12-31","owner":"team","reason":"temporary"});
+        let valid = |sup: Vec<Value>, ex: Vec<Value>| {
+            crate::config::parse(
+                &serde_json::to_vec(&json!({
+            "schema_version":1,"rules":{"line-ending":{}},"suppressions":sup,"exceptions":ex}))
+                .unwrap(),
+            )
+            .is_ok()
+        };
+        assert!(valid(vec![s.clone()], vec![e.clone()]));
+        for key in ["category", "reason"] {
+            let mut changed = s.clone();
+            changed.as_object_mut().unwrap().remove(key);
+            assert!(!valid(vec![changed], vec![]));
+        }
+        for (key, value) in [
+            ("rule_id", json!("absent")),
+            ("reason", json!(" ")),
+            ("fingerprint", json!("short")),
+            ("category", json!("unknown")),
+            ("owner", json!("")),
+        ] {
+            let mut changed = s.clone();
+            changed[key] = value;
+            assert!(!valid(vec![changed], vec![]));
+        }
+        let mut other = s.clone();
+        other["id"] = json!("another");
+        assert!(!valid(vec![s.clone(), other], vec![]));
+        assert!(!valid(vec![s.clone(), s], vec![]));
+        for key in ["expires_on", "owner", "reason"] {
+            let mut changed = e.clone();
+            changed.as_object_mut().unwrap().remove(key);
+            assert!(!valid(vec![], vec![changed]));
+        }
+        for (key, value) in [
+            ("rule_id", json!("absent")),
+            ("scope", json!({})),
+            ("scope", json!({"paths":["../out"]})),
+            ("scope", json!({"languages":["unknown"]})),
+            ("scope", json!({"languages":["rust","rust"]})),
+            ("owner", json!(" ")),
+        ] {
+            let mut changed = e.clone();
+            changed[key] = value;
+            assert!(!valid(vec![], vec![changed]));
+        }
+    }
+}

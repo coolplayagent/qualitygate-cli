@@ -23,3 +23,5 @@ when replaying a previously sealed manifest.
 [SARIF output and two-level coverage](check-output-and-coverage.md) specifies how the report preserves check decisions and how to distinguish a coverage warning from a blocking finding.
 
 The [language policy and capability matrix design](language-policy-and-capabilities.md) covers added-path enforcement and adapter discovery.
+
+[Policy suppressions and scoped exceptions](quality-ledger.md) defines the rule-level ledger and its report contract.

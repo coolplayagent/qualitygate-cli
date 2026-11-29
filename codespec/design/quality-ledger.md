@@ -11,7 +11,8 @@ paths in the rule's applicability range, including both sides of a rename.
 A full nonempty match skips the rule and records who owns the exception and when
 it expires. An expired full match blocks the gate. Partial matches retain their
 IDs in the result and the rule evaluates normally. A list command displays
-the local candidate's entries and their date-derived status.
+the authenticated active policy's entries, or the local candidate when it is the
+selected authority, together with their date-derived status.
 
 After delivery filtering, match active rule findings by rule ID and fingerprint.
 Move matched findings to a separate array and derive the completed verdict from

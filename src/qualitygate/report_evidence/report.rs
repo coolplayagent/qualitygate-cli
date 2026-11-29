@@ -240,6 +240,22 @@ impl CheckResult {
             .count()
     }
 
+    /// Coverage target advisories leave the measured evidence usable by consumers.
+    pub fn satisfies_prerequisite(&self) -> bool {
+        self.applicability == Applicability::Applicable
+            && self.execution.status == ExecutionStatus::Completed
+            && match self.verdict {
+                Some(Verdict::Pass) => self.diagnostics.is_empty(),
+                Some(Verdict::Fail) => {
+                    !self.diagnostics.is_empty()
+                        && self.diagnostics.iter().all(|finding| {
+                            matches!(finding.severity, Some(Severity::Warning | Severity::Info))
+                        })
+                }
+                _ => false,
+            }
+    }
+
     /// Creates an unexecuted result. Callers must supply evidence before passing.
     pub fn pending(id: impl Into<String>, required: bool, severity: Severity) -> Self {
         Self {
@@ -295,7 +311,7 @@ impl CheckResult {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub checks_total: usize,
     pub pass: usize,

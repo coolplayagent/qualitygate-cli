@@ -398,3 +398,42 @@ fn coverage_floor_target_and_explicit_severity_use_selected_counts() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("target_coverage"));
     }
 }
+
+#[test]
+fn coverage_target_advisories_permit_consumers_while_mixed_findings_block_them() {
+    let mut f = Fixture::new();
+    let spec = &mut f.policy["checks"][0]["reports"][0];
+    spec["format"] = json!("diagnostics");
+    spec["minimum_coverage"] = json!(50);
+    spec["target_coverage"] = json!(95);
+    f.policy["checks"].as_array_mut().unwrap().push(json!({
+        "id":"consumer","argv":["git","--version"],"depends_on":["coverage"]
+    }));
+    f.configure();
+    std::fs::write(f.root.path().join("src/a.py"), "def new():\n    return 2\n").unwrap();
+    let mut data = json!({"issues":[],"branch_coverage":true,"coverage_files":["src/a.py"],
+        "coverage":[{"file":"src/a.py","line":1,"hits":1,"branches_found":4,"branches_hit":3}]});
+    f.input(&data.to_string());
+
+    let report = f.run(0, &[]);
+    assert_eq!(report["checks"][0]["verdict"], "fail");
+    assert_eq!(report["checks"][1]["verdict"], "pass");
+    assert_eq!(f.run(0, &["--envelope"])["gate"]["warning_count"], 1);
+    let sarif = common::report(&cli(f.root.path(), &["check", "--format", "sarif"]), 0);
+    assert_eq!(sarif["runs"][0]["results"][0]["level"], "warning");
+
+    data["issues"] = json!([{"rule":"lint","file":"src/a.py","line":1,"message":"blocking issue"}]);
+    f.input(&data.to_string());
+    let report = f.run(2, &[]);
+    let findings = report["checks"][0]["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(report["checks"][1]["execution"]["status"], "blocked");
+    let sarif = common::report(&cli(f.root.path(), &["check", "--format", "sarif"]), 2);
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert!(results.iter().any(|finding| finding["level"] == "warning"));
+    assert!(results.iter().any(|finding| finding["level"] == "error"));
+    assert_eq!(
+        sarif["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+}

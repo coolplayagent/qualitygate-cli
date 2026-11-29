@@ -108,7 +108,7 @@ pub fn execution(check_ids: &[String], results: &[CheckResult]) -> (CoverageStat
             || (check.verdict == Some(Verdict::Pass) && !check.diagnostics.is_empty())
         {
             gaps.push(format!("Check {id} did not produce complete evidence"));
-        } else if check.verdict == Some(Verdict::Fail) {
+        } else if !check.satisfies_prerequisite() {
             failures.push(format!("Check {id} reported a violation"));
         }
     }
