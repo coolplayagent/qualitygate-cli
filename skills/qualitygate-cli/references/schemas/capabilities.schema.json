@@ -11,7 +11,8 @@
     "platform",
     "capabilities",
     "protocols",
-    "limits"
+    "limits",
+    "languages"
   ],
   "properties": {
     "schema_version": {
@@ -142,6 +143,45 @@
         "diagnostic_details": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "languages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "extensions",
+          "syntax_capabilities",
+          "marker_options"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "syntax_capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "marker_options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
         }
       }
     }

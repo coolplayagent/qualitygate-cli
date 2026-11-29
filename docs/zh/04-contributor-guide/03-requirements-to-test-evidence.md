@@ -288,3 +288,16 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 | staged/diff/MR 身份、脏工作区、资源预算、报告与 CLI 边界 | `snapshot::merge_request::tests`、`snapshot::selected_preflight::scenario_tests`、`snapshot::delivery::tests`、`report_evidence::report::comparison_tests`、`report_evidence::render::tests`、二进制 `tests::process_boundary_distinguishes_help_parser_failure_success_and_execution_gap` |
 | 小预算共享路径、跨文件和转义场景保留公开入口真实 16 MiB 边界 | `report_evidence::tool_reports::diagnostic_budget_tests`、`report_evidence::tool_reports::json_budget::tests` |
 | 子进程组 SIGTERM 不终止 runner；CLI 输出未完成证据并返回 2，随后通过的检查返回 0 | `runner::tests::child_group_sigterm_does_not_terminate_the_runner_or_its_next_command`；集成 `tests/execution.rs::unix::child_group_sigterm_leaves_cli_alive_with_an_incomplete_report_and_exit_two` |
+
+## 规则健康报告（#85）
+
+`tests/rule_health.rs` 读取 `tests/fixtures/rule_health/three_runs` 下三份保留报告，
+校验计数、两种文本表头、导出 Schema 及损坏输入、空目录和缺失目录的退出状态。
+`report_evidence::rule_health::tests` 覆盖运行目录、去重、冲突、旧报告、路径边界和预算。
+见[汇总契约](../../../codespec/design/rule-health.md)。
+
+## 语言允许列表和能力矩阵
+
+`tests/language_policy.rs` 覆盖退出码 0、1、2、允许列表证据、快照选择、未知文件、
+包含未注册语言的仓库初始化，以及可重复且符合 Schema 的输出。规划和 CLI 单元测试
+覆盖重复和未知语言、合成检查 ID 冲突，并逐行核对矩阵与规则校验所用的注册表。

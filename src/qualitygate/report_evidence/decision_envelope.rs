@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const SCHEMA_URI: &str = "urn:qualitygate:decision:1";
-pub const PROTOCOL_VERSION: &str = "1.0.0";
+pub const PROTOCOL_VERSION: &str = "1.1.0";
 
 #[cfg(test)]
 #[path = "decision_envelope_tests.rs"]
@@ -74,6 +74,12 @@ pub struct DecisionGate {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DecisionSummary {
+    pub suppressed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DecisionEnvelope {
     pub schema_uri: String,
     pub protocol_version: String,
@@ -83,6 +89,8 @@ pub struct DecisionEnvelope {
     pub policy: DecisionPolicy,
     pub execution: DecisionExecution,
     pub gate: DecisionGate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<DecisionSummary>,
     pub evidence_refs: Vec<Artifact>,
     pub verification: VerificationBoundary,
     pub payload: Value,
@@ -180,6 +188,7 @@ impl DecisionEnvelope {
                 execution_gap_count: usize::from(!complete),
                 pending_check_count: 0,
             },
+            summary: None,
             evidence_refs,
             verification: VerificationBoundary {
                 conclusion: VerificationBoundary::conclusion(outcome).into(),
@@ -197,8 +206,7 @@ impl DecisionEnvelope {
         let warning_count = report
             .checks
             .iter()
-            .filter(|check| check.severity == crate::domain::Severity::Warning)
-            .map(|check| check.diagnostics.len())
+            .map(|check| check.finding_count(crate::domain::Severity::Warning))
             .sum();
         let execution_gap_count = report
             .checks
@@ -249,6 +257,9 @@ impl DecisionEnvelope {
                 execution_gap_count,
                 pending_check_count,
             },
+            summary: Some(DecisionSummary {
+                suppressed: report.summary.suppressed,
+            }),
             evidence_refs: report
                 .checks
                 .iter()
@@ -271,6 +282,7 @@ impl DecisionEnvelope {
             policy: DecisionPolicy { reference: Some(report.schema_id.clone()), digest: Some(report.schema_digest.clone()), trust: report.review_trust.clone(), evaluator_digest: None },
             execution: DecisionExecution { complete: report.complete, omissions: Vec::new() },
             gate: DecisionGate { outcome: report.decision, route: route(report.decision, 0, 0, usize::from(!report.complete)), warning_count: 0, execution_gap_count: usize::from(!report.complete), pending_check_count: 0 },
+            summary: None,
             evidence_refs: Vec::new(),
             verification: VerificationBoundary { conclusion: VerificationBoundary::conclusion(report.decision).into(), verified_shapes: vec![format!("{} rule files validated", report.files.len())], known_limits: vec!["Rule validation checks declarations and local bindings; it does not execute the proposed rule on a project.".into()], unverified_assumptions: Vec::new() }, payload,
         };
@@ -308,6 +320,7 @@ impl DecisionEnvelope {
                 execution_gap_count: report.errors.len(),
                 pending_check_count: 0,
             },
+            summary: None,
             evidence_refs: Vec::new(),
             verification: report.verification.clone(),
             payload,
@@ -384,8 +397,18 @@ impl DecisionEnvelope {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.schema_uri != SCHEMA_URI || self.protocol_version != PROTOCOL_VERSION {
+        if self.schema_uri != SCHEMA_URI
+            || !matches!(self.protocol_version.as_str(), "1.0.0" | PROTOCOL_VERSION)
+        {
             bail!("Unknown decision schema or protocol version");
+        }
+        let needs_summary = self.protocol_version == PROTOCOL_VERSION
+            && matches!(
+                self.command_kind,
+                CommandKind::Check | CommandKind::Feedback
+            );
+        if self.summary.is_some() != needs_summary {
+            bail!("Decision summary conflicts with command kind or protocol version");
         }
         if [
             self.subject.snapshot_digest.as_deref(),
@@ -423,7 +446,17 @@ impl DecisionEnvelope {
         match self.command_kind {
             CommandKind::Check => {
                 let report: Report = serde_json::from_value(self.payload.clone())?;
-                if report.gate.decision != self.gate.outcome
+                if self
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| summary.suppressed != report.summary.suppressed)
+                    || report.summary.suppressed
+                        != report
+                            .checks
+                            .iter()
+                            .map(|check| check.suppressed_diagnostics.as_ref().map_or(0, Vec::len))
+                            .sum::<usize>()
+                    || report.gate.decision != self.gate.outcome
                     || report.gate.complete != self.execution.complete
                     || self.subject.snapshot_digest.as_deref()
                         != Some(
@@ -443,8 +476,7 @@ impl DecisionEnvelope {
                         != report
                             .checks
                             .iter()
-                            .filter(|check| check.severity == crate::domain::Severity::Warning)
-                            .map(|check| check.diagnostics.len())
+                            .map(|check| check.finding_count(crate::domain::Severity::Warning))
                             .sum::<usize>()
                     || self.gate.execution_gap_count
                         != report

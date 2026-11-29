@@ -28,6 +28,7 @@ fn artifact() -> Artifact {
 
 fn diagnostic() -> Diagnostic {
     Diagnostic {
+        severity: None,
         id: "review".into(),
         fingerprint: "review-1".into(),
         file: None,

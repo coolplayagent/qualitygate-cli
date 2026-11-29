@@ -8,6 +8,7 @@ use std::path::Path;
 fn fixture(root: &Path, response: &str) -> (Options, Report) {
     let mut check = CheckResult::pending("review", false, Severity::Warning);
     check.diagnostics.push(Diagnostic {
+        severity: None,
         id: "review-1".into(),
         fingerprint: "fp-1".into(),
         file: Some("src/lib.rs".into()),

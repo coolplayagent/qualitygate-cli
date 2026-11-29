@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "run_id": "run-1",
+  "scope": "delivery",
+  "profile": "full",
+  "snapshot": {
+    "mode": "worktree",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "content_digest": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  "policy": {
+    "source": "local",
+    "trust": "local_candidate",
+    "config_digest": "sha256:b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+    "rules_digest": "sha256:6c621d1a05138a7888d37d9269a9da8e2e11e4aced2f6cfd24b05ab1b9e61bb0",
+    "changes": []
+  },
+  "plan": {
+    "required_checks": [
+      "X"
+    ],
+    "pending_delivery_checks": [],
+    "acceptance": {}
+  },
+  "gate": {
+    "complete": true,
+    "decision": "pass",
+    "blockers": []
+  },
+  "checks": [
+    {
+      "id": "X",
+      "rule_version": 1,
+      "required": true,
+      "severity": "error",
+      "applicability": "applicable",
+      "execution": {
+        "status": "completed",
+        "argv": [],
+        "cwd": null,
+        "started_at_ms": 1000,
+        "ended_at_ms": 1001,
+        "duration_ms": 1,
+        "exit_code": 0,
+        "artifacts": []
+      },
+      "verdict": "pass",
+      "matched_entities": 1,
+      "diagnostics": [],
+      "suppressed_diagnostics": [],
+      "metadata": {
+        "unmatched_suppressions": 0
+      }
+    }
+  ],
+  "summary": {
+    "checks_total": 1,
+    "pass": 1,
+    "fail": 0,
+    "skipped": 0,
+    "incomplete": 0,
+    "diagnostics_total": 0,
+    "diagnostics_filtered": 0,
+    "suppressed": 0
+  }
+}

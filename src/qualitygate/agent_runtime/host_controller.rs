@@ -47,11 +47,11 @@ fn debt(report: &Report) -> BTreeSet<String> {
     report
         .checks
         .iter()
-        .filter(|check| check.severity == crate::domain::Severity::Error)
         .flat_map(|check| {
             check
                 .diagnostics
                 .iter()
+                .filter(move |d| check.finding_severity(d) == crate::domain::Severity::Error)
                 .map(move |diagnostic| format!("{}:{}", check.id, diagnostic.fingerprint))
         })
         .chain(

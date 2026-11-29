@@ -341,3 +341,60 @@ fn cobertura_roots_and_staged_coverage_bind_to_the_selected_source_and_policy() 
     fixture.run(0, &[]);
     fixture.run(2, &["--policy-ref", "HEAD"]);
 }
+
+#[test]
+fn coverage_floor_target_and_explicit_severity_use_selected_counts() {
+    let mut f = Fixture::new();
+    let spec = &mut f.policy["checks"][0]["reports"][0];
+    spec["format"] = json!("diagnostics");
+    spec["minimum_coverage"] = json!(80);
+    spec["target_coverage"] = json!(95);
+    f.configure();
+    std::fs::write(f.root.path().join("src/a.py"), "def new():\n    return 1\n").unwrap();
+    for (hit, status, code) in [
+        (75, "below_floor", 1),
+        (85, "below_target", 0),
+        (96, "meets_target", 0),
+    ] {
+        f.input(&json!({"issues":[],"branch_coverage":true,"coverage_files":["src/a.py"],
+            "coverage":[{"file":"src/a.py","line":1,"hits":1,"branches_found":100,"branches_hit":hit}]}).to_string());
+        for report in [
+            f.run(code, &[]),
+            report(&cli(f.root.path(), &["check", "--format", "json"]), code),
+        ] {
+            let check = &report["checks"][0];
+            let evidence = &check["metadata"]["target/coverage:coverage"];
+            assert_eq!(evidence["status"], status);
+            assert_eq!(evidence["floor"], 80.0);
+            assert_eq!(evidence["target"], 95.0);
+            assert_eq!(evidence["branch_percent"], hit as f64);
+            let findings = check["diagnostics"].as_array().unwrap();
+            if status == "meets_target" {
+                assert!(findings.is_empty());
+            } else {
+                assert_eq!(
+                    findings[0]["severity"],
+                    if code == 0 { "warning" } else { "error" }
+                );
+                assert_eq!(findings[0]["evidence"]["status"], status);
+            }
+        }
+        if status == "below_target" {
+            f.policy["checks"][0]["severity"] = json!("error");
+            f.configure();
+            f.run(1, &[]);
+            f.policy["checks"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("severity");
+            f.configure();
+        }
+    }
+    for floor in [json!(96), Value::Null] {
+        f.policy["checks"][0]["reports"][0]["minimum_coverage"] = floor;
+        f.configure();
+        let output = cli(f.root.path(), &["check", "--format", "json"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("target_coverage"));
+    }
+}

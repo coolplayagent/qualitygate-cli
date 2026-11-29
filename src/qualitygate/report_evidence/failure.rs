@@ -24,6 +24,9 @@ pub async fn render_failure(
     format: cli::Format,
     context: crate::application::policy_guidance::Context,
 ) -> String {
+    if format == cli::Format::Sarif {
+        return super::sarif_output::incomplete(&format!("{error:#}"));
+    }
     let steps = match crate::application::policy_guidance::next_steps(error, context).await {
         Ok(steps) => steps,
         Err(guidance_error) => {

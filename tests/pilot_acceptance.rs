@@ -24,6 +24,7 @@ fn full_report(run_id: &str, base: &str, snapshot: &str, environment: &str, pass
     let mut check = CheckResult::pending("task-test", true, Severity::Error);
     if !pass {
         check.diagnostics.push(Diagnostic {
+            severity: None,
             id: "known-bug".into(),
             fingerprint: "bug-fingerprint".into(),
             file: Some("src/lib.rs".into()),

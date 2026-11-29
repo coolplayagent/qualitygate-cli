@@ -21,6 +21,20 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
         }
         crate::architecture_model::inventory::validate_settings(settings)?;
     }
+    let mut languages = BTreeSet::new();
+    for name in &config.languages {
+        crate::domain::language::require_syntax_capabilities(name, &[])?;
+        if !languages.insert(name) {
+            bail!("Duplicate language in languages: {name}");
+        }
+    }
+    let id = crate::domain::language::ALLOW_LIST_CHECK;
+    if !languages.is_empty()
+        && (config.rules.contains_key(id) || config.checks.iter().any(|check| check.id == id))
+    {
+        bail!("Check ID {id} is reserved for the configured language allowlist");
+    }
+    crate::config::ledger::validate(&config.rules, &config.suppressions, &config.exceptions)?;
     crate::config::constraint_inventory::validate(config)?;
     crate::config::agent_contract::validate(config)?;
     crate::check_planning::runtime_validation::validate(&config.requires)?;
@@ -222,6 +236,13 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
                 .is_some_and(|number| !number.is_finite() || !(0.0..=100.0).contains(&number))
             {
                 bail!("Coverage threshold must be finite and within 0..100");
+            }
+            if let Some(target) = report.target_coverage
+                && !report
+                    .minimum_coverage
+                    .is_some_and(|floor| (floor..=100.0).contains(&target))
+            {
+                bail!("target_coverage requires minimum_coverage <= target_coverage <= 100");
             }
             if report.mode.needs_baseline() && report.baseline.is_none() {
                 bail!("new_diagnostics and ratchet require a baseline report");

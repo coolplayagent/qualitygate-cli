@@ -52,7 +52,11 @@ pub(crate) async fn execute(
     inputs: Option<&Arc<Inputs>>,
     artifacts: &Path,
 ) -> CheckResult {
-    let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+    let mut result = CheckResult::pending(
+        &check.id,
+        check.required,
+        check.severity.unwrap_or_default(),
+    );
     result.applicability = Applicability::Applicable;
     let expected = subject(
         check,

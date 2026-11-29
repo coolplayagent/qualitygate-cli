@@ -70,3 +70,42 @@ fn manual_and_provenance_evidence_must_be_confined_and_cannot_hide_executable_wo
     let config=serde_json::from_value(json!({"schema_version":1,"rules":{"line-ending":{"provenance":{"evidence_file":"provenance.json"}}}})).unwrap();
     validate(&config).unwrap();
 }
+
+#[test]
+fn language_allowlist_requires_unique_registered_names_and_a_distinct_check_id() {
+    let config = |names| {
+        serde_json::from_value::<Config>(json!({"schema_version":1,"languages":names})).unwrap()
+    };
+    for (names, expected) in [(json!([]), false), (json!(["rust"]), true)] {
+        let policy = config(names);
+        for profile in ["quick", "full"] {
+            let plan = Plan::build(&policy, None, profile).unwrap();
+            let id = crate::domain::language::ALLOW_LIST_CHECK.to_owned();
+            assert_eq!(plan.order.contains(&id), expected);
+            assert_eq!(plan.required.contains(&id), expected);
+        }
+    }
+    assert!(
+        validate(&config(json!(["rust", "rust"])))
+            .unwrap_err()
+            .to_string()
+            .contains("Duplicate language")
+    );
+    let error = validate(&config(json!(["kotlin"])))
+        .unwrap_err()
+        .to_string();
+    for row in crate::domain::language::LANGUAGES {
+        assert!(error.contains(row.name), "{error}");
+    }
+    let mut collision = config(json!(["rust"]));
+    collision.checks.push(
+        serde_json::from_value(json!({"id":"language-allow-list","argv":["git","--version"]}))
+            .unwrap(),
+    );
+    assert!(
+        validate(&collision)
+            .unwrap_err()
+            .to_string()
+            .contains("reserved")
+    );
+}

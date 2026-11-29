@@ -280,3 +280,14 @@ the configured coverage mode. Counts and thresholds follow the effective mode.
 ---
 
 [Previous: Built-in and custom rules](02-rules.md) · [Contents](../README.md) · [Next: Policy, task, and signed evidence](04-policy-task-and-signed-evidence.md)
+
+## Coverage floor and target
+
+Set `minimum_coverage: 80` and `target_coverage: 95` on a coverage report to
+block below 80% and emit a warning from 80% up to 95%. An explicit command
+`severity: error` makes a target shortfall blocking. The target requires a
+floor and both must be within 0–100 in ascending order. Line coverage and
+required branch coverage are compared independently using exact counts. The
+report records the floor, target, percentages and status for the effective
+`full` or `changed_lines` scope. A policy with just a floor retains its
+single-threshold behavior.

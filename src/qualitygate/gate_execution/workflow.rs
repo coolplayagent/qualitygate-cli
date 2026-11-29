@@ -21,6 +21,15 @@ use crate::{
 use anyhow::{Context, Result};
 use std::sync::Arc;
 
+/// Persist the requested SARIF projection next to this run's retained report.
+pub async fn persist_sarif(path: &std::path::Path, content: &str) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut file = tokio::fs::File::create_new(path).await?;
+    file.write_all(content.as_bytes()).await?;
+    file.flush().await?;
+    Ok(())
+}
+
 pub async fn check(options: CheckOptions) -> Result<Report> {
     check_with_expected_base(options, None).await
 }
@@ -174,6 +183,14 @@ pub(crate) async fn check_prepared(
         None
     };
     let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
+    let ledger_now = config::policy_store::now()?;
+    let mut exceptions = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for entry in &plan.exceptions {
+        exceptions
+            .entry(entry.rule_id.clone())
+            .or_default()
+            .push(entry.clone());
+    }
     rule_context.architecture = architecture.map(|model| {
         Arc::new(crate::rule_engine::evaluation_facts::ArchitectureFacts {
             model,
@@ -193,6 +210,16 @@ pub(crate) async fn check_prepared(
         .collect();
     for id in &plan.order {
         let mut produced = super::execution_outcome::ProducedEvidence::default();
+        if id == crate::domain::language::ALLOW_LIST_CHECK && !plan.languages.is_empty() {
+            let snapshot = Arc::clone(&snapshot);
+            let languages = plan.languages.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                crate::builtin_rules::language_allow_list::evaluate(&snapshot, &languages)
+            })
+            .await?;
+            results.push(result);
+            continue;
+        }
         if id == constraint::CHECK_ID {
             // Aggregate after final external-evidence revalidation can block producers.
             continue;
@@ -214,13 +241,46 @@ pub(crate) async fn check_prepared(
             (rule.required, rule.severity, &rule.depends_on)
         } else {
             let command = command.expect("planned command");
-            (command.required, command.severity, &command.depends_on)
+            (
+                command.required,
+                command.severity.unwrap_or_default(),
+                &command.depends_on,
+            )
         };
         let dependency_failure = dependencies.iter().find(|id| !passing.contains(*id));
         let missing_env = command
             .map(|check| crate::env::missing_required(&check.required_env))
             .unwrap_or_default();
-        let mut result = if let Some(selection) = command_selections.get(id)
+        let mut decision = CheckResult::pending(id, required, severity);
+        let exception = if let Some(entries) = exceptions.remove(id) {
+            let entry = catalog.entries[id].clone();
+            let setting = rule
+                .context("Exception requires a configured rule")?
+                .clone();
+            let snapshot = Arc::clone(&snapshot);
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    crate::quality_ledger::evaluation::coverage(
+                        &entries, &entry, &setting, &snapshot, ledger_now,
+                    )
+                })
+                .await??,
+            )
+        } else {
+            None
+        };
+        let mut result = if exception
+            .as_ref()
+            .is_some_and(|coverage| coverage.outcome(&mut decision))
+        {
+            rule_dispatch::validate_sources(
+                &mut decision,
+                &plan.rules[id],
+                &catalog.entries[id],
+                &snapshot,
+            );
+            decision
+        } else if let Some(selection) = command_selections.get(id)
             && !selection.execute
         {
             let mut result = CheckResult::pending(id, required, severity);
@@ -383,6 +443,22 @@ pub(crate) async fn check_prepared(
                 }
             }
         }
+        if let Some(coverage) = exception {
+            coverage.annotate(&mut result);
+            if let Some(reason) = coverage.expired_reason() {
+                invalid.push(reason.to_owned());
+            }
+        }
+        if !plan.suppressions.is_empty()
+            && rule.is_some()
+            && let Some(reason) = crate::quality_ledger::evaluation::suppress(
+                &mut result,
+                &plan.suppressions,
+                ledger_now,
+            )
+        {
+            invalid.push(reason);
+        }
         if result.execution.status == ExecutionStatus::Completed
             && result.verdict == Some(Verdict::Pass)
         {
@@ -516,6 +592,16 @@ pub(crate) async fn check_prepared(
             Ok::<_, anyhow::Error>(results)
         })
         .await??;
+    }
+    if !plan.suppressions.is_empty() {
+        for result in &mut results {
+            result.suppressed_diagnostics.get_or_insert_with(Vec::new);
+        }
+    }
+    if (!plan.suppressions.is_empty() || !plan.exceptions.is_empty())
+        && config::policy_store::now()? / 86400 != ledger_now / 86400
+    {
+        invalid.push("Ledger evaluation crossed a UTC date boundary; recheck expiry".into());
     }
     let summary = Summary::from_checks(&results);
     let gate = evaluate(&results, &plan.required, &invalid);

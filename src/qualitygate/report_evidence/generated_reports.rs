@@ -206,6 +206,13 @@ async fn collect_current(
         })
         .await??;
         *result = next;
+        if let Some(configured) = check.severity {
+            for diagnostic in &mut result.diagnostics {
+                if diagnostic.severity == Some(crate::domain::Severity::Warning) {
+                    diagnostic.severity = Some(configured);
+                }
+            }
+        }
         collected.findings |= found;
         let coverage = coverage.and_then(|coverage| {
             if let Some(coverage) = coverage {

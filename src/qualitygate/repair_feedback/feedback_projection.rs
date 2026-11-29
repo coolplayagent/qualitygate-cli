@@ -87,7 +87,7 @@ fn finding<'a>(
     let pointer = format!("{reference}/diagnostics/{index}");
     Finding {
         check_id: text(&check.id),
-        severity: check.severity,
+        severity: diagnostic.map_or(check.severity, |d| check.finding_severity(d)),
         id: text(diagnostic.map_or("", |value| value.id.as_str())),
         fingerprint: text(diagnostic.map_or("", |value| value.fingerprint.as_str())),
         file: diagnostic.and_then(|value| value.file.as_deref()).map(text),
@@ -117,8 +117,6 @@ pub fn render(
             && check.applicability == crate::domain::Applicability::Applicable
             && matches!(check.verdict, Some(Verdict::Pass | Verdict::Fail))
     };
-    let selected =
-        |check: &crate::domain::CheckResult| severity.is_none_or(|value| check.severity == value);
     let findings = report
         .checks
         .iter()
@@ -128,8 +126,8 @@ pub fn render(
     let filtered = report
         .checks
         .iter()
-        .filter(|c| completed(c) && !selected(c))
-        .map(|c| c.diagnostics.len())
+        .filter(|c| completed(c))
+        .map(|c| severity.map_or(0, |s| c.diagnostics.len() - c.finding_count(s)))
         .sum();
     let gaps = report
         .checks
@@ -233,11 +231,14 @@ pub fn render(
                 "artifacts":{"count":check.execution.artifacts.len(),"report_pointer":format!("{reference}/execution/artifacts")}}),
                 &mut gap_budget,
             )?;
-        } else if completed(check) && selected(check) && !check.diagnostics.is_empty() {
+        } else if completed(check) && !check.diagnostics.is_empty() {
             let linked = report.plan.acceptance.values().any(|id| id == &check.id);
             let minimum =
                 serde_json::to_vec(&finding(check, &reference, 0, None, linked))?.len() + 1;
             for (diagnostic_index, diagnostic) in check.diagnostics.iter().enumerate() {
+                if severity.is_some_and(|s| check.finding_severity(diagnostic) != s) {
+                    continue;
+                }
                 if finding_budget < minimum {
                     // A later check can have a shorter identity, and execution
                     // gaps have their own budget, so only stop this inventory.

@@ -123,3 +123,18 @@ selfcheck 执行随包 fixtures 并与独立 golden 对照。试点命令校验�
 ---
 
 [上一章：在真实仓库评估采用效果](../01-user-guide/05-real-repository-pilot.md) · [全书目录](../README.md) · [下一章：内置与自定义规则](02-rules.md)
+
+### 规则健康报告
+
+运行 `qualitygate rules health --reports evidence --format json` 可按检查 ID
+汇总已保留的完整报告。将 JSON 文件直接放入仓库内的 `evidence/`，或保留
+`check --output-dir` 生成的 `evidence/run-*/report.json` 结构。支持
+`table` 和 `markdown`，用 `qualitygate schema rule-health` 导出 JSON Schema。
+
+每行给出运行数、判定数、活动和已抑制诊断数、匹配实体数及未匹配抑制项数。
+跳过的检查只计入运行数。任一次缺少抑制账本时，汇总的 `suppressed` 为 null。
+`first_seen` 和 `last_seen` 取已记录的最早、最晚执行时间，单位为 Unix 毫秒。
+缺少时间证据时两者为 null。这些统计用于评估规则，不做个人排名。
+
+最多读取 256 个文件，单个文件上限 16 MiB，共用 30 秒时限。相同运行 ID、
+相同字节的报告只计一次。冲突、损坏或超出预算会返回退出码 2，不输出部分统计。

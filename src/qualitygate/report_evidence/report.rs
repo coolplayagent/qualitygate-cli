@@ -154,6 +154,8 @@ pub struct Recheck {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diagnostic {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
     pub id: String,
     pub fingerprint: String,
     pub file: Option<String>,
@@ -177,6 +179,7 @@ pub fn diagnostic(
         format!("{rule}\0{}\0{identity}", file.unwrap_or("")).as_bytes(),
     );
     Diagnostic {
+        severity: None,
         id: format!("{rule}:{}", &fingerprint[7..23]),
         fingerprint,
         file: file.map(Into::into),
@@ -220,10 +223,23 @@ pub struct CheckResult {
     pub verdict: Option<Verdict>,
     pub matched_entities: usize,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppressed_diagnostics: Option<Vec<Diagnostic>>,
     pub metadata: BTreeMap<String, serde_json::Value>,
 }
 
 impl CheckResult {
+    pub fn finding_severity(&self, diagnostic: &Diagnostic) -> Severity {
+        diagnostic.severity.unwrap_or(self.severity)
+    }
+
+    pub fn finding_count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|d| self.finding_severity(d) == severity)
+            .count()
+    }
+
     /// Creates an unexecuted result. Callers must supply evidence before passing.
     pub fn pending(id: impl Into<String>, required: bool, severity: Severity) -> Self {
         Self {
@@ -246,6 +262,7 @@ impl CheckResult {
             verdict: None,
             matched_entities: 0,
             diagnostics: Vec::new(),
+            suppressed_diagnostics: None,
             metadata: BTreeMap::new(),
         }
     }
@@ -287,6 +304,8 @@ pub struct Summary {
     pub incomplete: usize,
     pub diagnostics_total: usize,
     pub diagnostics_filtered: usize,
+    #[serde(default)]
+    pub suppressed: usize,
 }
 
 impl Summary {
@@ -302,6 +321,7 @@ impl Summary {
                 Some(Verdict::Skipped) => summary.skipped += 1,
                 None => summary.incomplete += 1,
             }
+            summary.suppressed += check.suppressed_diagnostics.as_ref().map_or(0, Vec::len);
             summary.diagnostics_total += check.diagnostics.len();
         }
         summary

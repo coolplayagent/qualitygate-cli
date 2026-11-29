@@ -737,3 +737,46 @@ async fn agent_dispatch_keeps_invalid_evaluator_protocol_incomplete_with_retaine
             .contains("lifecycle protocol")
     );
 }
+
+#[tokio::test]
+async fn capabilities_matrix_matches_registry_and_validator_in_declaration_order() {
+    use crate::domain::language::{LANGUAGES, SYNTAX_CAPABILITIES, require_syntax_capabilities};
+    let (output, code) = parse(&["capabilities", "--format", "json"])
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["languages"], serde_json::to_value(LANGUAGES).unwrap());
+    for row in LANGUAGES {
+        for capability in SYNTAX_CAPABILITIES {
+            assert_eq!(
+                require_syntax_capabilities(row.name, &[(*capability).to_owned()]).is_ok(),
+                row.syntax_capabilities.contains(capability)
+            );
+        }
+    }
+    let (table, code) = parse(&["capabilities", "--format", "table"])
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    let mut lines = table.lines();
+    assert_eq!(
+        lines.next(),
+        Some("name | extensions | syntax_capabilities | marker_options")
+    );
+    for row in LANGUAGES {
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "{} | {} | {} | {}",
+                row.name,
+                row.extensions.join(", "),
+                row.syntax_capabilities.join(", "),
+                row.marker_options.join(", ")
+            )
+        );
+    }
+    assert!(lines.next().is_none());
+}

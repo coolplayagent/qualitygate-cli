@@ -59,6 +59,7 @@ pub(crate) fn evaluate(
         if c.required {
             match status {
                 Status::Failed => result.diagnostics.push(Diagnostic {
+                    severity: None,
                     id: c.id.clone(),
                     fingerprint: expected.clone(),
                     file: Some(c.source.document.clone()),

@@ -17,6 +17,17 @@ qualitygate doctor --diff BASE..HEAD --profile full --probe-tools --format json
 SHA-256、系统/架构、版本化能力 ID、协议版本和资源限制。摘要区分同版本构建的字节，
 不认证发布来源，也不代替开发构建审查。
 
+使用 `qualitygate capabilities --format table` 按注册顺序查看各语法适配器的名称、
+扩展名、语法能力和标记选项。JSON 输出中的 `languages[]` 提供相同数据。
+`rules validate` 使用同一注册表校验规则显式声明的语言及其语法能力。
+
+策略顶层设置 `languages: [rust]` 后，quick 与 full 两种计划都会加入必需检查
+`language-allow-list`。检查按扩展名识别所选快照中的新增文件。识别出的语言超出
+允许列表会产生 `language-not-allowed` 诊断，退出码为 1。无法分类的新增路径
+（如 `README.md`）计入 `checks[].metadata.undetected_languages`。
+语言名称重复或未知时退出码为 2。列表留空或省略时关闭此检查。
+初始化新策略时会写入发现结果中具有已注册语法适配器的语言。
+
 `doctor` 默认 worktree/full，支持 `--worktree`、`--staged`、`--diff BASE..HEAD`、
 工作区 `--base`、`--profile`、`--task`、`--policy-ref` 及与 `check` 共享的四个快照预算选项。
 首版不支持远程 MR、路径过滤、feedback 或 decision envelope；MR 仍使用正式流程并明确缺口。

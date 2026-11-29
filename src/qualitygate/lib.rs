@@ -26,6 +26,7 @@ pub mod paths;
 pub mod pilot_acceptance;
 pub mod policy_lifecycle;
 pub mod python_analysis;
+pub mod quality_ledger;
 pub mod repair_feedback;
 pub mod report_evidence;
 pub mod resource_selection;

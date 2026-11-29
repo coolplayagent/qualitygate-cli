@@ -39,6 +39,7 @@ pub(crate) fn validate(check: &CommandCheck) -> Result<()> {
         || report.mode != IncrementMode::Full
         || report.baseline.is_some()
         || report.minimum_coverage.is_some()
+        || report.target_coverage.is_some()
         || !report.coverage_paths.is_empty()
     {
         bail!(

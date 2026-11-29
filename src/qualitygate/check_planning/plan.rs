@@ -15,6 +15,9 @@ pub enum PlannedOperation {
 
 #[derive(Debug, Clone)]
 pub struct Plan {
+    pub suppressions: Vec<crate::config::ledger::Suppression>,
+    pub exceptions: Vec<crate::config::ledger::Exception>,
+    pub languages: Vec<String>,
     pub rules: BTreeMap<String, RuleSetting>,
     pub commands: Vec<CommandCheck>,
     pub order: Vec<String>,
@@ -179,6 +182,11 @@ impl Plan {
         let ordered: BTreeSet<_> = order.iter().cloned().collect();
         let mut required: Vec<_> = all_required.intersection(&ordered).cloned().collect();
         let pending_delivery = all_required.difference(&ordered).cloned().collect();
+        if !config.languages.is_empty() {
+            let id = crate::domain::language::ALLOW_LIST_CHECK;
+            order.push(id.into());
+            required.push(id.into());
+        }
         if config.architecture.is_some() {
             order.push(architecture::CHECK_ID.into());
             required.push(architecture::CHECK_ID.into());
@@ -190,6 +198,9 @@ impl Plan {
             }
         }
         Ok(Self {
+            languages: config.languages.clone(),
+            exceptions: config.exceptions.clone(),
+            suppressions: config.suppressions.clone(),
             constraints: config.constraints.clone(),
             agent_obligations: config.agent_obligations.clone(),
             rules,

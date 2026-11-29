@@ -171,6 +171,8 @@ pub mod report_evidence {
     pub use qualitygate_domain::report_evidence::verification;
     #[path = "failure.rs"]
     pub mod failure;
+    #[path = "sarif_output.rs"]
+    pub mod sarif_output;
     #[path = "render.rs"]
     pub mod render;
 }

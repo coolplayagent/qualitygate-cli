@@ -140,23 +140,31 @@ pub(crate) async fn execute(
         result
             .metadata
             .insert("depends_on".into(), serde_json::json!(setting.depends_on));
-        for source in setting
-            .source
-            .iter()
-            .chain(entry.custom.iter().map(|rule| &rule.source))
-        {
-            if let Err(error) = crate::application::policy::validate_source(source, &snapshot.files)
-            {
-                result.block(
-                    ExecutionStatus::Blocked,
-                    format!("Rule source requires review: {error:#}"),
-                );
-            }
-        }
+        validate_sources(&mut result, &setting, &entry, &snapshot);
         result
     })
     .await
     .map_err(Into::into)
+}
+
+pub(crate) fn validate_sources(
+    result: &mut CheckResult,
+    setting: &RuleSetting,
+    entry: &Entry,
+    snapshot: &Snapshot,
+) {
+    for source in setting
+        .source
+        .iter()
+        .chain(entry.custom.iter().map(|rule| &rule.source))
+    {
+        if let Err(error) = crate::application::policy::validate_source(source, &snapshot.files) {
+            result.block(
+                ExecutionStatus::Blocked,
+                format!("Rule source requires review: {error:#}"),
+            );
+        }
+    }
 }
 
 #[cfg(test)]

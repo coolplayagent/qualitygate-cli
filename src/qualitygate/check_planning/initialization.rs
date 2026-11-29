@@ -39,6 +39,7 @@ pub fn initialize_at(
         languages: discovery
             .languages
             .iter()
+            .filter(|language| crate::domain::language::named(&language.language).is_some())
             .map(|language| language.language.clone())
             .collect(),
         ..Config::default()

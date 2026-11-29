@@ -22,6 +22,27 @@ fn languages(entry: &Entry) -> &[String] {
         .unwrap_or_default()
 }
 
+pub fn exceptions(root: &Path, path: &str) -> Result<Value> {
+    let policy = Inventory::load(root, path, false)?
+        .effective
+        .ok_or_else(|| anyhow::anyhow!("Selected policy is missing: {path}"))?;
+    let now = crate::config::policy_store::now()?;
+    let rows = policy
+        .exceptions
+        .iter()
+        .map(|entry| {
+            let mut row = serde_json::to_value(entry)?;
+            row["status"] = json!(if entry.expires_on.expired(now) {
+                "expired"
+            } else {
+                "active"
+            });
+            Ok(row)
+        })
+        .collect::<Result<Vec<Value>>>()?;
+    Ok(json!({"exceptions":rows}))
+}
+
 pub fn list(root: &Path, path: &str, language: Option<&str>, source: &str) -> Result<Value> {
     list_filtered(root, path, language, source, None)
 }

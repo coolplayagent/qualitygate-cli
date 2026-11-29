@@ -146,17 +146,17 @@ pub async fn run(options: Options) -> Result<(Value, u8)> {
     }
     let mut selected = Vec::new();
     for check in &report.checks {
-        if check.severity != Severity::Warning
-            || check.execution.status != ExecutionStatus::Completed
+        if check.execution.status != ExecutionStatus::Completed
             || check.verdict != Some(Verdict::Fail)
         {
             continue;
         }
         for diagnostic in &check.diagnostics {
-            if options
-                .fingerprint
-                .as_ref()
-                .is_none_or(|value| value == &diagnostic.fingerprint)
+            if check.finding_severity(diagnostic) == Severity::Warning
+                && options
+                    .fingerprint
+                    .as_ref()
+                    .is_none_or(|value| value == &diagnostic.fingerprint)
             {
                 selected.push((check, diagnostic));
             }
@@ -181,7 +181,7 @@ pub async fn run(options: Options) -> Result<(Value, u8)> {
     let language = diagnostic.evidence["language"]
         .as_str()
         .unwrap_or("unknown");
-    let request = json!({"schema_version":1,"question":policy.question,"report_digest":report_digest,"snapshot_digest":report.snapshot.content_digest,"policy_digest":report.policy.config_digest,"repository_digest":repository_digest,"provider_inputs":provider_inputs,"check_id":check.id,"severity":check.severity,"evidence_id":evidence_id,"finding":{"fingerprint":diagnostic.fingerprint,"file":diagnostic.file,"range":diagnostic.range,"message":diagnostic.message,"evidence":diagnostic.evidence}});
+    let request = json!({"schema_version":1,"question":policy.question,"report_digest":report_digest,"snapshot_digest":report.snapshot.content_digest,"policy_digest":report.policy.config_digest,"repository_digest":repository_digest,"provider_inputs":provider_inputs,"check_id":check.id,"severity":check.finding_severity(diagnostic),"evidence_id":evidence_id,"finding":{"fingerprint":diagnostic.fingerprint,"file":diagnostic.file,"range":diagnostic.range,"message":diagnostic.message,"evidence":diagnostic.evidence}});
     let request_bytes = serde_json::to_vec(&request)?;
     if request_bytes.len() > MAX_INPUT_BYTES {
         bail!("Judgment request exceeds 1 MiB");

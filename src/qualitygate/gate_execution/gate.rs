@@ -68,7 +68,8 @@ pub fn evaluate(checks: &[CheckResult], required: &[String], invalid: &[String])
         }
         if valid_completed
             && check.verdict == Some(Verdict::Fail)
-            && check.severity == Severity::Error
+            && (check.finding_count(Severity::Error) > 0
+                || check.diagnostics.is_empty() && check.severity == Severity::Error)
         {
             failures.push(check.id.clone());
         }

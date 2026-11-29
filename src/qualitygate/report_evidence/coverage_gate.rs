@@ -149,19 +149,32 @@ pub(crate) fn apply(
         |hit: usize, total: usize| (total > 0).then(|| hit as f64 * 100.0 / total as f64);
     let line_percent = percentage(hit, total);
     let branch_percent = percentage(branches_hit, branches);
-    let threshold = spec.minimum_coverage.unwrap_or(100.0);
+    let floor = spec.minimum_coverage.unwrap_or(100.0);
+    let target = spec.target_coverage.unwrap_or(floor);
+    let below = |threshold| -> Result<bool> {
+        Ok(below_threshold(hit, total, threshold)?
+            || spec.require_branch_coverage && below_threshold(branches_hit, branches, threshold)?)
+    };
+    let (status, threshold) = if below(floor)? {
+        ("below_floor", floor)
+    } else if target > floor && below(target)? {
+        ("below_target", target)
+    } else {
+        ("meets_target", target)
+    };
     result.matched_entities = result
         .matched_entities
         .checked_add(total)
         .context("Matched entity count overflow while aggregating coverage reports")?;
-    let evidence = serde_json::json!({"coverage_paths":spec.coverage_paths,"source_files":expected,"lines":total,"lines_hit":hit,"line_percent":line_percent,"branches":branches,"branches_hit":branches_hit,"branch_percent":branch_percent,"require_branch_coverage":spec.require_branch_coverage,"threshold":threshold,"no_executable_lines_selected":total == 0,"excluded_lines":excluded_lines,"branch_measurement":data.branch_coverage,"producer":data.coverage_producer,"report_source_roots":data.coverage_roots});
+    let evidence = serde_json::json!({"coverage_paths":spec.coverage_paths,"source_files":expected,"lines":total,"lines_hit":hit,"line_percent":line_percent,"branches":branches,"branches_hit":branches_hit,"branch_percent":branch_percent,"require_branch_coverage":spec.require_branch_coverage,"threshold":floor,"floor":floor,"target":target,"status":status,"no_executable_lines_selected":total == 0,"excluded_lines":excluded_lines,"branch_measurement":data.branch_coverage,"producer":data.coverage_producer,"report_source_roots":data.coverage_roots});
     result
         .metadata
         .insert(format!("{}:coverage", spec.path), evidence.clone());
-    if below_threshold(hit, total, threshold)?
-        || spec.require_branch_coverage && below_threshold(branches_hit, branches, threshold)?
-    {
-        result.diagnostics.push(diagnostic(
+    if status != "meets_target" {
+        let identity = spec
+            .target_coverage
+            .map(|_| format!("coverage-threshold:{}", spec.path));
+        let mut finding = diagnostic(
             &result.id,
             None,
             None,
@@ -170,8 +183,16 @@ pub(crate) fn apply(
             ),
             evidence,
             "Add tests for the uncovered behavior and branches",
-            "coverage-threshold",
-        ));
+            identity.as_deref().unwrap_or("coverage-threshold"),
+        );
+        if spec.target_coverage.is_some() {
+            finding.severity = Some(if status == "below_target" {
+                crate::domain::Severity::Warning
+            } else {
+                crate::domain::Severity::Error
+            });
+        }
+        result.diagnostics.push(finding);
     }
     Ok(spec.mode)
 }

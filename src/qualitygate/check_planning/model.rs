@@ -36,6 +36,10 @@ fn dot() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suppressions: Vec<crate::config::ledger::Suppression>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<crate::config::ledger::Exception>,
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture: Option<crate::architecture_model::model::Settings>,
@@ -90,6 +94,8 @@ impl Default for Config {
         Self {
             schema_version: 1,
             architecture: None,
+            suppressions: Vec::new(),
+            exceptions: Vec::new(),
             constraints: Vec::new(),
             agent_obligations: Vec::new(),
             requires: Default::default(),
@@ -213,8 +219,8 @@ pub struct CommandCheck {
     pub timeout_seconds: u64,
     #[serde(default = "yes")]
     pub required: bool,
-    #[serde(default)]
-    pub severity: Severity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     #[serde(default)]
@@ -350,6 +356,8 @@ pub struct ReportSpec {
     pub minimum_tests: Option<usize>,
     #[serde(default)]
     pub minimum_coverage: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_coverage: Option<f64>,
     #[serde(default)]
     pub coverage_paths: Vec<String>,
     #[serde(default = "yes")]
@@ -412,8 +420,8 @@ pub struct Acceptance {
     pub verification: Verification,
     #[serde(default = "yes")]
     pub required: bool,
-    #[serde(default)]
-    pub severity: Severity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

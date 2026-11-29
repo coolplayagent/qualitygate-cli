@@ -24,7 +24,11 @@ pub(crate) async fn execute(
     max_bytes: usize,
     max_file_bytes: usize,
 ) -> CheckResult {
-    let mut result = CheckResult::pending(&check.id, check.required, check.severity);
+    let mut result = CheckResult::pending(
+        &check.id,
+        check.required,
+        check.severity.unwrap_or_default(),
+    );
     if let Err(error) = run(
         check,
         artifacts,

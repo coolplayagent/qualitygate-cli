@@ -182,6 +182,7 @@ mod tests {
         );
         result.complete();
         result.diagnostics.push(crate::domain::Diagnostic {
+            severity: None,
             id: "finding".into(),
             fingerprint: "finding".into(),
             file: None,

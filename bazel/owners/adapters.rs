@@ -194,6 +194,8 @@ pub mod builtin_rules {
     pub mod builtin_conventions;
     #[path = "dispatch.rs"]
     pub mod dispatch;
+    #[path = "language_allow_list.rs"]
+    pub mod language_allow_list;
     #[path = "language_syntax.rs"]
     pub mod language_syntax;
     #[path = "native_syntax.rs"]

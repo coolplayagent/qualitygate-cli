@@ -12,6 +12,45 @@ pub(crate) fn escape_controls(text: &str) -> String {
         .collect()
 }
 
+/// Render the standalone adapter matrix alongside runtime identity in JSON.
+pub(crate) fn capabilities(
+    runtime: &crate::domain::runtime::Capabilities,
+    format: crate::interfaces::cli::Format,
+) -> anyhow::Result<String> {
+    use crate::domain::language::{LANGUAGES, Language};
+    use crate::interfaces::cli::Format;
+    use std::fmt::Write;
+
+    #[derive(serde::Serialize)]
+    struct Report<'a> {
+        #[serde(flatten)]
+        runtime: &'a crate::domain::runtime::Capabilities,
+        languages: &'a [Language],
+    }
+    let report = Report {
+        runtime,
+        languages: LANGUAGES,
+    };
+    if format == Format::Json {
+        return Ok(serde_json::to_string_pretty(&report)?);
+    }
+    if format == Format::Table {
+        let mut out = String::from("name | extensions | syntax_capabilities | marker_options\n");
+        for row in report.languages {
+            writeln!(
+                out,
+                "{} | {} | {} | {}",
+                row.name,
+                row.extensions.join(", "),
+                row.syntax_capabilities.join(", "),
+                row.marker_options.join(", ")
+            )?;
+        }
+        return Ok(out);
+    }
+    metadata(&serde_json::to_value(report)?, format)
+}
+
 pub(crate) fn metadata(
     value: &serde_json::Value,
     format: crate::interfaces::cli::Format,
@@ -19,6 +58,26 @@ pub(crate) fn metadata(
     use crate::interfaces::cli::Format;
     if format == Format::Json {
         return Ok(serde_json::to_string_pretty(value)?);
+    }
+    if let Some(rows) = value["exceptions"].as_array() {
+        let keys = ["id", "rule_id", "owner", "expires_on", "status"];
+        let markdown = format == Format::Markdown;
+        let separator = if markdown { " | " } else { "\t" };
+        let mut output = vec![keys.join(separator)];
+        if markdown {
+            output.push(["---"; 5].join(separator));
+        }
+        for row in rows {
+            output.push(
+                keys.iter()
+                    .map(|key| {
+                        escape_controls(row[key].as_str().unwrap_or_default()).replace('|', "\\|")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(separator),
+            );
+        }
+        return Ok(output.join("\n"));
     }
     if let Some(rules) = value["rules"].as_array() {
         let mut out: String = if format == Format::Markdown {
@@ -105,11 +164,15 @@ pub(crate) fn report(
 ) -> anyhow::Result<String> {
     if let Some(severity) = severity {
         for check in &mut report.checks {
-            if check.severity != severity {
-                report.summary.diagnostics_filtered += check.diagnostics.len();
-                check.diagnostics.clear();
-            }
+            let before = check.diagnostics.len();
+            check
+                .diagnostics
+                .retain(|d| d.severity.unwrap_or(check.severity) == severity);
+            report.summary.diagnostics_filtered += before - check.diagnostics.len();
         }
+    }
+    if format == crate::interfaces::cli::Format::Sarif {
+        return super::sarif_output::render(&report);
     }
     if format == crate::interfaces::cli::Format::Json {
         return Ok(serde_json::to_string_pretty(&report)?);
@@ -280,6 +343,64 @@ pub(crate) fn selfcheck(
     Ok(out)
 }
 
+pub(crate) fn rule_health(
+    report: &serde_json::Value,
+    format: crate::interfaces::cli::Format,
+) -> anyhow::Result<String> {
+    use crate::interfaces::cli::Format;
+    if format == Format::Json {
+        return Ok(serde_json::to_string_pretty(report)?);
+    }
+    let columns = [
+        "rule",
+        "runs",
+        "pass",
+        "fail",
+        "incomplete",
+        "diagnostics",
+        "suppressed",
+        "matched_entities",
+        "first_seen",
+        "last_seen",
+        "unmatched_suppressions",
+    ];
+    let markdown = format == Format::Markdown;
+    let separator = if markdown { " | " } else { "\t" };
+    let row = |text: String| {
+        if markdown {
+            format!("| {text} |\n")
+        } else {
+            format!("{text}\n")
+        }
+    };
+    let mut out = row(columns.join(separator));
+    if markdown {
+        out.push_str(&row(vec!["---"; columns.len()].join(separator)));
+    }
+    for rule in report["rules"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Missing rule health rows"))?
+    {
+        let cells: Vec<_> = columns
+            .iter()
+            .map(|&key| {
+                if let Some(id) = rule[key].as_str() {
+                    let text = escape_controls(id);
+                    if markdown {
+                        text.replace('\\', "\\\\").replace('|', "\\|")
+                    } else {
+                        text
+                    }
+                } else {
+                    rule[key].to_string()
+                }
+            })
+            .collect();
+        out.push_str(&row(cells.join(separator)));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::domain::{CheckResult, Diagnostic, Report, Severity, Summary, evaluate};
@@ -298,6 +419,7 @@ mod tests {
         for (id, severity) in [("error", Severity::Error), ("warning", Severity::Warning)] {
             let mut check = CheckResult::pending(id, true, severity);
             check.diagnostics.push(Diagnostic {
+                severity: None,
                 id: id.into(),
                 fingerprint: format!("fingerprint-{id}"),
                 file: Some("source.rs".into()),

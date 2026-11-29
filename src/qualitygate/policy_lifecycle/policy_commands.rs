@@ -15,6 +15,11 @@ use std::path::PathBuf;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Policy {
+    /// Inspect the scoped rule exceptions in the selected policy.
+    Exceptions {
+        #[command(subcommand)]
+        command: Exceptions,
+    },
     RollbackSubject {
         #[arg(long)]
         to: String,
@@ -93,6 +98,11 @@ pub(crate) struct Page {
     offset: usize,
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u16).range(1..=256))]
     limit: u16,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Exceptions {
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -313,6 +323,10 @@ pub(crate) async fn run(
     }
     tokio::task::spawn_blocking(move || {
         let result = match command {
+            Policy::Exceptions {
+                command: Exceptions::List,
+            } => crate::config::rule_query::exceptions(&root, &config_path)?,
+
             Policy::RollbackSubject { .. } | Policy::Rollback { .. } => {
                 unreachable!("rollback authorization runs asynchronously")
             }

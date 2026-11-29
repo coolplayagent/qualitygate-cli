@@ -61,6 +61,7 @@ exit BEFORE_EXIT
     before.content_digest = snapshot::digest(b"before repair");
     let mut failing = CheckResult::pending("behavior", true, Severity::Error);
     failing.diagnostics.push(Diagnostic {
+        severity: None,
         id: "behavior".into(),
         fingerprint: "bug".into(),
         file: None,

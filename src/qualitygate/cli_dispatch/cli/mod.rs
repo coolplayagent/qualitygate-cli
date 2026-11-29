@@ -16,6 +16,7 @@ pub enum Format {
     #[default]
     Table,
     Markdown,
+    Sarif,
 }
 
 #[derive(Debug, Parser)]
@@ -130,6 +131,7 @@ enum Judgment {
 
 #[derive(Debug, Subcommand)]
 enum SchemaKind {
+    RuleHealth,
     AgentObligation,
     OperatorRule,
     OperatorRuleV3,
@@ -155,6 +157,11 @@ enum BuiltinSchemaKind {
 
 #[derive(Debug, Subcommand)]
 enum Rules {
+    /// Aggregate check-level observations from a directory of retained reports.
+    Health {
+        #[arg(long)]
+        reports: PathBuf,
+    },
     #[command(alias = "evidence")]
     History {
         rule_id: String,
@@ -312,6 +319,18 @@ struct CheckArgs {
 }
 
 impl Cli {
+    pub fn validate_output(&self) -> Result<()> {
+        if self.format == Format::Sarif {
+            let Command::Check(args) = &self.command else {
+                bail!("Only check supports SARIF");
+            };
+            if self.envelope || args.feedback || args.export_delivery.is_some() {
+                bail!("--format sarif conflicts with --envelope, --feedback and --export-delivery");
+            }
+        }
+        Ok(())
+    }
+
     pub fn output_format(&self) -> Format {
         if matches!(&self.command, Command::Check(args) if args.feedback) {
             // Feedback is a JSON protocol even when no --format was supplied.
@@ -371,7 +390,7 @@ impl Cli {
         if let Command::Capabilities = self.command {
             let report = application::capabilities::report().await?;
             return Ok((
-                crate::interfaces::render::metadata(&serde_json::to_value(report)?, self.format)?,
+                crate::interfaces::render::capabilities(&report, self.format)?,
                 0,
             ));
         }
@@ -433,6 +452,7 @@ impl Cli {
         }
         if let Command::Schema { kind } = self.command {
             let document = tokio::task::spawn_blocking(move || match kind {
+                SchemaKind::RuleHealth => application::rule_health::schema(),
                 SchemaKind::AgentObligation => config::agent_contract::schema(),
                 SchemaKind::OperatorRule => config::rule_schema::document_version(2),
                 SchemaKind::OperatorRuleV3 => config::rule_schema::document_version(3),
@@ -738,6 +758,12 @@ async fn run_rules(
         bail!("--envelope is available for rules validate only");
     }
     use crate::domain::rule_lifecycle::RuleState;
+    if let Rules::Health { reports } = command {
+        let report =
+            tokio::task::spawn_blocking(move || application::rule_health::collect(&root, &reports))
+                .await??;
+        return Ok((crate::interfaces::render::rule_health(&report, format)?, 0));
+    }
     let lifecycle = match &command {
         Rules::Revalidate(_) => Some(RuleState::Revalidate),
         Rules::Demote(_) => Some(RuleState::Demoted),
@@ -769,6 +795,7 @@ async fn run_rules(
     let active = application::policy_active::load(root.clone()).await?;
     let (mut value, code) = tokio::task::spawn_blocking(move || -> Result<(serde_json::Value, u8)> {
         match command {
+            Rules::Health { .. } => unreachable!("health reads retained reports independently of active policy"),
             Rules::History { rule_id, offset, limit } => Ok((config::policy_effectiveness::rule_history(&root, &rule_id, offset, limit.into())?, 0)),
             Rules::Revalidate(_) | Rules::Demote(_) | Rules::Deprecate(_) | Rules::Retire(_) | Rules::Revoke(_) => unreachable!("lifecycle transitions are dispatched above"),
             Rules::Context { .. } => unreachable!("context loads its selected policy asynchronously"),
