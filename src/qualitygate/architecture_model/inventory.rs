@@ -13,6 +13,7 @@ mod tests;
 #[derive(Debug, Clone)]
 pub struct Compiled {
     inventory: Inventory,
+    path: String,
     source_paths: GlobSet,
     element_paths: GlobSet,
     // GlobSet returns pattern indices. Multiple patterns can belong to one element.
@@ -158,6 +159,7 @@ impl Compiled {
         let edges = decode_edges(tables.edges, &ids, &mut errors);
         errors.finish()?;
         Ok(Self {
+            path: settings.path.clone(),
             inventory: Inventory {
                 schema_version: tables.schema_version,
                 elements,
@@ -170,6 +172,10 @@ impl Compiled {
             require_mapping: settings.require_mapping,
             digest: crate::domain::digest::sha256(bytes),
         })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
     }
 
     pub fn matching(&self, path: &str) -> Vec<String> {

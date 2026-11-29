@@ -252,6 +252,7 @@ const BOOK_VOLUMES: &[&str] = &[
 
 const RULE_IMPLEMENTATIONS: &[&str] = &[
     "artifact-hygiene",
+    "dependency-graph",
     "line-ending",
     "commit-message",
     "test-annotation-dependency",

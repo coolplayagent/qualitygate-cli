@@ -116,7 +116,9 @@ fn origin(entry: &Entry) -> &str {
         "source-pattern" | "file-pattern" | "language-syntax" if rule.id != "todo-marker" => {
             "security"
         }
-        "import-boundary" | "module-boundary" | "used-undeclared" => "architecture",
+        "dependency-graph" | "import-boundary" | "module-boundary" | "used-undeclared" => {
+            "architecture"
+        }
         _ => "style",
     }
 }

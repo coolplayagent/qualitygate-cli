@@ -769,6 +769,7 @@ fn executable_catalog_reads_skill_reference_rules_without_compiled_manifests() {
         "lang-cpp/cpp-disabled-test.yaml",
         "lang-c/c-ignored-atomic-cas.yaml",
         "shared/import-boundary.yaml",
+        "shared/dependency-graph.yaml",
         "lang-java/module-boundary.yaml",
         "lang-python/pytest-naming.yaml",
         "lang-c/c-array-safety.yaml",

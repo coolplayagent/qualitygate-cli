@@ -12,6 +12,7 @@ use std::sync::Arc;
 pub(crate) struct Context {
     snapshot: Arc<Snapshot>,
     syntax: Arc<crate::adapters::syntax::Cache>,
+    pub(crate) architecture: Option<Arc<crate::rule_engine::evaluation_facts::ArchitectureFacts>>,
     projects: BTreeMap<String, (usize, Arc<[ProjectFacts]>)>,
     pub(crate) tool_facts: BTreeMap<String, Arc<crate::tool_evidence::contracts::ToolFacts>>,
     pub(crate) coverage: BTreeMap<String, crate::tool_evidence::contracts::CoverageEvidence>,
@@ -22,6 +23,7 @@ impl Context {
     pub(crate) fn new(snapshot: Arc<Snapshot>) -> Self {
         Self {
             snapshot,
+            architecture: None,
             syntax: Arc::new(crate::adapters::syntax::Cache::default()),
             projects: BTreeMap::new(),
             tool_facts: BTreeMap::new(),
@@ -70,6 +72,7 @@ pub(crate) async fn execute(
     let entry = entry.clone();
     let snapshot = Arc::clone(&context.snapshot);
     let syntax = Arc::clone(&context.syntax);
+    let architecture = context.architecture.clone();
     let provenance = provenance.cloned();
     let git_input = git_input.cloned();
     let groups = context.project_groups(&setting.depends_on);
@@ -116,13 +119,14 @@ pub(crate) async fn execute(
         } else {
             let builtin = entry.builtin.as_ref().expect("resolved builtin");
             let guidance = builtin.effective_diagnostic();
-            crate::builtin_rules::dispatch::evaluate_borrowed(
+            crate::builtin_rules::dispatch::evaluate_bound(
                 &id,
                 &builtin.implementation,
                 &setting,
                 &snapshot,
                 &facts,
                 guidance.as_deref(),
+                architecture.as_deref(),
             )
         };
         result.rule_version = entry.version();
@@ -160,6 +164,73 @@ mod tests {
     use super::*;
     use crate::config;
     use serde_json::json;
+
+    #[test]
+    fn whole_graph_policy_witness_requires_changed_bound_local_bytes_in_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let mut snapshot = crate::application::test_support::snapshot(root.path());
+        let model_path = "policy/model.yaml";
+        let config_path = "policy/checks.yaml";
+        let bytes = b"schema_version: 1\nelements: [{id: app, kind: module, paths: ['src/**']}]";
+        let model = crate::architecture_model::inventory::Compiled::load(
+            &serde_json::from_value(json!({"path":model_path,"source_paths":["src/**"]})).unwrap(),
+            bytes,
+        )
+        .unwrap();
+        let mut facts = crate::rule_engine::evaluation_facts::ArchitectureFacts {
+            model,
+            local_config: Some(crate::rule_engine::evaluation_facts::LocalGraphPolicy {
+                path: config_path.into(),
+                digest: crate::snapshot::digest(b"configuration"),
+                profile: "full".into(),
+            }),
+        };
+        for (path, contents) in [
+            (model_path, bytes.as_slice()),
+            (config_path, b"configuration".as_slice()),
+        ] {
+            snapshot.files.insert(
+                path.into(),
+                crate::snapshot::File {
+                    bytes: contents.to_vec(),
+                    executable: false,
+                },
+            );
+            snapshot.changes.insert(
+                path.into(),
+                crate::snapshot::Change {
+                    kind: "added".into(),
+                    old_path: None,
+                    added_lines: Default::default(),
+                    removed_lines: Default::default(),
+                },
+            );
+        }
+        assert_eq!(
+            facts.changed_policy_path(&snapshot, "dependency-graph"),
+            Some(model_path)
+        );
+        snapshot.path_filter = Some(config_path.into());
+        assert_eq!(
+            facts.changed_policy_path(&snapshot, "dependency-graph"),
+            Some(config_path)
+        );
+        snapshot.path_filter = None;
+        snapshot.files.get_mut(model_path).unwrap().bytes = b"worktree inventory".into();
+        snapshot
+            .base_files
+            .insert(config_path.into(), snapshot.files[config_path].clone());
+        assert_eq!(
+            facts.changed_policy_path(&snapshot, "dependency-graph"),
+            None
+        );
+        snapshot.base_files.clear();
+        facts.local_config = None;
+        assert_eq!(
+            facts.changed_policy_path(&snapshot, "dependency-graph"),
+            None
+        );
+    }
 
     #[test]
     fn project_dependencies_share_only_declared_groups_in_publication_order() {

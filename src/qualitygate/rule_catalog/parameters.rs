@@ -34,6 +34,7 @@ pub(crate) fn names(implementation: &str) -> Result<&'static [&'static str]> {
         ],
         "used-undeclared" => &["modules"],
         "module-boundary" => &["modules", "forbidden", "dependency_kind"],
+        "dependency-graph" => rule_parameters::DependencyGraphParameters::KEYS,
         _ => bail!("Unknown builtin implementation: {implementation}"),
     })
 }
@@ -75,6 +76,9 @@ fn describe_contract(
             "prohibited_patterns" => ("object", "Declared language scope mapped to 1..32 distinct regular expressions, each 1..512 UTF-8 bytes; semantic validation enforces the byte limit and regex syntax.", contract.pattern_schema()),
             "forbidden_imports" => ("object", "Supported syntax languages (or all) mapped to 1..32 distinct regular expressions, each 1..512 UTF-8 bytes; semantic validation enforces the byte limit and regex syntax.", rule_parameters::pattern_schema(PatternLanguages::Syntax)),
             "declared_imports" => ("object", "Import-capable languages (or all) mapped to 1..32 distinct allowed regular expressions, each 1..512 UTF-8 bytes. Rust matches the use argument; other languages match the parsed import text.", rule_parameters::pattern_schema(PatternLanguages::Imports)),
+            "layers" => ("array", "Architecture element IDs grouped from lower to higher layers. Each element can appear once.", json!({"type":"array","maxItems":256,"items":{"type":"array","minItems":1,"maxItems":256,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_.-]+$"}}})),
+            "max_unresolved_percent" => ("integer", "Maximum unresolved import percentage allowed before the dependency graph is incomplete.", json!({"type":"integer","minimum":0,"maximum":100})),
+            "undeclared" if implementation == "dependency-graph" => ("string", "Whether an undeclared dependency is a violation or makes the graph check incomplete.", json!({"type":"string","enum":["report","incomplete"]})),
             "undeclared" => ("string", "Action for an import that matches no pattern in a configured boundary. When omitted, report applies where an allow list is configured and off applies to forbidden-only boundaries.", json!({"type":"string","enum":UndeclaredImports::VALUES})),
             "paths" => ("array", "Repository-relative glob patterns selecting source files.", strings()),
             "languages" => ("array", "Language scope from this built-in's definition; fixed lists and selectable subsets are expressed by the schema.", contract.language_schema()),
@@ -103,7 +107,17 @@ fn describe_contract(
 
 /// The enabled built-in's parameter object, independent of repository policy.
 pub fn import_boundary_schema() -> Result<Value> {
-    let properties = describe("import-boundary", &json!({}))?
+    let mut schema = builtin_schema("import-boundary", 2)?;
+    schema["anyOf"] = json!(IMPORT_BOUNDARY_MAPS.map(|key| json!({"required":[key]})));
+    Ok(schema)
+}
+
+pub fn dependency_graph_schema() -> Result<Value> {
+    builtin_schema("dependency-graph", 1)
+}
+
+fn builtin_schema(implementation: &str, version: u32) -> Result<Value> {
+    let properties = describe(implementation, &json!({}))?
         .into_iter()
         .map(|mut descriptor| {
             let name = descriptor["name"]
@@ -117,12 +131,11 @@ pub fn import_boundary_schema() -> Result<Value> {
         .collect::<serde_json::Map<_, _>>();
     Ok(json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "urn:qualitygate:builtin-rule:import-boundary:parameters:2",
-        "title": "Enabled import-boundary parameters",
+        "$id": format!("urn:qualitygate:builtin-rule:{implementation}:parameters:{version}"),
+        "title": format!("Enabled {implementation} parameters"),
         "type": "object",
         "additionalProperties": false,
         "properties": properties,
-        "anyOf": IMPORT_BOUNDARY_MAPS.map(|key| json!({"required":[key]})),
     }))
 }
 
@@ -182,6 +195,45 @@ pub(crate) fn apply(parameters: &mut Value, edits: &[String], implementation: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_schema_matches_discovery_and_parameter_shapes() {
+        let document = dependency_graph_schema().unwrap();
+        let validator = jsonschema::draft202012::new(&document).unwrap();
+        let catalog = crate::config::catalog::Catalog::load(&Default::default(), []).unwrap();
+        let builtin = catalog.entries["dependency-graph"]
+            .builtin
+            .as_ref()
+            .unwrap();
+        assert!(!builtin.defaults.enabled && builtin.defaults.required);
+        let described = describe_builtin(builtin).unwrap();
+        for descriptor in described {
+            let name = descriptor["name"].as_str().unwrap();
+            let mut schema = descriptor["schema"].clone();
+            schema["description"] = descriptor["description"].clone();
+            assert_eq!(document["properties"][name], schema);
+        }
+        for (parameters, expected) in [
+            (json!({}), true),
+            (
+                json!({"layers":[["core"],["ui"]],"undeclared":"incomplete","max_unresolved_percent":7}),
+                true,
+            ),
+            (json!({"undeclared":"off"}), false),
+            (json!({"layers":[["x","x"]]}), false),
+            (json!({"max_unresolved_percent":-1}), false),
+            (json!({"bad":true}), false),
+        ] {
+            assert_eq!(validator.is_valid(&parameters), expected);
+            assert_eq!(
+                rule_parameters::DependencyGraphParameters::from_parameters(
+                    &serde_json::from_value(parameters).unwrap()
+                )
+                .is_ok(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn enabled_import_boundary_schema_matches_policy_parameter_validation() {

@@ -14,6 +14,10 @@ pub(crate) fn validate_with_scope(
     rule: &RuleSetting,
 ) -> Result<()> {
     let id = implementation;
+    if id == "dependency-graph" {
+        rule_parameters::DependencyGraphParameters::from_parameters(&rule.parameters)?;
+        return Ok(());
+    }
     if id == "used-undeclared" {
         crate::rule_catalog::project_rules::used_undeclared(rule)?;
         return Ok(());

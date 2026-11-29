@@ -82,6 +82,78 @@ Supply the missing boundary or use `languages` to express the intended scope.
 Inspect parameters with `rules describe import-boundary` or export their schema
 with `rules schema --builtin import-boundary`.
 
+## Architecture dependency graph
+
+`dependency-graph` is an opt-in rule in the `shared` ruleset. Enable it alongside
+the [architecture inventory](01-cli-commands.md#changed-file-architecture-coverage).
+For example, a repository with elements `ledger` and `billing` can use this policy.
+
+```yaml
+schema_version: 1
+rulesets: [shared]
+architecture:
+  path: architecture.yaml
+  source_paths: ["src/**"]
+rules:
+  dependency-graph:
+    enabled: true
+    parameters:
+      layers: [[ledger], [billing]]
+      undeclared: report
+      max_unresolved_percent: 0
+```
+
+A source import from billing to ledger establishes an observed `billing → ledger`
+edge. Declare `{from: billing, to: ledger, kind: uses}` in the inventory to
+permit that direction. Other edge kinds and interface declarations give no import
+permission. Layers list element IDs from low to high. Explicit permission takes
+precedence. An unpermitted import from a higher to a lower layer is a
+`reverse_dependency`; every other unpermitted inter-element edge is `undeclared`.
+With the default required/error settings, reverse dependencies and directed cycles
+return exit 1. An undeclared edge returns 1 in `report` mode or 2 in
+`incomplete` mode. Both retain the offending import.
+
+The rule reads the selected target snapshot and its bound policy. Multiple imports
+between two elements produce one graph edge. Intra-element imports contribute to
+resolution counts. Every distinct simple directed cycle yields a closed
+`evidence.cycle`, such as `["billing","ledger","billing"]`, and `evidence.hops`
+identifies the supporting imports. Declaring both directions still allows an
+observed cycle to be reported. In delivery checks, unchanged files supply graph
+context. Findings point to a selected changed import, or to an applicable change
+to the local architecture policy. A path filter restricts feedback locations.
+For example, `qualitygate check --staged --path src/billing --format json`
+can report an import in billing that closes a cycle through unchanged ledger code.
+A change confined to a target module or its manifest can affect how an existing
+import resolves. Delivery checks attribute a finding to that import only when its
+line or the applicable local architecture policy changes.
+
+| Language | Snapshot evidence used to resolve an import |
+| --- | --- |
+| TypeScript / JavaScript | Relative ES imports and re-exports, literal dynamic imports and unshadowed CommonJS `require`. JavaScript ES imports require an exact file. TypeScript may resolve an extensionless path or directory index to a unique candidate. CommonJS tries the Node file extensions `.js`, `.json` and `.node`; a trailing slash restricts lookup to the directory. Bare aliases, ambiguous TypeScript substitutions and package entry points requiring package.json evaluation are unresolved. |
+| Go | The enclosing `go.mod` module path and the imported package directory. The production package files must have a consistent element owner. |
+| Java | Package and declared type names. Single static imports use their declaring type. Ambiguous types and package wildcard imports are unresolved. |
+| Python | Package directories with `__init__.py`, explicit modules and unambiguous submodule imports. Dynamic names and ambiguous re-exports are unresolved. |
+| Rust | Cargo library or binary roots, reachable `mod` declarations, literal `#[path]` files and explicit `crate`, `self` and `super` use paths. Bare aliases, generated inclusions and unproven targets are unresolved. |
+
+Only confirmed external dependencies are counted as external. The integer
+`max_unresolved_percent` ranges from 0 to 100. The rule returns exit 2 when
+`100 × unresolved_imports` exceeds `max_unresolved_percent ×
+(resolved internal imports + unresolved_imports)`. It counts import targets
+before edge deduplication and excludes confirmed external imports. Equality is
+permitted; an empty denominator has no unresolved imports. See
+`metadata.unresolved_imports` and `metadata.unresolved_denominator` in the check.
+Unsupported in-scope source languages, ambiguous ownership and parse failures
+produce incomplete results. Use source globs that describe the code to be checked.
+
+Acquisition is bounded to 10,000 source files and 100,000 import observations.
+The graph allows up to 10,000 element nodes and 100,000 distinct directed edges.
+The 30-second deadline covers acquisition and analysis. Diagnostic output is
+limited to 10,000 entries and 8 MiB.
+Exhaustion returns exit 2 with `graph budget exceeded` and an empty diagnostic
+list. Inspect the rule with `qualitygate rules describe dependency-graph` or
+`qualitygate rules schema --builtin dependency-graph`. Runtimes advertise
+`architecture.dependency-graph.v1`.
+
 ## Added-file artifact checks
 
 `no-committed-binaries` and `oversized-added-file` are language-neutral

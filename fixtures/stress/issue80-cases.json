@@ -1,0 +1,61 @@
+[
+  {
+    "id": "issue80-acyclic-diamond-stress",
+    "rule": "dependency-graph",
+    "description": "Convergent and repeated observed imports form an acyclic graph.",
+    "input": {
+      "kind": "rule",
+      "architecture": {
+        "path": "architecture.yaml",
+        "source_paths": [
+          "src/**"
+        ]
+      },
+      "files": {
+        "architecture.yaml": "schema_version: 1\nelements:\n  - {id: A, kind: module, paths: [src/A.ts]}\n  - {id: B, kind: module, paths: [src/B.ts]}\n  - {id: C, kind: module, paths: [src/C.ts]}\nedges:\n  - {from: A, to: B, kind: uses}\n  - {from: A, to: C, kind: uses}\n  - {from: B, to: A, kind: uses}\n  - {from: B, to: C, kind: uses}\n  - {from: C, to: A, kind: uses}\n  - {from: C, to: B, kind: uses}\n",
+        "src/A.ts": "import './B';\nimport './B';\nimport './C';\n",
+        "src/B.ts": "import './C';\n",
+        "src/C.ts": "export const c = 1;\n"
+      }
+    }
+  },
+  {
+    "id": "issue80-overlapping-cycles-stress",
+    "rule": "dependency-graph",
+    "description": "The three pair cycles and both directed triangle cycles have distinct witnesses.",
+    "input": {
+      "kind": "rule",
+      "architecture": {
+        "path": "architecture.yaml",
+        "source_paths": [
+          "src/**"
+        ]
+      },
+      "files": {
+        "architecture.yaml": "schema_version: 1\nelements:\n  - {id: A, kind: module, paths: [src/A.ts]}\n  - {id: B, kind: module, paths: [src/B.ts]}\n  - {id: C, kind: module, paths: [src/C.ts]}\nedges:\n  - {from: A, to: B, kind: uses}\n  - {from: A, to: C, kind: uses}\n  - {from: B, to: A, kind: uses}\n  - {from: B, to: C, kind: uses}\n  - {from: C, to: A, kind: uses}\n  - {from: C, to: B, kind: uses}\n",
+        "src/A.ts": "import './B';\nimport './B';\nimport './C';\n",
+        "src/B.ts": "import './A';\nimport './C';\n",
+        "src/C.ts": "import './A';\nimport './B';\n"
+      }
+    }
+  },
+  {
+    "id": "issue80-unresolved-observation-stress",
+    "rule": "dependency-graph",
+    "description": "An unresolved dynamic import prevents publication of a partial graph verdict.",
+    "input": {
+      "kind": "rule",
+      "architecture": {
+        "path": "architecture.yaml",
+        "source_paths": [
+          "src/**"
+        ]
+      },
+      "files": {
+        "architecture.yaml": "schema_version: 1\nelements:\n  - {id: A, kind: module, paths: [src/A.ts]}\n  - {id: B, kind: module, paths: [src/B.ts]}\n",
+        "src/A.ts": "import './B';\nimport(target);\n",
+        "src/B.ts": "export const b = 1;\n"
+      }
+    }
+  }
+]

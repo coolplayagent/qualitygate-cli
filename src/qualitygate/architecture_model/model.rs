@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CHECK_ID: &str = "architecture-coverage";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub path: String,

@@ -150,6 +150,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/golden/issue64-minimal.json"),
     ),
     EmbeddedSuite::new(
+        "minimal",
+        "fixtures/minimal/issue80-cases.json",
+        include_str!("../../../fixtures/minimal/issue80-cases.json"),
+        "fixtures/golden/issue80-minimal.json",
+        include_str!("../../../fixtures/golden/issue80-minimal.json"),
+    ),
+    EmbeddedSuite::new(
         "typical",
         "fixtures/typical/cases.json",
         include_str!("../../../fixtures/typical/cases.json"),
@@ -239,6 +246,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/typical/issue64-cases.json"),
         "fixtures/golden/issue64-typical.json",
         include_str!("../../../fixtures/golden/issue64-typical.json"),
+    ),
+    EmbeddedSuite::new(
+        "typical",
+        "fixtures/typical/issue80-cases.json",
+        include_str!("../../../fixtures/typical/issue80-cases.json"),
+        "fixtures/golden/issue80-typical.json",
+        include_str!("../../../fixtures/golden/issue80-typical.json"),
     ),
     EmbeddedSuite::new(
         "stress",
@@ -331,6 +345,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         "fixtures/golden/issue64-stress.json",
         include_str!("../../../fixtures/golden/issue64-stress.json"),
     ),
+    EmbeddedSuite::new(
+        "stress",
+        "fixtures/stress/issue80-cases.json",
+        include_str!("../../../fixtures/stress/issue80-cases.json"),
+        "fixtures/golden/issue80-stress.json",
+        include_str!("../../../fixtures/golden/issue80-stress.json"),
+    ),
 ];
 
 #[derive(Debug, Deserialize)]
@@ -366,6 +387,8 @@ pub enum Input {
         scenario: RunnerScenario,
     },
     Rule {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        architecture: Option<Box<crate::architecture_model::model::Settings>>,
         #[serde(default)]
         parameters: BTreeMap<String, Value>,
         #[serde(default)]

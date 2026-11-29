@@ -10,6 +10,34 @@ pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(serde_norway::from_slice(bytes).map_err(|error| parser_error(error, "config.type"))?)
 }
 
+/// Compare only the architecture model selectors and the graph rule's effective
+/// selection and parameters. Other edits cannot make a pre-existing graph issue
+/// a finding on the configuration file.
+pub fn graph_configuration_changed(base: &[u8], target: &[u8], id: &str, profile: &str) -> bool {
+    use crate::domain::{rule_lifecycle::RuleState, rule_parameters::DependencyGraphParameters};
+    let projection = |bytes: &[u8]| -> Result<_> {
+        anyhow::ensure!(
+            bytes.len() <= crate::config::MAX_CONFIG_BYTES,
+            "Graph configuration exceeds budget"
+        );
+        let config: crate::config::Config = decode(bytes)?;
+        let plan = crate::config::Plan::build(&config, None, profile)?;
+        let retired = config
+            .rule_lifecycle
+            .get(id)
+            .is_some_and(|entry| matches!(entry.state, RuleState::Retired | RuleState::Revoked));
+        let parameters = plan
+            .rules
+            .get(id)
+            .filter(|_| !retired)
+            .map(|rule| DependencyGraphParameters::from_parameters(&rule.parameters))
+            .transpose()?;
+        Ok((config.architecture, parameters))
+    };
+    // A malformed historical policy cannot establish attribution to this edit.
+    matches!((projection(base), projection(target)), (Ok(old), Ok(new)) if old != new)
+}
+
 /// Decode the strict policy after requirements checked YAML budgets and duplicate keys.
 pub(crate) fn policy(bytes: &[u8]) -> Result<crate::config::Config> {
     serde_norway::from_slice(bytes).map_err(|error| {
@@ -150,6 +178,47 @@ pub(crate) fn validate_env(names: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_configuration_attribution_compares_model_selection_and_effective_graph_parameters() {
+        let graph = "schema_version: 1\narchitecture: {path: model.yaml, source_paths: ['src/**']}\nrules: {dependency-graph: {}}\n";
+        let changed = |new: &str| {
+            graph_configuration_changed(
+                graph.as_bytes(),
+                new.as_bytes(),
+                "dependency-graph",
+                "full",
+            )
+        };
+        assert!(!changed(&format!(
+            "{graph}# unrelated note\nchecks: [{{id: docs, argv: [git]}}]\n"
+        )));
+        assert!(!changed(&graph.replace(
+            "dependency-graph: {}",
+            "dependency-graph: {parameters: {undeclared: report}}"
+        )));
+        assert!(changed(&graph.replace("src/**", "lib/**")));
+        assert!(changed(&graph.replace(
+            "dependency-graph: {}",
+            "dependency-graph: {enabled: false}"
+        )));
+        assert!(changed(&graph.replace(
+            "dependency-graph: {}",
+            "dependency-graph: {parameters: {undeclared: incomplete}}"
+        )));
+        assert!(graph_configuration_changed(
+            graph.as_bytes(),
+            format!("{graph}profiles: {{quick: {{include: []}}}}\n").as_bytes(),
+            "dependency-graph",
+            "quick",
+        ));
+        assert!(!graph_configuration_changed(
+            b"invalid: [",
+            graph.as_bytes(),
+            "dependency-graph",
+            "full"
+        ));
+    }
 
     #[test]
     fn runtime_and_environment_declarations_are_bounded_and_strict() {

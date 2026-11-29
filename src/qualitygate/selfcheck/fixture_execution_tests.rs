@@ -47,6 +47,37 @@ fn in_memory_rule_report_and_policy_scenarios_agree_with_independent_goldens() {
 }
 
 #[test]
+fn changing_the_fixture_model_falsifies_the_graph_oracle() {
+    let catalog = catalog();
+    let mut case = config::selfcheck::load()
+        .unwrap()
+        .into_iter()
+        .find(|case| case.fixture.id == "issue80-explicit-use-minimal")
+        .unwrap();
+    let Input::Rule { files, .. } = &mut case.fixture.input else {
+        panic!("graph rule fixture")
+    };
+    let model = files.get_mut("architecture.yaml").unwrap();
+    *model = model.replace("kind: uses", "kind: not_an_import");
+    let observed = observe(&case, &catalog).unwrap();
+    assert_eq!(
+        observed["diagnostics"][0]["evidence"]["classification"],
+        "undeclared"
+    );
+    assert!(!compare_golden(&case.golden, &observed).is_empty());
+    let Input::Rule { files, .. } = &mut case.fixture.input else {
+        unreachable!()
+    };
+    files.remove("architecture.yaml");
+    assert!(
+        observe(&case, &catalog)
+            .unwrap_err()
+            .to_string()
+            .contains("architecture.yaml")
+    );
+}
+
+#[test]
 fn deleting_a_negative_oracle_is_detected_before_running_a_selfcheck() {
     let catalog = catalog();
     let mut cases = config::selfcheck::load().unwrap();

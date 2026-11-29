@@ -1,0 +1,59 @@
+{
+  "issue80-acyclic-diamond-stress": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "pass",
+    "/diagnostic_count": 0,
+    "/metadata/observed_imports": 4,
+    "/metadata/observed_element_edges": 3
+  },
+  "issue80-overlapping-cycles-stress": {
+    "/execution/status": "completed",
+    "/required": true,
+    "/severity": "error",
+    "/metadata/unresolved_imports": 0,
+    "/verdict": "fail",
+    "/diagnostic_count": 5,
+    "/metadata/observed_imports": 7,
+    "/metadata/observed_element_edges": 6,
+    "/diagnostics/0/evidence/cycle": [
+      "A",
+      "B",
+      "A"
+    ],
+    "/diagnostics/1/evidence/cycle": [
+      "A",
+      "B",
+      "C",
+      "A"
+    ],
+    "/diagnostics/2/evidence/cycle": [
+      "A",
+      "C",
+      "A"
+    ],
+    "/diagnostics/3/evidence/cycle": [
+      "A",
+      "C",
+      "B",
+      "A"
+    ],
+    "/diagnostics/4/evidence/cycle": [
+      "B",
+      "C",
+      "B"
+    ]
+  },
+  "issue80-unresolved-observation-stress": {
+    "/execution/status": "blocked",
+    "/verdict": null,
+    "/diagnostic_count": 0,
+    "/metadata/unresolved_imports": 1,
+    "/metadata/unresolved_denominator": 2,
+    "/execution/reason": {
+      "$contains": "unresolved import ratio"
+    }
+  }
+}
