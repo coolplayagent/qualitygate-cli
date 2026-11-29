@@ -142,13 +142,34 @@ fn observe_file(
         metadata.is_file() && metadata.len() <= MAX_BYTES,
         "Expected a regular report file of at most 16 MiB"
     );
-    let mut bytes = Vec::new();
-    fs::File::open(&path)?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Keep the selected report immutable until its bounded read finishes.
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    let mut input = options.open(&path)?;
+    let opened = input.metadata()?;
     ensure!(
-        bytes.len() as u64 == metadata.len(),
-        "Report size changed while reading"
+        opened.is_file() && opened.len() == metadata.len(),
+        "Report changed before opening"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            (metadata.dev(), metadata.ino()) == (opened.dev(), opened.ino()),
+            "Report identity changed before opening"
+        );
+    }
+    let mut bytes = Vec::new();
+    (&mut input).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == opened.len()
+            && opened.modified().ok() == input.metadata()?.modified().ok(),
+        "Report changed while reading"
     );
     let report: Report = serde_json::from_slice(&bytes)?;
     ensure!(

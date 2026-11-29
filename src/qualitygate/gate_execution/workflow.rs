@@ -184,6 +184,17 @@ pub(crate) async fn check_prepared(
     };
     let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
     let ledger_now = config::policy_store::now()?;
+    let mut ledger_gaps = Vec::new();
+    let mut suppressions = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for entry in &plan.suppressions {
+        if let Some(reason) = entry.expired_reason(ledger_now) {
+            ledger_gaps.push(reason);
+        }
+        suppressions
+            .entry(entry.rule_id.as_str())
+            .or_default()
+            .push(entry);
+    }
     let mut exceptions = std::collections::BTreeMap::<_, Vec<_>>::new();
     for entry in &plan.exceptions {
         exceptions
@@ -263,8 +274,9 @@ pub(crate) async fn check_prepared(
                     crate::quality_ledger::evaluation::coverage(
                         &entries, &entry, &setting, &snapshot, ledger_now,
                     )
+                    .unwrap_or_else(crate::quality_ledger::evaluation::Coverage::incomplete)
                 })
-                .await??,
+                .await?,
             )
         } else {
             None
@@ -445,19 +457,12 @@ pub(crate) async fn check_prepared(
         }
         if let Some(coverage) = exception {
             coverage.annotate(&mut result);
-            if let Some(reason) = coverage.expired_reason() {
-                invalid.push(reason.to_owned());
+            if let Some(reason) = coverage.blocker() {
+                ledger_gaps.push(reason.to_owned());
             }
         }
-        if !plan.suppressions.is_empty()
-            && rule.is_some()
-            && let Some(reason) = crate::quality_ledger::evaluation::suppress(
-                &mut result,
-                &plan.suppressions,
-                ledger_now,
-            )
-        {
-            invalid.push(reason);
+        if let Some(entries) = suppressions.remove(id.as_str()) {
+            crate::quality_ledger::evaluation::suppress(&mut result, &entries, ledger_now);
         }
         if result.satisfies_prerequisite() {
             passing.insert(result.id.clone());
@@ -601,6 +606,7 @@ pub(crate) async fn check_prepared(
     {
         invalid.push("Ledger evaluation crossed a UTC date boundary; recheck expiry".into());
     }
+    invalid.extend(ledger_gaps);
     let summary = Summary::from_checks(&results);
     let gate = evaluate(&results, &plan.required, &invalid);
     let mut delivery_options = options.clone();

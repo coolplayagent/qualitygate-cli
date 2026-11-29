@@ -85,6 +85,18 @@ fn suppression_partitions_fingerprints_and_preserves_the_machine_decision() {
         *fingerprint
     );
     assert_eq!(expired["summary"]["suppressed"], 0);
+    policy["rules"]["line-ending"]["enabled"] = json!(false);
+    write(root, &policy);
+    let inactive = check(root, 2);
+    assert!(
+        inactive["gate"]["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason
+                .as_str()
+                .is_some_and(|s| s.contains("expired suppression reviewed")))
+    );
 }
 
 #[test]

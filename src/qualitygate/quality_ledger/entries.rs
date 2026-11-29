@@ -66,6 +66,18 @@ pub struct Suppression {
     pub expires_on: Option<Expiry>,
 }
 
+impl Suppression {
+    pub fn expired_reason(&self, now: u64) -> Option<String> {
+        let date = self.expires_on.as_ref().filter(|date| date.expired(now))?;
+        Some(format!(
+            "expired suppression {} (owner {}, expires_on {})",
+            self.id,
+            self.owner.as_deref().unwrap_or("unspecified"),
+            date.date()
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scope {

@@ -168,6 +168,6 @@ coverage runs the rule and lists the exception IDs under `metadata.exceptions.pa
 An optional `approval_ref` identifies the approval record. List the selected
 policy with `policy exceptions list --format json` or `--format table`.
 
-Expiry dates include the entire named UTC day. An expired suppression for an
-evaluated rule or an expired exception covering its changed range yields an
+Expiry dates include the entire named UTC day. An expired suppression in the selected
+policy or an expired exception covering its changed range yields an
 incomplete gate. Policies allow 4096 suppression entries and 256 exceptions.

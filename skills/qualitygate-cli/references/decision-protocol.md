@@ -8,6 +8,9 @@ Check `command_kind` and validate the selected payload. An incomplete outcome
 always has exit 2 and route `inspect_gap`; review warnings, pending checks and
 preview omissions even when a complete gate passes. The `decision_id` binds
 the complete envelope except the ID itself. Evidence pointers include digests.
+Protocol 1.1 includes `summary.suppressed` on check and feedback envelopes.
+The full report retains suppressed diagnostics and ledger attribution per rule.
+Protocol 1.0 envelopes retain their original shape and identity.
 
 `qualitygate judgment run --report check.json --policy judgment.yaml
 --output-dir judgments --format json` optionally sends one warning to an

@@ -20,11 +20,18 @@ use std::{
 pub(crate) struct Coverage {
     partial: Vec<String>,
     full: Option<String>,
-    expired: Option<String>,
+    blocker: Option<String>,
 }
 impl Coverage {
+    pub(crate) fn incomplete(error: anyhow::Error) -> Self {
+        Self {
+            blocker: Some(format!("Cannot evaluate exception coverage: {error:#}")),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn outcome(&self, result: &mut CheckResult) -> bool {
-        if let Some(reason) = &self.expired {
+        if let Some(reason) = &self.blocker {
             result.block(ExecutionStatus::Blocked, reason);
         } else if let Some(reason) = &self.full {
             result.skip(reason);
@@ -40,8 +47,8 @@ impl Coverage {
                 .insert("exceptions".into(), json!({"partial":self.partial}));
         }
     }
-    pub(crate) fn expired_reason(&self) -> Option<&str> {
-        self.expired.as_deref()
+    pub(crate) fn blocker(&self) -> Option<&str> {
+        self.blocker.as_deref()
     }
 }
 
@@ -144,7 +151,7 @@ pub(crate) fn coverage(
             );
             if exception.expires_on.expired(now) {
                 result
-                    .expired
+                    .blocker
                     .get_or_insert_with(|| format!("expired {reason}"));
             } else {
                 result.full.get_or_insert(reason);
@@ -154,32 +161,15 @@ pub(crate) fn coverage(
     Ok(result)
 }
 
-/// Return the policy gap even for an optional rule so expiry never becomes an advisory pass.
-pub(crate) fn suppress(
-    result: &mut CheckResult,
-    entries: &[Suppression],
-    now: u64,
-) -> Option<String> {
+/// Partition findings from one rule, preserving the independently recorded execution state.
+pub(crate) fn suppress(result: &mut CheckResult, entries: &[&Suppression], now: u64) {
     let entries: BTreeMap<_, _> = entries
         .iter()
-        .filter(|entry| entry.rule_id == result.id)
         .map(|entry| (entry.fingerprint.as_str(), entry))
         .collect();
     let mut matched = BTreeSet::new();
     let mut suppressed = Vec::new();
-    let mut expired = None;
-    for entry in entries.values() {
-        if let Some(date) = entry.expires_on.as_ref().filter(|date| date.expired(now)) {
-            expired.get_or_insert_with(|| {
-                format!(
-                    "expired suppression {} (owner {}, expires_on {})",
-                    entry.id,
-                    entry.owner.as_deref().unwrap_or("unspecified"),
-                    date.date()
-                )
-            });
-        }
-    }
+    let expired = entries.values().find_map(|s| s.expired_reason(now));
     let mut records = Vec::new();
     for diagnostic in std::mem::take(&mut result.diagnostics) {
         if let Some(entry) = entries.get(diagnostic.fingerprint.as_str()) {
@@ -221,7 +211,6 @@ pub(crate) fn suppress(
             .map_or_else(|| reason.clone(), |other| format!("{other}; {reason}"));
         result.block(ExecutionStatus::Blocked, message);
     }
-    expired
 }
 
 /// List entries from the same authenticated policy authority as the check command.
@@ -261,4 +250,61 @@ pub async fn list(root: std::path::PathBuf, path: String) -> Result<serde_json::
         Ok(json!({"kind":"policy_exceptions","policy_source":source,"exceptions":rows}))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ecosystem_languages_do_not_hide_manifest_changes_or_rename_sources() {
+        let mut snapshot = crate::application::test_support::snapshot(std::path::Path::new("unit"));
+        let entry: Entry = serde_json::from_value(json!({"origin":"builtin","package":"lang-java","builtin":{
+            "id":"module-boundary","version":1,"description":"Dependency boundaries","implementation":"module-boundary",
+            "language":["java"],"requires_capabilities":[],"defaults":{}}})).unwrap();
+        let settings = entry.defaults();
+        let exception = serde_json::from_value(
+            json!({"id":"old","rule_id":"module-boundary","scope":{"paths":["legacy/**"]},
+            "expires_on":"2099-01-01","reason":"migration","owner":"team"}),
+        )
+        .unwrap();
+        let exceptions = [exception];
+        let evaluate =
+            |snapshot: &Snapshot| coverage(&exceptions, &entry, &settings, snapshot, 0).unwrap();
+        let mut change = crate::snapshot::Change {
+            kind: "added".into(),
+            old_path: None,
+            added_lines: Default::default(),
+            removed_lines: Default::default(),
+        };
+        assert!(evaluate(&snapshot).full.is_none());
+        snapshot
+            .changes
+            .insert("legacy/A.java".into(), change.clone());
+        assert!(evaluate(&snapshot).full.is_some());
+        change.kind = "renamed".into();
+        change.old_path = Some("new/pom.xml".into());
+        snapshot.changes.insert("legacy/pom.xml".into(), change);
+        let partial = evaluate(&snapshot);
+        assert!(partial.full.is_none());
+        assert_eq!(partial.partial, ["old"]);
+    }
+
+    #[test]
+    fn a_suppressed_finding_cannot_repair_an_execution_gap() {
+        let mut result = CheckResult::pending("rule", true, crate::domain::Severity::Error);
+        let diagnostic: crate::domain::Diagnostic=serde_json::from_value(json!({
+            "id":"finding","fingerprint":"key","message":"review","evidence":{},"fix":"repair","recheck":{"argv":[]}
+        })).unwrap();
+        result.diagnostics.push(diagnostic);
+        result.block(ExecutionStatus::TimedOut, "deadline");
+        let entry =
+            serde_json::from_value(json!({"id":"waive","rule_id":"rule","fingerprint":"key",
+            "category":"accepted_risk","reason":"known"}))
+            .unwrap();
+        suppress(&mut result, &[&entry], 0);
+        assert_eq!(result.suppressed_diagnostics.unwrap().len(), 1);
+        assert_eq!(result.execution.status, ExecutionStatus::TimedOut);
+        assert_eq!(result.verdict, None);
+    }
 }

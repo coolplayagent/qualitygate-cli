@@ -117,3 +117,17 @@ fn refuses_symlinked_report_or_directory() {
     symlink(external.path().join("a.json"), repo.path().join("a.json")).unwrap();
     assert!(collect(repo.path(), Path::new(".")).is_err());
 }
+
+#[test]
+fn accepts_exact_count_and_byte_limits_before_deduplication() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for index in 1..MAX_REPORTS {
+        fs::write(root.join(format!("{index}.json")), PASS).unwrap();
+    }
+    let mut maximum = FAIL.to_vec();
+    maximum.resize(MAX_BYTES as usize, b' ');
+    fs::write(root.join("full.json"), maximum).unwrap();
+    let report = collect(root, Path::new(".")).unwrap();
+    assert_eq!(report["rules"][0]["runs"], 2);
+}

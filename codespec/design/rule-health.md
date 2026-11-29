@@ -2,7 +2,7 @@
 
 `rules health --reports DIR` reads a repository-relative collection of check
 reports. The collection accepts direct `*.json` files and the CLI's
-`run-*/report.json` layout. Paths through symlinks are rejected. Enumeration,
+`run-*/report.json` layout. Read from a finished collection in a stable repository directory. The loader rejects symlink components, checks the opened regular file and its size and modification time, and checks its inode on Unix. Enumeration,
 bounded regular-file reads and aggregation share one 30-second deadline. At
 most 256 report files of up to 16 MiB each can participate. The command checks
 the file limit before de-duplication. Identical bytes for one run ID count once.

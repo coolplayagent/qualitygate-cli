@@ -128,7 +128,7 @@ selfcheck 执行随包 fixtures 并与独立 golden 对照。试点命令校验�
 
 运行 `qualitygate rules health --reports evidence --format json` 可按检查 ID
 汇总已保留的完整报告。将 JSON 文件直接放入仓库内的 `evidence/`，或保留
-`check --output-dir` 生成的 `evidence/run-*/report.json` 结构。支持
+`check --output-dir` 生成的 `evidence/run-*/report.json` 结构。请选用已写完的报告集合，并在读取期间保持祖先目录位置稳定。支持
 `table` 和 `markdown`，用 `qualitygate schema rule-health` 导出 JSON Schema。
 
 每行给出运行数、判定数、活动和已抑制诊断数、匹配实体数及未匹配抑制项数。

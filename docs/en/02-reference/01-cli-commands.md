@@ -161,7 +161,7 @@ and [pilot evaluation](../04-contributor-guide/04-pilot-evaluation.md).
 `qualitygate rules health --reports evidence --format json` aggregates check
 IDs across retained, unfiltered reports. Place JSON reports directly in
 `evidence/`, or use the `evidence/run-*/report.json` layout from
-`check --output-dir`. Use a directory under the repository root. The command
+`check --output-dir`. Use a finished collection in a directory under the repository root. Keep the directory and its ancestors in place while reading. The command
 also accepts `--format table` and `--format markdown`. Export its JSON
 contract with `qualitygate schema rule-health`.
 

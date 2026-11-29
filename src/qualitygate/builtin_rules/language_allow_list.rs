@@ -59,8 +59,23 @@ mod tests {
 
     #[test]
     fn allowlist_compares_classified_additions_inside_feedback_scope() {
-        let mut snapshot = crate::application::test_support::snapshot(std::path::Path::new("."));
-        snapshot.changes.clear();
+        let mut snapshot = Snapshot {
+            root: ".".into(),
+            identity: crate::snapshot::Identity {
+                mode: "worktree".into(),
+                base: "base".into(),
+                head: "head".into(),
+                content_digest: "fixture".into(),
+                verification_digest: None,
+                merge_request: None,
+            },
+            scope_evidence: Default::default(),
+            changes: Default::default(),
+            files: Default::default(),
+            base_files: Default::default(),
+            commits: Vec::new(),
+            path_filter: Some("src".into()),
+        };
         for (path, kind) in [
             ("src/main.rs", "added"),
             ("src/module.ts", "added"),
@@ -78,7 +93,6 @@ mod tests {
                 },
             );
         }
-        snapshot.path_filter = Some("src".into());
         let result = evaluate(&snapshot, &["rust".into(), "typescript".into()]);
         assert_eq!(result.verdict, Some(Verdict::Pass));
         assert_eq!(result.matched_entities, 2);
