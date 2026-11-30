@@ -1,9 +1,10 @@
+#![cfg(unix)]
 use crate::domain::{
     CheckResult, Diagnostic, Report, Severity, Summary, evaluate,
     judgment::{JudgmentMode, JudgmentPolicy, Question},
 };
 use crate::{application::judgment::Options, snapshot};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 fn fixture(root: &Path, response: &str) -> (Options, Report) {
     let mut check = CheckResult::pending("review", false, Severity::Warning);
@@ -111,7 +112,7 @@ async fn judgment_dispatch_resolves_relative_inputs_and_preserves_advisory_autho
     ])
     .unwrap();
     let (text, code) = cli.run().await.unwrap();
-    let result: Value = serde_json::from_str(&text).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(code, 0);
     assert_eq!(
         result["original_gate"],
