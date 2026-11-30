@@ -39,13 +39,33 @@ pub async fn check_with_expected_base(
     options: CheckOptions,
     expected_base: Option<&str>,
 ) -> Result<Report> {
-    Ok(check_and_snapshot(options, expected_base).await?.0)
+    check_with_expected_content(options, expected_base, None).await
+}
+
+/// Check the captured bytes against the caller's optional candidate identity.
+pub async fn check_with_expected_content(
+    options: CheckOptions,
+    expected_base: Option<&str>,
+    expected_content_digest: Option<&str>,
+) -> Result<Report> {
+    Ok(
+        check_and_snapshot(options, expected_base, expected_content_digest)
+            .await?
+            .0,
+    )
 }
 
 pub(crate) async fn check_and_snapshot(
     mut options: CheckOptions,
     expected_base: Option<&str>,
+    expected_content_digest: Option<&str>,
 ) -> Result<(Report, Arc<snapshot::Snapshot>)> {
+    if let Some(expected) = expected_content_digest {
+        anyhow::ensure!(
+            crate::domain::digest::is_sha256(expected),
+            "--expect-content-digest requires sha256: followed by 64 lowercase hexadecimal digits"
+        );
+    }
     let active = policy_active::load(options.root.clone()).await?;
     let (comparison, _) =
         check_inputs::prepare(&mut options, active.as_ref().map(|active| &active.active)).await?;
@@ -61,6 +81,13 @@ pub(crate) async fn check_and_snapshot(
     if expected_base.is_some_and(|expected| expected != snapshot.identity.base) {
         anyhow::bail!(
             "Snapshot base differs from the expected base; select a new comparison explicitly"
+        );
+    }
+    if let Some(expected) = expected_content_digest {
+        anyhow::ensure!(
+            expected == snapshot.identity.content_digest,
+            "Snapshot content digest differs: expected {expected}, captured {}",
+            snapshot.identity.content_digest
         );
     }
     let mut invalid = Vec::new();
@@ -91,7 +118,7 @@ pub(crate) async fn check_and_snapshot(
         invalid,
         true,
         active,
-        None,
+        expected_content_digest.map(Replay::ContentDigest),
     ))
     .await?;
     Ok((report, snapshot))
@@ -107,6 +134,11 @@ pub(crate) async fn evaluator_digest() -> Result<String> {
         .clone())
 }
 
+pub(crate) enum Replay<'a> {
+    ContentDigest(&'a str),
+    Command(Vec<String>),
+}
+
 pub(crate) async fn check_prepared(
     options: CheckOptions,
     snapshot: Arc<snapshot::Snapshot>,
@@ -114,7 +146,7 @@ pub(crate) async fn check_prepared(
     mut invalid: Vec<String>,
     revalidate_source: bool,
     active: Option<policy_active::Authenticated>,
-    recheck_argv: Option<Vec<String>>,
+    replay: Option<Replay<'_>>,
 ) -> Result<Report> {
     let evaluator_digest = evaluator_digest().await?;
     let environment_digest = crate::env::environment_digest()?;
@@ -543,17 +575,25 @@ pub(crate) async fn check_prepared(
         !invalid.is_empty(),
     )
     .await;
-    let recheck = recheck_argv.unwrap_or_else(|| {
+    let (expected_content_digest, command) = match replay {
+        Some(Replay::ContentDigest(digest)) => (Some(digest), None),
+        Some(Replay::Command(argv)) => (None, Some(argv)),
+        None => (None, None),
+    };
+    let policy_commit = if policy.trust == "signed_active_policy" {
+        Some(policy.source.as_str())
+    } else {
+        policy.resolved_commit.as_deref()
+    };
+    let replay_check = |options: &CheckOptions| {
         recheck(
-            &options,
+            options,
             &snapshot.identity.base,
-            if policy.trust == "signed_active_policy" {
-                Some(&policy.source)
-            } else {
-                policy.resolved_commit.as_deref()
-            },
+            policy_commit,
+            expected_content_digest,
         )
-    });
+    };
+    let recheck = command.unwrap_or_else(|| replay_check(&options));
     let diagnostic_recheck = recheck.clone();
     results = tokio::task::spawn_blocking(move || {
         for result in &mut results {
@@ -624,15 +664,7 @@ pub(crate) async fn check_prepared(
     if let Selection::Path { base, .. } = &options.selection {
         delivery_options.selection = Selection::Worktree { base: base.clone() };
     }
-    let delivery_recheck = self::recheck(
-        &delivery_options,
-        &snapshot.identity.base,
-        if policy.trust == "signed_active_policy" {
-            Some(&policy.source)
-        } else {
-            policy.resolved_commit.as_deref()
-        },
-    );
+    let delivery_recheck = replay_check(&delivery_options);
     let mut report = Report {
         selection: Some(snapshot.scope_evidence.clone()),
         context: Some(ReportContext {
@@ -703,6 +735,7 @@ pub(crate) fn recheck(
     options: &CheckOptions,
     base: &str,
     policy_commit: Option<&str>,
+    expected_content_digest: Option<&str>,
 ) -> Vec<String> {
     // Repository-wide core evaluations cannot be replayed by the delivery-only CLI.
     // Protected callers may supply their own replay command to check_prepared.
@@ -753,6 +786,9 @@ pub(crate) fn recheck(
         "--format".into(),
         "json".into(),
     ]);
+    if let Some(expected) = expected_content_digest {
+        argv.extend(["--expect-content-digest".into(), expected.into()]);
+    }
     if let Some(path) = &options.snapshot_options.path_filter {
         argv.extend(["--path".into(), path.clone()]);
     }

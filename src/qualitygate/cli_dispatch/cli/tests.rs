@@ -520,6 +520,20 @@ async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_
     .unwrap();
     assert_eq!(code, 0, "{passed}");
     assert_eq!(passed["scope"], "path");
+    let expected = passed["snapshot"]["content_digest"].as_str().unwrap();
+    for (supplied, reason) in [
+        ("HEAD", "64 lowercase hexadecimal digits"),
+        (
+            &format!("sha256:{}", "0".repeat(64)),
+            "Snapshot content digest differs",
+        ),
+    ] {
+        let error = dispatch(root.path(), &["check", "--expect-content-digest", supplied])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+    }
     let (export, code) = dispatch(
         root.path(),
         &[
@@ -527,6 +541,8 @@ async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_
             "--worktree",
             "--output-dir",
             output.path().to_str().unwrap(),
+            "--expect-content-digest",
+            expected,
             "--export-delivery",
             output.path().to_str().unwrap(),
         ],

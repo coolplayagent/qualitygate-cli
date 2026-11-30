@@ -33,6 +33,36 @@ qualitygate check --mr https://github.com/owner/repository/pull/123 --format jso
 MR 使用调用方提供的凭据和端点。认证失败、网络问题、ref 漂移、限流或不支持的平台响应都属于
 未完成执行，不能解释为干净结果。
 
+## 复检指定候选
+
+工作树复检读取命令执行时的文件。`--expect-base` 核对 Git 基线。即使基线和
+HEAD 均未变，未提交的文件内容仍可能发生变化。要复检先前选定的候选，在原命令末尾追加
+`--expect-content-digest`，传入独立留存的目标 `snapshot.content_digest`。
+格式为 `sha256:` 后接 64 位小写十六进制数。
+
+下例中的 `path-receipt.json` 是调用方自己执行路径检查后保存的 envelope，当时未指定内容摘要。
+`candidate-A-report.json` 是选定 A 时另行留存的普通报告。两份文件均保存在工作树外。
+在原建议命令末尾追加目标摘要，即可保留其选择器、策略和预算。若命令里已有所需的内容摘要，直接重放原 argv。
+
+```python
+import json
+import subprocess
+from pathlib import Path
+
+path_receipt = json.loads(Path("path-receipt.json").read_bytes())
+target = json.loads(Path("candidate-A-report.json").read_bytes())
+argv = path_receipt["payload"]["context"]["delivery_recheck"]["argv"]
+expected = target["snapshot"]["content_digest"]
+raise SystemExit(subprocess.run([*argv, "--expect-content-digest", expected]).returncode)
+```
+
+内容相同则运行检查，结果取本次门禁决定。若改动使原本失败的 A 变为通过的 B，
+指定 A 的复检以退出码 2（未完成）结束，诊断列出期望摘要和实际内容摘要。省略该参数则检查 B。
+还原为 A 后，其摘要再次匹配，A 会重新接受检查。显式传入的摘要会保留在
+`context.recheck.argv` 和 `context.delivery_recheck.argv` 中。内容摘要覆盖采集到的文件路径、
+可执行位和字节。对 A 的路径检查与整次检查可以拥有相同的内容摘要，而各自的
+`snapshot.verification_digest` 和运行标识仍然不同。
+
 ## 计划、执行与决策
 
 CLI 从选中快照（或显式策略引用）严格加载配置，验证可选任务契约，映射改动和项目事实，

@@ -67,7 +67,12 @@ fn replay_preserves_selector_trust_task_and_budgets_and_pins_resolved_base() {
         ),
     ] {
         options.selection = selection;
-        let argv = recheck(&options, "resolved-base", Some("resolved-policy"));
+        let argv = recheck(
+            &options,
+            "resolved-base",
+            Some("resolved-policy"),
+            Some("expected-content"),
+        );
         assert!(argv.windows(expected.len()).any(|slice| {
             slice
                 .iter()
@@ -77,6 +82,7 @@ fn replay_preserves_selector_trust_task_and_budgets_and_pins_resolved_base() {
         for pair in [
             ["--policy-ref", "resolved-policy"],
             ["--expect-base", "resolved-base"],
+            ["--expect-content-digest", "expected-content"],
             ["--task", "tasks/test.yaml"],
             ["--snapshot-max-file-mib", "2"],
             ["--trust-store", "/trust/store.json"],
@@ -91,7 +97,7 @@ fn replay_preserves_selector_trust_task_and_budgets_and_pins_resolved_base() {
         api_base: None,
     };
     options.snapshot_options.path_filter = Some("src".into());
-    let argv = recheck(&options, "base", None);
+    let argv = recheck(&options, "base", None, None);
     assert!(
         argv.windows(2)
             .any(|pair| pair == ["--policy-ref", "mutable-ref"])
@@ -99,7 +105,7 @@ fn replay_preserves_selector_trust_task_and_budgets_and_pins_resolved_base() {
     assert!(argv.windows(2).any(|pair| pair == ["--path", "src"]));
     assert!(!argv.iter().any(|arg| arg == "--mr-api-base"));
     options.snapshot_options.scope = check_scope::CheckScope::Repository;
-    assert!(recheck(&options, "base", None).is_empty());
+    assert!(recheck(&options, "base", None, None).is_empty());
 }
 
 async fn prepared(root: &Path, yaml: &str, invalid: Vec<String>, external: bool) -> Report {

@@ -77,6 +77,141 @@ fn cli_infers_delivery_from_selectors_and_rechecks_without_a_scope_option() {
     assert!(!String::from_utf8_lossy(&help.stdout).contains("--scope"));
 }
 
+fn replay_args<'a>(checked: &'a serde_json::Value, kind: &str) -> Vec<&'a str> {
+    checked["context"][kind]["argv"].as_array().unwrap()[3..]
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn content_pinned_delivery_recheck_refuses_changed_bytes_while_default_follows_worktree() {
+    const FLAG: &str = "--expect-content-digest";
+    let repo = fixture();
+    let root = repo.path();
+    policy(root, &[]);
+    write(root, "other.txt", "initial\n");
+    commit(root);
+    write(root, "hello.txt", "changed\n");
+    write(root, "other.txt", "violation\r\n");
+
+    let mut selection = vec![
+        "check",
+        "--worktree",
+        "--path",
+        "hello.txt",
+        "--format",
+        "json",
+    ];
+    let initial = report(&cli(root, &selection), 0);
+    let expected = initial["snapshot"]["content_digest"].as_str().unwrap();
+    let unpinned = replay_args(&initial, "delivery_recheck");
+    assert!(!replay_args(&initial, "recheck").contains(&FLAG));
+    assert!(!unpinned.contains(&FLAG));
+
+    selection.extend([FLAG, expected]);
+    let pinned = report(&cli(root, &selection), 0);
+    for kind in ["recheck", "delivery_recheck"] {
+        let args = replay_args(&pinned, kind);
+        assert_eq!(args.iter().filter(|arg| **arg == FLAG).count(), 1);
+        assert!(args.windows(2).any(|pair| pair == [FLAG, expected]));
+    }
+    let bound = replay_args(&pinned, "delivery_recheck");
+    let unchanged = report(&cli(root, &bound), 1);
+    assert_eq!(unchanged["scope"], "delivery");
+    assert_eq!(unchanged["snapshot"]["content_digest"], expected);
+    assert_eq!(unchanged["gate"]["decision"], "fail");
+
+    // Only bytes outside the originally selected path change. The base remains fixed.
+    write(root, "other.txt", "repaired\n");
+    let followed = report(&cli(root, &unpinned), 0);
+    let actual = followed["snapshot"]["content_digest"].as_str().unwrap();
+    assert_ne!(actual, expected);
+    assert_eq!(followed["snapshot"]["base"], initial["snapshot"]["base"]);
+    assert_eq!(followed["snapshot"]["head"], initial["snapshot"]["head"]);
+    assert_eq!(followed["gate"]["decision"], "pass");
+
+    let audit = tempfile::tempdir().unwrap();
+    let packages = tempfile::tempdir().unwrap();
+    let mut args = bound;
+    args.extend(["--output-dir", audit.path().to_str().unwrap()]);
+    for export in [false, true] {
+        if export {
+            args.extend(["--export-delivery", packages.path().to_str().unwrap()]);
+        }
+        let refused = report(&cli(root, &args), 2);
+        assert_eq!(refused["gate"]["decision"], "incomplete");
+        assert_eq!(refused["gate"]["complete"], false);
+        assert!(refused["run_id"].is_null());
+        assert!(
+            refused["gate"]["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| {
+                    let message = reason.as_str().unwrap();
+                    message.contains(expected) && message.contains(actual)
+                })
+        );
+        assert_eq!(std::fs::read_dir(audit.path()).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(packages.path()).unwrap().count(), 0);
+    }
+
+    // An explicit new expectation can export the bytes that actually passed.
+    let mut repinned = unpinned;
+    repinned.extend([
+        FLAG,
+        actual,
+        "--export-delivery",
+        packages.path().to_str().unwrap(),
+    ]);
+    let exported = report(&cli(root, &repinned), 0);
+    assert_eq!(exported["report"]["snapshot"]["content_digest"], actual);
+    assert_eq!(
+        exported["delivery"]["snapshot"],
+        exported["report"]["snapshot"]
+    );
+    assert!(Path::new(exported["delivery"]["artifact"]["path"].as_str().unwrap()).is_file());
+}
+
+#[test]
+fn expected_content_digest_requires_the_canonical_sha256_spelling() {
+    let repo = fixture();
+    let root = repo.path();
+    policy(root, &[]);
+    let lower = "ab".repeat(32);
+    for invalid in [
+        lower.clone(),
+        format!("sha256:{}", lower.to_uppercase()),
+        "sha256:ab".into(),
+    ] {
+        let refused = report(
+            &cli(
+                root,
+                &[
+                    "check",
+                    "--format",
+                    "json",
+                    "--expect-content-digest",
+                    &invalid,
+                ],
+            ),
+            2,
+        );
+        assert_eq!(refused["gate"]["decision"], "incomplete");
+        assert!(
+            refused["gate"]["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| {
+                    let message = reason.as_str().unwrap();
+                    message.contains("--expect-content-digest") && message.contains("sha256:")
+                })
+        );
+    }
+}
+
 #[test]
 fn exclusion_precedes_content_limits_and_binds_delivery_and_repository_inputs() {
     let temp = fixture();
