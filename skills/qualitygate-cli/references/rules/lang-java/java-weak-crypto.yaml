@@ -14,4 +14,5 @@ defaults:
         - '\b(?:MessageDigest|Cipher)\.getInstance\s*\(\s*"(?:MD5|SHA-?1|DES|RC4)"'
 standard_refs:
   - {source_id: owasp-cryptographic-storage, controls: [algorithm-selection]}
+  - {source_id: internal-java-coding, controls: [security]}
 lifecycle_inputs: [java-weak-crypto-review]

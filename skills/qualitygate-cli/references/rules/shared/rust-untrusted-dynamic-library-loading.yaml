@@ -13,4 +13,5 @@ defaults:
       rust: ['\b(?:dlopen|(?:libloading::)?Library::(?:new|load))\s*\(\s*(?:&\s*)?[A-Za-z_][A-Za-z_0-9]*']
 standard_refs:
   - {source_id: libloading-api, controls: [dynamic-library-loading]}
+  - {source_id: internal-rust-coding, controls: [unsafe, security]}
 lifecycle_inputs: [rust-untrusted-dynamic-library-loading-review]

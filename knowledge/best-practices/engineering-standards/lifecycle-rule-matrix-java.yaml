@@ -8,7 +8,7 @@ inputs:
     concerns: [coding, security]
     enforcement: deterministic-static
     outcome: violation
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Direct thread stop calls are review signals; variable names and aliases may evade the pattern.
@@ -20,7 +20,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: A yield call does not prove scheduling dependence.
@@ -32,7 +32,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: violation
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Explicit GC may be legitimate in controlled diagnostics; performance impact needs context.
@@ -44,7 +44,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Only simple same-line finalize declarations are recognized.
@@ -56,7 +56,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Zero-argument getBytes is flagged without proving external data or encoding harm.
@@ -68,7 +68,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Locale-sensitive behavior depends on the value and use.
@@ -80,7 +80,7 @@ inputs:
     concerns: [coding, security]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Random has valid nonsecurity uses; purpose is not inferred.
@@ -92,7 +92,7 @@ inputs:
     concerns: [coding, security]
     enforcement: deterministic-static
     outcome: violation
-    source_ids: [owasp-cryptographic-storage]
+    source_ids: [owasp-cryptographic-storage, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Algorithm names are flagged without proving a security-sensitive use.
@@ -104,7 +104,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Only a same-line empty block is recognized; comments or multiline blocks are outside scope.
@@ -116,7 +116,7 @@ inputs:
     concerns: [coding, reliability]
     enforcement: deterministic-static
     outcome: violation
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Only same-line finally exits are recognized; control flow is not parsed.
@@ -128,7 +128,7 @@ inputs:
     concerns: [coding, security]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [owasp-sql-injection]
+    source_ids: [owasp-sql-injection, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Concatenation is a review signal; input taint and SQL semantics require analysis.
@@ -140,7 +140,7 @@ inputs:
     concerns: [coding, security]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [huawei-codearts]
+    source_ids: [huawei-codearts, internal-java-coding]
     evidence: [changed-java-line, regex-pattern]
     applicability: Selected changed Java lines when this optional rule is enabled.
     critical_adoption: Direct process execution is flagged without proving input control.
