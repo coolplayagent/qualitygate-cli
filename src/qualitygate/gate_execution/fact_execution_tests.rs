@@ -1,9 +1,8 @@
 use super::*;
-use crate::{
-    domain::{ExecutionStatus, Severity, Verdict},
-    snapshot::{self, File},
-};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use crate::domain::{ExecutionStatus, Verdict};
+use crate::{domain::Severity, snapshot::File};
+use serde_json::json;
 
 fn producer(stdout: bool) -> CommandCheck {
     serde_json::from_value(json!({"id":"metrics","argv":["sh","-c",if stdout {"cat raw.json"} else {"cat raw.json > facts.json"}],"timeout_seconds":2,
@@ -12,7 +11,8 @@ fn producer(stdout: bool) -> CommandCheck {
     })).unwrap()
 }
 
-fn raw(snapshot: &Snapshot) -> Value {
+#[cfg(unix)]
+fn raw(snapshot: &Snapshot) -> serde_json::Value {
     json!({"protocol_version":1,"schema":"function_metric","schema_version":1,"producer":"metrics","snapshot_digest":snapshot.identity.content_digest,
         "tool_id":"fixture","tool_version":"fixture-v1","artifact_digest":"external-claim-replaced-by-actual-bytes","scope":{"project":"sample"},"complete":true,
         "minimum_lines":1,"minimum_nodes":0,"similarity_floor":{"coefficient":"0","scale":0},"metric_definitions":[{"metric":"complexity","unit":"count","measurement":"fixture-v1"}],
@@ -23,6 +23,7 @@ fn raw(snapshot: &Snapshot) -> Value {
 #[cfg(unix)]
 #[tokio::test]
 async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high_values() {
+    use crate::snapshot;
     let workspace = tempfile::tempdir().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut snapshot = crate::application::test_support::snapshot(workspace.path());
@@ -74,7 +75,7 @@ async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high
             snapshot::digest(&serde_json::to_vec(&raw(&snapshot)).unwrap())
         );
         assert!(outcome.evidence.receipt.is_some());
-        let context: Value = serde_json::from_slice(
+        let context: serde_json::Value = serde_json::from_slice(
             &std::fs::read(workspace.path().join("run/context.json")).unwrap(),
         )
         .unwrap();
@@ -125,6 +126,7 @@ async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high
 #[cfg(unix)]
 #[tokio::test]
 async fn declared_findings_exit_can_publish_facts_but_error_timeout_or_stale_evidence_cannot() {
+    use crate::snapshot;
     let workspace = tempfile::tempdir().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut snapshot = crate::application::test_support::snapshot(workspace.path());

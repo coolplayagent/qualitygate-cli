@@ -14,4 +14,5 @@ defaults:
         - '\bnew\s+Random\s*\('
 standard_refs:
   - {source_id: huawei-codearts, controls: [security-quality]}
+  - {source_id: internal-java-coding, controls: [security]}
 lifecycle_inputs: [java-insecure-random-review]

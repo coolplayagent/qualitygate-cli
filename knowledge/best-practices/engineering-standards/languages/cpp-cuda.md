@@ -2,7 +2,7 @@
 
 ## Source coverage
 
-The internal C V5.3 and C++ V5.1 language specifications are the current
+The internal C V5.5 and C++ V5.4 language specifications are the current
 company standards for native code. They consolidate style, secure coding and
 Clean Code expectations and explicitly supersede the older C&C++ secure coding
 V3.0 document. Google C++ emphasizes self-contained interfaces and direct
@@ -38,15 +38,15 @@ properties.
 
 ## Sources
 
-1. Internal C Language Coding Specification V5.3, DKBA 12271-2023.12 (internal standard).
-2. Internal C++ Language Coding Specification V5.1, DKBA 12977-2022.12 (internal standard).
+1. Internal C Language Coding Specification V5.5 (internal standard).
+2. Internal C++ Language Coding Specification V5.4 (internal standard).
 3. Google, [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html).
 4. Meta, [Velox coding style](https://github.com/facebookincubator/velox/blob/main/CODING_STYLE.md).
 5. NVIDIA, [CUDA C++ Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/).
 6. Meta, [Infer issue types](https://fbinfer.com/docs/all-issue-types/).
 
-[1]: https://example.invalid/standards/c-v5.3
-[2]: https://example.invalid/standards/cpp-v5.1
+[1]: https://example.invalid/standards/c-v5.5
+[2]: https://example.invalid/standards/cpp-v5.4
 [3]: https://google.github.io/styleguide/cppguide.html
 [4]: https://github.com/facebookincubator/velox/blob/main/CODING_STYLE.md
 [5]: https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/

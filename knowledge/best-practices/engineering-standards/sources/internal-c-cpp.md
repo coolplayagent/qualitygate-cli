@@ -5,10 +5,10 @@ Source IDs: `internal-c-coding`, `internal-cpp-coding`.
 The current internal language specifications are separate from public vendor
 rule sets:
 
-| Source ID | Document | Effective date | Notes |
+| Source ID | Document | Reviewed | Notes |
 | --- | --- | --- | --- |
-| `internal-c-coding` | Internal C Language Coding Specification V5.3 | 2023-12-29 | Replaces the earlier C general and secure coding guidance. |
-| `internal-cpp-coding` | Internal C++ Language Coding Specification V5.1 | 2022-12-26 | Replaces the earlier C++ general and secure coding guidance; aligns with ISO 5055. |
+| `internal-c-coding` | Internal C Language Coding Specification V5.5 | 2026-03 | Replaces the earlier C general and secure coding guidance, including V5.3. |
+| `internal-cpp-coding` | Internal C++ Language Coding Specification V5.4 | 2026-03 | Replaces the earlier C++ general and secure coding guidance, including V5.1; aligns with ISO 5055. |
 
 These are internal company standards. The registry uses `example.invalid`
 placeholder URLs so the archive does not disclose the internal location.

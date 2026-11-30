@@ -1,8 +1,8 @@
 //! Controller unit scenarios use a fixed executable protocol double, never another CLI build.
+#![cfg(unix)]
 use super::*;
 use crate::domain::{CheckResult, Diagnostic, Severity, Summary, evaluate};
 
-#[cfg(unix)]
 async fn fixture(scenario: &str) -> (tempfile::TempDir, tempfile::TempDir, Options) {
     use std::os::unix::fs::PermissionsExt;
     let root = crate::application::test_support::repository("schema_version: 1\n").await;

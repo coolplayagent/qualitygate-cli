@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use super::*;
 use serde_json::json;
 use std::io::{Cursor, Write};

@@ -14,4 +14,5 @@ defaults:
         - '\b(?:executeQuery|executeUpdate|prepareStatement)\s*\([^)]*\+'
 standard_refs:
   - {source_id: owasp-sql-injection, controls: [parameterized-queries]}
+  - {source_id: internal-java-coding, controls: [security]}
 lifecycle_inputs: [java-sql-concat-review]

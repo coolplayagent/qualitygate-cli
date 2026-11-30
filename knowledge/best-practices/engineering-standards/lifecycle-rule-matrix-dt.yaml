@@ -1,0 +1,35 @@
+schema_version: 1
+inputs:
+  - id: dt-clean-code-review
+    status: planned
+    lifecycle_stage: verification
+    languages: [all]
+    concerns: [testing, reviewability]
+    enforcement: design-evidence
+    outcome: advisory
+    source_ids: [internal-dt-clean-code]
+    evidence: [test-readability-review, test-maintainability-review]
+    applicability: Developer-test code selected for readability and maintainability review.
+    critical_adoption: The Clean Code guide is advisory; readability and maintainability judgments need human review rather than a source-text rule.
+  - id: dt-process-evidence
+    status: planned
+    lifecycle_stage: plan
+    languages: [all]
+    concerns: [testing, documentation]
+    enforcement: design-evidence
+    outcome: advisory
+    source_ids: [internal-dt-guide]
+    evidence: [test-plan, test-evidence-record]
+    applicability: Tasks that select developer-testing planning and evidence expectations.
+    critical_adoption: The developer-testing guide describes process and evidence expectations; a plan or record is not proof that tests were executed or passed.
+  - id: cpp-dt-naming-review
+    status: planned
+    lifecycle_stage: verification
+    languages: [cpp]
+    concerns: [testing, coding]
+    enforcement: semantic-static
+    outcome: advisory
+    source_ids: [internal-cpp-dt-coding]
+    evidence: [test-structure, syntax-spans]
+    applicability: Added C++ developer tests after a C++ test-name adapter is configured.
+    critical_adoption: The C++ developer-testing naming clauses need a C++ test discovery adapter; the current test-naming rule does not cover C++ and this input stays planned.

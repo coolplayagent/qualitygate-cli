@@ -13,4 +13,5 @@ defaults:
       rust: ['^\s*(?:unsafe\s+)?extern\s*\{']
 standard_refs:
   - {source_id: rust-reference, controls: [explicit-extern-abi]}
+  - {source_id: internal-rust-coding, controls: [unsafe]}
 lifecycle_inputs: [rust-extern-without-abi-review]

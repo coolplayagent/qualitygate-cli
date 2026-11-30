@@ -14,4 +14,5 @@ defaults:
         - '\bgetBytes\s*\(\s*\)'
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
+  - {source_id: internal-java-coding, controls: [io]}
 lifecycle_inputs: [java-implicit-charset-review]
