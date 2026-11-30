@@ -22,12 +22,11 @@ runtime behavior, or standards conformance.
 default. Language-specific rules should be enabled only after reading their
 exact definition and capability limits.
 
-Internal C and C++ rules cite the C V5.3 (DKBA 12271-2023.12) and C++ V5.1
-(DKBA 12977-2022.12) language specifications. The older C&C++ secure coding
-V3.0 document is superseded by those language specifications and is not the
-current source. Line rules remain review signals; clauses that need type,
-ownership or control-flow semantics are recorded as capability gaps
-instead of being approximated by regular expressions.
+Internal C and C++ rules cite the C V5.5 and C++ V5.4 language specifications.
+The older C&C++ secure coding V3.0 document is superseded by those language
+specifications and is not the current source. Line rules remain review signals;
+clauses that need type, ownership or control-flow semantics are recorded as
+capability gaps instead of being approximated by regular expressions.
 
 The ten internal-standard rules use `native-syntax` C/C++ parsing rather than
 line regexes: three `c-no-*` rules and seven C++ rules from
@@ -41,7 +40,7 @@ resolution still require an external analyzer. Syntax errors and resource-limit
 exhaustion produce incomplete execution. Older regex-based rules retain their
 explicit textual limitations.
 
-Internal Python V3.4, Go V3.4, Shell V2.2 and TypeScript/JavaScript V1.0 rules
+Internal Python V3.4, Go V3.4, Shell V2.2 and JavaScript/TypeScript V3.2 rules
 cite the corresponding internal language specifications through the
 `internal-python-coding`, `internal-go-coding`, `internal-shell-coding` and
 `internal-typescript-coding` sources. The twelve new rules use bounded `language-syntax` parsing, with Go import
@@ -50,6 +49,16 @@ literal text are excluded; executable interpolations remain in scope. Malformed
 syntax and exhausted budgets remain incomplete. Cross-file types, runtime
 expansion and data flow remain external-analyzer or human-review concerns.
 See the [bundled rule guide](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews) for exact boundaries.
+
+Internal Java V5.4 and Rust V1.2 rules cite the `internal-java-coding` and
+`internal-rust-coding` sources. The twelve Java rules and three Rust rules use
+bounded same-line `source-pattern` matching; comments and strings can match,
+and aliases, multiline forms, receiver types, ownership, lifetime and data flow
+are not resolved. The developer-testing (DT) specification family
+(Java/Go/Python V1.0, C++/JavaScript&TypeScript V1.1) maps its naming clauses to
+the existing `test-naming` review; structure, isolation, assertion and
+behavioral clauses still need test execution evidence. The two DT guides are
+advisory sources and do not define executable rules.
 
 ## Project rule protocol
 

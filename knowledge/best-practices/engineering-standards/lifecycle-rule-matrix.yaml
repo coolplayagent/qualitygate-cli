@@ -310,7 +310,7 @@ inputs:
     concerns: [coding, reviewability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [rust-reference]
+    source_ids: [rust-reference, internal-rust-coding]
     evidence: [changed-rust-line, regex-pattern]
     applicability: Selected changed Rust source lines when this optional rule is enabled.
     critical_adoption: This lexical pattern only recognizes extern block openings on one line and cannot validate ABI semantics.
@@ -322,7 +322,7 @@ inputs:
     concerns: [security, reviewability]
     enforcement: deterministic-static
     outcome: violation
-    source_ids: [libloading-api]
+    source_ids: [libloading-api, internal-rust-coding]
     evidence: [changed-rust-line, regex-pattern]
     applicability: Selected changed Rust source lines when this optional rule is enabled.
     critical_adoption: A nonliteral path is a review signal; this rule does not establish that input is attacker controlled.
@@ -334,7 +334,7 @@ inputs:
     concerns: [security, reviewability]
     enforcement: deterministic-static
     outcome: warning
-    source_ids: [rust-reference]
+    source_ids: [rust-reference, internal-rust-coding]
     evidence: [changed-rust-line, regex-pattern]
     applicability: Selected changed Rust source lines when this optional rule is enabled.
     critical_adoption: The same-line regex misses multi-line definitions and does not prove macro expansion safety.
@@ -778,7 +778,7 @@ inputs:
     concerns: [testing, documentation]
     enforcement: semantic-static
     outcome: violation
-    source_ids: [alibaba-ajcg, google-python, huawei-codearts]
+    source_ids: [alibaba-ajcg, google-python, huawei-codearts, internal-java-dt-coding, internal-go-dt-coding, internal-python-dt-coding, internal-typescript-dt-coding]
     evidence: [test-structure, syntax-spans]
     applicability: Added tests recognized by a supported syntax adapter.
     critical_adoption: Framework discovery rules outrank a generic naming convention.

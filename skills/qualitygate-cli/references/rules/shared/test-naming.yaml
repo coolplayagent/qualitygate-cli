@@ -12,4 +12,8 @@ standard_refs:
   - {source_id: alibaba-ajcg, controls: [naming, readability]}
   - {source_id: google-python, controls: [naming, lint]}
   - {source_id: huawei-codearts, controls: [coding-style, static-gate]}
+  - {source_id: internal-java-dt-coding, controls: [test-naming]}
+  - {source_id: internal-go-dt-coding, controls: [test-naming]}
+  - {source_id: internal-python-dt-coding, controls: [test-naming]}
+  - {source_id: internal-typescript-dt-coding, controls: [test-naming]}
 lifecycle_inputs: [test-scenario-naming]

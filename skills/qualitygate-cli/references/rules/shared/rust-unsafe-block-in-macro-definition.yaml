@@ -13,4 +13,5 @@ defaults:
       rust: ['\bmacro_rules!\s*[A-Za-z_][A-Za-z_0-9]*.*\bunsafe\s*\{']
 standard_refs:
   - {source_id: rust-reference, controls: [macro-expansion, unsafe-blocks]}
+  - {source_id: internal-rust-coding, controls: [unsafe]}
 lifecycle_inputs: [rust-unsafe-block-in-macro-definition-review]

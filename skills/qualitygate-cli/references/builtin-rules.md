@@ -172,7 +172,7 @@ exclude member calls and other namespaces. Unqualified shadowing cannot be
 resolved. None of these rules establishes type safety, data flow or CERT
 compliance. Use the [GCC SARIF ratchet reference](gcc-analyzer-ratchet.yaml)
 for semantic analyzer evidence.
-The internal clauses come from the C V5.3 and C++ V5.1 language specifications;
+The internal clauses come from the C V5.5 and C++ V5.4 language specifications;
 the older C&C++ secure coding V3.0 document is explicitly superseded
 and is not the current source.
 
@@ -303,6 +303,10 @@ They inspect changed UTF-8 lines and allow `paths` and
 attacker-controlled paths or macro expansion safety. The macro rule covers
 same-line definitions only; comments and strings may match. Use the
 [Clippy ratchet reference](clippy-ratchet.yaml) for semantic lint analysis.
+The internal clauses come from the Rust V1.2 language specification through the
+`internal-rust-coding` source, alongside the public Rust reference and
+libloading API sources; ownership, lifetime and data-flow clauses remain
+capability gaps rather than regex enforcement.
 
 | Rule | Default | Review signal |
 | --- | --- | --- |
@@ -393,4 +397,6 @@ mapping is a configuration error rather than an empty successful check.
 5. Run the requested snapshot check and report warnings, violations, and
    incomplete evidence separately.
 
-The optional `lang-java` package adds twelve fixed-Java source-pattern reviews for direct concurrency, resource, locale, exception and security signals. See the repository Java rule triage guide for exact scope; comments, strings, aliases and multiline forms limit lexical findings.
+The optional `lang-java` package adds twelve fixed-Java source-pattern reviews for direct concurrency, resource, locale, exception and security signals. See the repository Java rule triage guide for exact scope; comments, strings, aliases and multiline forms limit lexical findings. The internal clauses come from the Java V5.4 language specification through the `internal-java-coding` source, alongside the public CodeArts Check rule-set source; type, ownership and data-flow clauses remain capability gaps rather than regex enforcement.
+
+The internal developer-testing (DT) specification family (Java/Go/Python V1.0, C++/JavaScript&TypeScript V1.1) is archived through the `internal-*-dt-coding` sources. Its naming clauses map to the existing `test-naming` review; structure, isolation, assertion and behavioral clauses need test execution evidence and remain review guidance. The `internal-dt-clean-code` and `internal-dt-guide` sources are advisory guides and do not define executable rules.
