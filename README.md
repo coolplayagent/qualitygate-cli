@@ -6,6 +6,18 @@ Qualitygate CLI is a repository quality and task acceptance gate for developers,
 CI, and coding Agents. It checks a selected Git snapshot against repository
 policy, runs existing project tools, and returns evidence for the delivery decision.
 
+## Why Qualitygate
+
+A green CI run tells a reviewer which jobs passed. To accept an Agent's change,
+the reviewer also needs to know which requirements those jobs covered and which
+revision they checked. Qualitygate brings the repository's rules, existing tools
+and task requirements into one report.
+
+- **Trace a pass to its inputs.** Each result identifies the Git snapshot, policy
+  and task. After a repair, a new full check supplies evidence for the revised code.
+- **Know what needs attention.** A blocking finding names the requirement the change
+  violates. A timeout or missing report shows which check still needs evidence.
+
 ## How Qualitygate guides and verifies Agent changes
 
 1. **Inject rule specs before coding.** Each packaged built-in pairs an executable check
