@@ -156,6 +156,18 @@ inputs:
     evidence: [changed-python-line, regex-pattern]
     applicability: Selected changed Python lines when this optional rule is enabled.
     critical_adoption: Deserialization calls are flagged without proving that input is untrusted.
+  - id: py-jsonpickle-review
+    status: enforced
+    rule_id: py-jsonpickle
+    lifecycle_stage: implementation
+    languages: [python]
+    concerns: [security, coding]
+    enforcement: deterministic-static
+    outcome: violation
+    source_ids: [internal-python-coding]
+    evidence: [changed-python-line, regex-pattern]
+    applicability: Selected changed Python lines when this optional rule is enabled.
+    critical_adoption: jsonpickle can use a pickle backend, but the call itself does not prove untrusted input or execution.
   - id: py-none-comparison-review
     status: enforced
     rule_id: py-none-comparison

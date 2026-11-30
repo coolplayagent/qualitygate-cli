@@ -286,6 +286,28 @@
     }
   },
   {
+    "id": "issue16-jsonpickle-pass-typical",
+    "rule": "py-jsonpickle",
+    "description": "typical pass Python review signal py-jsonpickle",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "src/service.py": "value = jsonpickle.encode(data)\n"
+      }
+    }
+  },
+  {
+    "id": "issue16-jsonpickle-fail-typical",
+    "rule": "py-jsonpickle",
+    "description": "typical fail Python review signal py-jsonpickle",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "src/service.py": "value = jsonpickle.loads(data)\n"
+      }
+    }
+  },
+  {
     "id": "issue16-none-comparison-pass-typical",
     "rule": "py-none-comparison",
     "description": "typical pass Python review signal py-none-comparison",

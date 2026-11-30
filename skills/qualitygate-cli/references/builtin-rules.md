@@ -246,8 +246,8 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 
 ## Python review signals
 
-Select `rulesets: [lang-python]` and the desired rule IDs. All sixteen rules
-are opt-in and fixed to `languages: [python]`. Twelve inspect changed UTF-8 `.py`
+Select `rulesets: [lang-python]` and the desired rule IDs. All seventeen rules
+are opt-in and fixed to `languages: [python]`. Thirteen inspect changed UTF-8 `.py`
 lines with bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.python` overrides. Calls and names are review signals:
 they do not prove tainted input, credential validity, production use, safe YAML
@@ -269,6 +269,7 @@ for semantic lint results.
 | `py-assert-in-production` | warning | assert statement for context review |
 | `py-sensitive-info-in-log` | warning | credential-like name in logging call |
 | `py-pickle-load` | error | pickle, shelve or marshal load call |
+| `py-jsonpickle` | error | jsonpickle load, loads or decode call |
 | `py-none-comparison` | warning | equality comparison against None |
 | `py-walrus-operator` | warning | assignment expression |
 | `py-lambda-assignment` | warning | lambda assigned to a name |
