@@ -75,7 +75,7 @@ async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high
             snapshot::digest(&serde_json::to_vec(&raw(&snapshot)).unwrap())
         );
         assert!(outcome.evidence.receipt.is_some());
-        let context: Value = serde_json::from_slice(
+        let context: serde_json::Value = serde_json::from_slice(
             &std::fs::read(workspace.path().join("run/context.json")).unwrap(),
         )
         .unwrap();
