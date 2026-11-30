@@ -7,6 +7,13 @@
 或真实试点已验收。
 
 
+## Rust 和 Shell 语言规则包
+
+Issue #100 由 `tests/rule_management.rs` 中的
+`enabling_rust_or_shell_selects_only_its_own_language_package` 验证独立选包、拒绝仅选择
+`shared` 却引用已迁移规则的策略，以及所选规则的资产来源。`tests/issue12_rules.rs`、
+`tests/issue13_rules.rs` 和 `tests/internal_language_rules.rs` 通过 CLI 验证发现与诊断。
+
 ## 新增文件产物检查
 
 [ARTIFACT-01–04](../../../codespec/requirements/artifact-hygiene.md) 对应以下测试和夹具。

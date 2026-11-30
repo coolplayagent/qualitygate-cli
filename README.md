@@ -8,15 +8,31 @@ policy, runs existing project tools, and returns evidence for the delivery decis
 
 ## Why Qualitygate
 
-- **Reproducible evidence:** results bind the snapshot, policy and task, so a pass
-  cannot be reused for changed inputs.
-- **Clear outcomes:** blocking violations and incomplete validation are distinct;
-  missing reports, timeouts and unsupported capabilities remain visible.
-- **One gate for repository rules and tools:** combine built-in rules,
-  source-bound project rules derived from instructions such as `AGENTS.md`, and
-  reports from existing linters, tests and coverage tools.
-- **Traceable Agent acceptance:** bounded repair feedback leads back to a full
-  check of the final snapshot, with separate policy review and task acceptance.
+A green CI run tells a reviewer which jobs passed. To accept an Agent's change,
+the reviewer also needs to know which requirements those jobs covered and which
+revision they checked. Qualitygate brings the repository's rules, existing tools
+and task requirements into one report.
+
+- **Trace a pass to its inputs.** Each result identifies the Git snapshot, policy
+  and task. After a repair, a new full check supplies evidence for the revised code.
+- **Know what needs attention.** A blocking finding names the requirement the change
+  violates. A timeout or missing report shows which check still needs evidence.
+
+## How Qualitygate guides and verifies Agent changes
+
+1. **Inject rule specs before coding.** Each packaged built-in pairs an executable check
+   with a developer Spec. Feed the `agent-contract` prompt to the coding LLM so it
+   sees the selected rules and their effective parameters while writing code.
+2. **Verify generated code with deterministic checks.** Run `check --profile full` on
+   the final Git snapshot. The same rule IDs connect the guidance to findings. The
+   report binds the verdict to the snapshot, policy and task, and distinguishes a
+   blocking violation from an incomplete check.
+3. **Build repository-specific rules and tools.** An Agent can turn a recurring review
+   finding into a source-bound rule in `qualitygate/rules/`. When it needs a new
+   measurement, it can build and test a checker in the repository. Once adopted in
+   policy, the whole team can reuse it on future changes. This is *agents as tool builders*.
+
+[Follow a Shell rule from Spec to verification](docs/en/02-reference/02-rules.md#from-a-rule-spec-to-a-verified-change).
 
 ## Get started
 

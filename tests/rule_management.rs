@@ -39,6 +39,36 @@ fn rejected(root: &Path, args: &[&str]) {
 }
 
 #[test]
+fn enabling_rust_or_shell_selects_only_its_own_language_package() {
+    for (id, package, other_id) in [
+        ("rust-extern-without-abi", "lang-rust", "shell-eval"),
+        ("shell-eval", "lang-shell", "rust-extern-without-abi"),
+    ] {
+        let directory = fixture();
+        let root = directory.path();
+        let path = root.join("qualitygate.yaml");
+        std::fs::write(
+            &path,
+            format!("schema_version: 1\nrulesets: [shared]\nrules: {{{id}: {{}}}}\n"),
+        )
+        .unwrap();
+        rejected(root, &["config", "--show"]);
+
+        std::fs::write(&path, "schema_version: 1\nrulesets: [shared]\n").unwrap();
+        run(root, &["rules", "enable", id]);
+        assert_eq!(policy(root)["rulesets"], json!(["shared", package]));
+        let selected = run(root, &["config", "--show"]);
+        let entries = selected["catalog"]["entries"].as_object().unwrap();
+        assert_eq!(
+            entries[id]["origin"],
+            format!("skill:references/rules/{package}/{id}.yaml")
+        );
+        assert!(!entries.contains_key(other_id));
+        assert_eq!(selected["config"]["rules"][id]["enabled"], true);
+    }
+}
+
+#[test]
 fn progressive_discovery_categories_are_mutable_and_do_not_enable_rules() {
     let directory = fixture();
     let root = directory.path();

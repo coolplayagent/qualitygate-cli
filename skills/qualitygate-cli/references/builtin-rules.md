@@ -337,6 +337,8 @@ and incomplete evaluations.
 
 ## Rust review signals
 
+Select `rulesets: [lang-rust]` and the desired rule IDs, including when
+upgrading a policy that loaded these rules from `shared`.
 All three Rust rules are opt-in source patterns with fixed `languages: [rust]`.
 They inspect changed UTF-8 lines and allow `paths` and
 `prohibited_patterns.rust` overrides. They do not establish FFI safety,
@@ -356,6 +358,8 @@ capability gaps rather than regex enforcement.
 
 ## Shell conventions
 
+Select `rulesets: [lang-shell]` and the desired rule IDs, including when
+upgrading a policy that loaded these rules from `shared`.
 All twenty-one Shell rules are opt-in and use a fixed `shell` scope. Source
 patterns inspect changed lines in `.sh`, `.bash`, and extensionless scripts
 with a recognized `sh` or `bash` shebang. Each accepts `paths`; the thirteen

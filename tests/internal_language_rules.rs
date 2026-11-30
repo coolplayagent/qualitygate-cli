@@ -80,7 +80,7 @@ const CASES: &[(&str, &str, &str, &str, &str, &str)] = &[
     (
         "shell-eval",
         "shell",
-        "shared",
+        "lang-shell",
         "src/sample.sh",
         "#!/bin/sh\neval \"$cmd\"\n",
         "#!/bin/sh\nrun \"$cmd\"\n",
@@ -88,7 +88,7 @@ const CASES: &[(&str, &str, &str, &str, &str, &str)] = &[
     (
         "shell-alias",
         "shell",
-        "shared",
+        "lang-shell",
         "src/sample.sh",
         "#!/bin/sh\nalias ll='ls -l'\n",
         "#!/bin/sh\nll() { ls -l \"$@\"; }\n",
@@ -96,7 +96,7 @@ const CASES: &[(&str, &str, &str, &str, &str, &str)] = &[
     (
         "shell-chmod-read",
         "shell",
-        "shared",
+        "lang-shell",
         "src/sample.sh",
         "#!/bin/sh\nchmod a-r secret.txt\n",
         "#!/bin/sh\nchmod u-r secret.txt\n",
@@ -130,11 +130,7 @@ fn rule<'a>(report: &'a Value, id: &str) -> &'a Value {
 }
 
 fn config(package: &str, rule: &str) -> String {
-    if package == "shared" {
-        format!("schema_version: 1\nrules: {{{rule}: {{}}}}\n")
-    } else {
-        format!("schema_version: 1\nrulesets: [{package}]\nrules: {{{rule}: {{}}}}\n")
-    }
+    format!("schema_version: 1\nrulesets: [{package}]\nrules: {{{rule}: {{}}}}\n")
 }
 
 #[test]
@@ -204,18 +200,12 @@ fn internal_language_rules_match_only_their_language_and_clear_after_repair() {
 fn internal_language_rules_reject_language_drift() {
     let repository = fixture();
     let root = repository.path();
-    for (rule_id, language) in [
-        ("py-none-comparison", "go"),
-        ("go-os-exit", "python"),
-        ("ts-no-var", "go"),
-        ("shell-eval", "python"),
+    for (package, rule_id, language) in [
+        ("lang-python", "py-none-comparison", "go"),
+        ("lang-go", "go-os-exit", "python"),
+        ("lang-typescript", "ts-no-var", "go"),
+        ("lang-shell", "shell-eval", "python"),
     ] {
-        let package = match rule_id.split('-').next().unwrap() {
-            "py" => "lang-python",
-            "go" => "lang-go",
-            "ts" => "lang-typescript",
-            _ => "shared",
-        };
         fs::write(
             root.join("qualitygate.yaml"),
             format!(

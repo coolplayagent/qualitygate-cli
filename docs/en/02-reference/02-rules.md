@@ -17,6 +17,18 @@ style, and API checks are intentionally line-pattern review signals. Their
 finding text states that a match does not prove exploitability, data flow,
 runtime behavior, or standards conformance.
 
+When upgrading a policy that used Rust or Shell rules from `shared`, append
+`lang-rust` or `lang-shell` to its existing `rulesets`. Keep the existing rule
+IDs and overrides. A mixed project can select both packages.
+
+```yaml
+schema_version: 1
+rulesets: [lang-rust, lang-shell]
+rules:
+  rust-extern-without-abi: {}
+  shell-eval: {}
+```
+
 `security-sensitive-api` and `todo-marker` are warnings by default.
 Language-specific rules should be enabled only after reading their exact
 definition and capability limits.
@@ -58,6 +70,33 @@ are not resolved. The developer-testing (DT) specification family
 the existing `test-naming` review; structure, isolation, assertion and
 behavioral clauses still need test execution evidence. The two DT guides are
 advisory sources and do not define executable rules.
+
+## From a rule Spec to a verified change
+
+**Before coding**, consider the `shell-eval` rule in the mixed policy above. Its Spec
+recommends invoking commands directly with quoted arguments. Inspect that guidance,
+then pass the prompt from `agent-contract` to the coding LLM. The prompt includes
+the built-ins selected by the full plan and their effective parameters.
+
+```bash
+qualitygate rules describe shell-eval --format json
+qualitygate agent-contract --worktree --role implementer --format json
+```
+
+**After generation**, run `qualitygate check --worktree --profile full --format json`
+with the same policy and task. A changed Shell command that calls `eval` produces a
+finding under `shell-eval`. Its default severity is a warning. A policy that sets
+`severity: error` on this required rule makes the same finding block delivery.
+
+**When a repository needs its own check**, bind a project rule to the relevant clause
+in `AGENTS.md` and store the validated candidate in `qualitygate/rules/`. If existing
+facts cannot measure the constraint, the Agent can write a checker under `tools/`,
+test it on passing, failing and incomplete inputs, and register it through
+`checks[].argv`. The ASan template demonstrates this with a project-owned driver
+that converts native test results into diagnostics the gate can verify. Adopt the
+rule or tool in the repository policy so future changes run the same check.
+[Project-rule authoring](../01-user-guide/06-schema-guided-repository-rules.md) ·
+[ASan driver and policy](../../../templates/asan/README.md)
 
 ## Import boundaries
 

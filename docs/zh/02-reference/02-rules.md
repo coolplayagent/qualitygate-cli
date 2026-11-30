@@ -12,6 +12,17 @@
 Rust、Shell、C 和 C++ 包。适用时结构规则使用 tree-sitter。许多安全、日志、风格和 API 检查是逐行
 模式审查信号；命中并不能证明漏洞可利用、数据流、运行时行为或标准符合性。
 
+旧策略若使用了原属 `shared` 的 Rust 或 Shell 专属规则，请在现有 `rulesets`
+中追加对应的 `lang-rust` 或 `lang-shell`，保留原来的规则 ID 和参数。混合项目可同时选用两个包。
+
+```yaml
+schema_version: 1
+rulesets: [lang-rust, lang-shell]
+rules:
+  rust-extern-without-abi: {}
+  shell-eval: {}
+```
+
 `security-sensitive-api` 和 `todo-marker` 默认是 warning。启用语言规则前应阅读其精确定义和能力限制。
 
 内部 C/C++ 规则引用 C V5.5 与 C++ V5.4 语言编程规范。较早的《C&C++ 语言安全编程规范 V3.0》
@@ -37,6 +48,28 @@ Java 的十二条规则与 Rust 的三条规则采用有界同行 `source-patter
 别名、跨行形式、接收者类型、所有权、生命周期和数据流不被解析。开发者测试（DT）规范族
 （Java/Go/Python V1.0、C++/JavaScript&TypeScript V1.1）的命名条款映射到既有 `test-naming` 审查，
 结构、隔离、断言与行为条款仍需测试执行证据；两份 DT 指导书为 advisory 来源，不定义可执行规则。
+
+## 从规则 Spec 到交付验证
+
+**开发前注入规约**。以上面的混合语言策略为例，`shell-eval` 的 Spec 建议直接调用命令并引用参数。
+先查看这条规则，再把 `agent-contract` 生成的提示交给编程 LLM。提示中包含完整检查计划选中的
+内置规则及其生效参数。
+
+```bash
+qualitygate rules describe shell-eval --format json
+qualitygate agent-contract --worktree --role implementer --format json
+```
+
+**生成后运行确定性检查**。沿用相同策略和任务，执行
+`qualitygate check --worktree --profile full --format json`。如果改动的 Shell 命令调用了
+`eval`，报告会在 `shell-eval` 下列出诊断。默认级别为警告。策略若将这条必需规则设为
+`severity: error`，同一处违规就会阻断交付。
+
+**把仓库经验沉淀成规则和工具**。可将项目规则绑定到 `AGENTS.md` 的具体条款，把校验过的候选规则
+放入 `qualitygate/rules/`。如果已有事实不足以检测该约束，Agent 可以在 `tools/` 中编写检查器，
+用通过、违规和证据不完整三种输入测试它，再通过 `checks[].argv` 接入。ASan 模板中的仓库自有驱动
+就是一例，它将原生测试结果转换为门禁可验证的诊断。策略采纳后，后续变更即可复用该检查。
+[项目规则编写教程](../01-user-guide/06-schema-guided-repository-rules.md) · [ASan 驱动与策略示例](../../../templates/asan/README.md)
 
 ## 导入边界
 

@@ -9,6 +9,14 @@ implementation ledgers and phase-by-phase progress notes. Test names identify
 repeatable repository evidence, not production deployment or pilot acceptance.
 
 
+## Rust and Shell rule packages
+
+For issue #100, `enabling_rust_or_shell_selects_only_its_own_language_package` in
+`tests/rule_management.rs` verifies independent selection, rejection of a
+shared-only policy naming a moved rule, and the selected rule's asset origin.
+`tests/issue12_rules.rs`, `tests/issue13_rules.rs` and
+`tests/internal_language_rules.rs` exercise discovery and findings through the CLI.
+
 ## Added-file artifact checks
 
 [ARTIFACT-01–04](../../../codespec/requirements/artifact-hygiene.md) map to
