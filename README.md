@@ -6,17 +6,21 @@ Qualitygate CLI is a repository quality and task acceptance gate for developers,
 CI, and coding Agents. It checks a selected Git snapshot against repository
 policy, runs existing project tools, and returns evidence for the delivery decision.
 
-## Why Qualitygate
+## How Qualitygate guides and verifies Agent changes
 
-- **Reproducible evidence:** results bind the snapshot, policy and task, so a pass
-  cannot be reused for changed inputs.
-- **Clear outcomes:** blocking violations and incomplete validation are distinct;
-  missing reports, timeouts and unsupported capabilities remain visible.
-- **One gate for repository rules and tools:** combine built-in rules,
-  source-bound project rules derived from instructions such as `AGENTS.md`, and
-  reports from existing linters, tests and coverage tools.
-- **Traceable Agent acceptance:** bounded repair feedback leads back to a full
-  check of the final snapshot, with separate policy review and task acceptance.
+1. **Inject rule specs before coding.** Each packaged built-in pairs an executable check
+   with a developer Spec. Feed the `agent-contract` prompt to the coding LLM so it
+   sees the selected rules and their effective parameters while writing code.
+2. **Verify generated code with deterministic checks.** Run `check --profile full` on
+   the final Git snapshot. The same rule IDs connect the guidance to findings. The
+   report binds the verdict to the snapshot, policy and task, and distinguishes a
+   blocking violation from an incomplete check.
+3. **Build repository-specific rules and tools.** An Agent can turn a recurring review
+   finding into a source-bound rule in `qualitygate/rules/`. When it needs a new
+   measurement, it can build and test a checker in the repository. Once adopted in
+   policy, the whole team can reuse it on future changes. This is *agents as tool builders*.
+
+[Follow a Shell rule from Spec to verification](docs/en/02-reference/02-rules.md#from-a-rule-spec-to-a-verified-change).
 
 ## Get started
 

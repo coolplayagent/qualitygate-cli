@@ -49,6 +49,28 @@ Java 的十二条规则与 Rust 的三条规则采用有界同行 `source-patter
 （Java/Go/Python V1.0、C++/JavaScript&TypeScript V1.1）的命名条款映射到既有 `test-naming` 审查，
 结构、隔离、断言与行为条款仍需测试执行证据；两份 DT 指导书为 advisory 来源，不定义可执行规则。
 
+## 从规则 Spec 到交付验证
+
+**开发前注入规约**。以上面的混合语言策略为例，`shell-eval` 的 Spec 建议直接调用命令并引用参数。
+先查看这条规则，再把 `agent-contract` 生成的提示交给编程 LLM。提示中包含完整检查计划选中的
+内置规则及其生效参数。
+
+```bash
+qualitygate rules describe shell-eval --format json
+qualitygate agent-contract --worktree --role implementer --format json
+```
+
+**生成后运行确定性检查**。沿用相同策略和任务，执行
+`qualitygate check --worktree --profile full --format json`。如果改动的 Shell 命令调用了
+`eval`，报告会在 `shell-eval` 下列出诊断。默认级别为警告。策略若将这条必需规则设为
+`severity: error`，同一处违规就会阻断交付。
+
+**把仓库经验沉淀成规则和工具**。可将项目规则绑定到 `AGENTS.md` 的具体条款，把校验过的候选规则
+放入 `qualitygate/rules/`。如果已有事实不足以检测该约束，Agent 可以在 `tools/` 中编写检查器，
+用通过、违规和证据不完整三种输入测试它，再通过 `checks[].argv` 接入。ASan 模板中的仓库自有驱动
+就是一例，它将原生测试结果转换为门禁可验证的诊断。策略采纳后，后续变更即可复用该检查。
+[项目规则编写教程](../01-user-guide/06-schema-guided-repository-rules.md) · [ASan 驱动与策略示例](../../../templates/asan/README.md)
+
 ## 导入边界
 
 `import-boundary` 默认禁用。启用时至少提供一张经审核的非空 `declared_imports` 或
