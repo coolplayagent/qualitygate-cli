@@ -12,6 +12,17 @@
 Rust、Shell、C 和 C++ 包。适用时结构规则使用 tree-sitter。许多安全、日志、风格和 API 检查是逐行
 模式审查信号；命中并不能证明漏洞可利用、数据流、运行时行为或标准符合性。
 
+旧策略若使用了原属 `shared` 的 Rust 或 Shell 专属规则，请在现有 `rulesets`
+中追加对应的 `lang-rust` 或 `lang-shell`，保留原来的规则 ID 和参数。混合项目可同时选用两个包。
+
+```yaml
+schema_version: 1
+rulesets: [lang-rust, lang-shell]
+rules:
+  rust-extern-without-abi: {}
+  shell-eval: {}
+```
+
 `security-sensitive-api` 和 `todo-marker` 默认是 warning。启用语言规则前应阅读其精确定义和能力限制。
 
 内部 C/C++ 规则引用 C V5.5 与 C++ V5.4 语言编程规范。较早的《C&C++ 语言安全编程规范 V3.0》

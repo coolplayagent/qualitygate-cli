@@ -85,7 +85,7 @@ qualitygate-cli-skill-<tag>/
 ├── references/schemas/project-rule.schema.json
 ├── references/schemas/decision.schema.json
 ├── references/schemas/feedback.schema.json
-├── references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp}/*.yaml
+├── references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell}/*.yaml
 ├── assets/pilot/observation-v7.json
 ├── assets/pilot/observation-v8.json
 ├── assets/pilot/observation-v9.json

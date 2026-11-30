@@ -86,15 +86,15 @@ fn all_shell_rules_are_opt_in_discoverable_and_fixed_to_shell_scope() {
             entry["definition"]["builtin"]["defaults"]["severity"],
             *severity
         );
-        assert_eq!(entry["definition"]["package"], "shared");
+        assert_eq!(entry["definition"]["package"], "lang-shell");
         assert_eq!(entry["enabled"], false);
     }
     for invalid in [
-        "schema_version: 1\nrules: {shell-hardcoded-secret: {parameters: {languages: [python]}}}\n",
-        "schema_version: 1\nrules: {shell-debug-mode: {parameters: {prohibited_patterns: {python: ['set -x']}}}}\n",
-        "schema_version: 1\nrules: {shell-sql-injection: {parameters: {prohibited_patterns: {shell: ['[']}}}}\n",
-        "schema_version: 1\nrules: {shell-missing-shebang: {parameters: {languages: []}}}\n",
-        "schema_version: 1\nrules: {shell-commented-dead-code: {parameters: {languages: [python]}}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-hardcoded-secret: {parameters: {languages: [python]}}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-debug-mode: {parameters: {prohibited_patterns: {python: ['set -x']}}}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-sql-injection: {parameters: {prohibited_patterns: {shell: ['[']}}}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-missing-shebang: {parameters: {languages: []}}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-commented-dead-code: {parameters: {languages: [python]}}}\n",
     ] {
         fs::write(root.join("qualitygate.yaml"), invalid).unwrap();
         assert_eq!(
@@ -113,7 +113,7 @@ fn source_patterns_cover_shell_extensions_and_shebang_scripts_only() {
     let root = repository.path();
     fs::write(
         root.join("qualitygate.yaml"),
-        "schema_version: 1\nrules: {shell-hardcoded-secret: {}, shell-assignment-spaces: {}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-hardcoded-secret: {}, shell-assignment-spaces: {}}\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("scripts")).unwrap();
@@ -177,7 +177,7 @@ fn first_line_and_three_line_comment_rules_keep_bad_text_incomplete() {
     let root = repository.path();
     fs::write(
         root.join("qualitygate.yaml"),
-        "schema_version: 1\nrules: {shell-missing-shebang: {}, shell-commented-dead-code: {}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-missing-shebang: {}, shell-commented-dead-code: {}}\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("scripts")).unwrap();
@@ -213,7 +213,7 @@ fn source_pattern_diagnostic_budget_blocks_excessive_matches() {
     let root = repository.path();
     fs::write(
         root.join("qualitygate.yaml"),
-        "schema_version: 1\nrules: {shell-debug-mode: {}}\n",
+        "schema_version: 1\nrulesets: [lang-shell]\nrules: {shell-debug-mode: {}}\n",
     )
     .unwrap();
     fs::write(
@@ -271,7 +271,7 @@ fn shell_spacing_and_traps_respect_shell_operand_boundaries() {
     ] {
         fs::write(
             root.join("qualitygate.yaml"),
-            format!("schema_version: 1\nrules: {{{id}: {{}}}}\n"),
+            format!("schema_version: 1\nrulesets: [lang-shell]\nrules: {{{id}: {{}}}}\n"),
         )
         .unwrap();
         fs::write(root.join("script.sh"), format!("#!/bin/bash\n{source}")).unwrap();
@@ -295,7 +295,7 @@ fn shell_syntax_recovery_is_specific_and_invalid_evidence_stays_incomplete() {
     ] {
         fs::write(
             root.join("qualitygate.yaml"),
-            format!("schema_version: 1\nrules: {{{id}: {{}}}}\n"),
+            format!("schema_version: 1\nrulesets: [lang-shell]\nrules: {{{id}: {{}}}}\n"),
         )
         .unwrap();
         for bytes in [malformed.as_bytes(), &[255]] {
@@ -304,7 +304,7 @@ fn shell_syntax_recovery_is_specific_and_invalid_evidence_stays_incomplete() {
             assert_eq!(result["gate"]["decision"], "incomplete");
             assert!(rule(&result, id)["verdict"].is_null());
         }
-        fs::write(root.join("qualitygate.yaml"), format!("schema_version: 1\nrules: {{{id}: {{parameters: {{prohibited_patterns: {{shell: ['trap']}}}}}}}}\n")).unwrap();
+        fs::write(root.join("qualitygate.yaml"), format!("schema_version: 1\nrulesets: [lang-shell]\nrules: {{{id}: {{parameters: {{prohibited_patterns: {{shell: ['trap']}}}}}}}}\n")).unwrap();
         report(&cli(root, &["config", "--show", "--format", "json"]), 2);
     }
 }

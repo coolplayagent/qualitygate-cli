@@ -17,6 +17,18 @@ style, and API checks are intentionally line-pattern review signals. Their
 finding text states that a match does not prove exploitability, data flow,
 runtime behavior, or standards conformance.
 
+When upgrading a policy that used Rust or Shell rules from `shared`, append
+`lang-rust` or `lang-shell` to its existing `rulesets`. Keep the existing rule
+IDs and overrides. A mixed project can select both packages.
+
+```yaml
+schema_version: 1
+rulesets: [lang-rust, lang-shell]
+rules:
+  rust-extern-without-abi: {}
+  shell-eval: {}
+```
+
 `security-sensitive-api` and `todo-marker` are warnings by default.
 Language-specific rules should be enabled only after reading their exact
 definition and capability limits.

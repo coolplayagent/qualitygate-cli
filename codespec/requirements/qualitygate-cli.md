@@ -259,6 +259,8 @@ RULE-ASSET-01：内置规则资产跨包共享含边界值的 256 文件、1 MiB
 
 Issue 99 要求每条打包内置规则携带开发规范，支持按类别渐进加载，按有效检查计划向 agent 投递，并使用相同规则 ID 生成交付检查证据。
 
+Issue 100 要求 Rust 和 Shell 专属规则分别归入 `lang-rust` 和 `lang-shell`，策略按语言选包并按原 ID 启用规则。两个包可独立选择或同时使用。见 [语言包验收证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md#rust-和-shell-语言规则包)。
+
 ### 3.3 流程门禁
 
 | 功能 | 说明 |
