@@ -573,6 +573,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "lang-python/py-assert-in-production",
         "lang-python/py-sensitive-info-in-log",
         "lang-python/py-pickle-load",
+        "lang-python/py-jsonpickle",
         "lang-c/c-array-safety",
         "lang-c/c-assertion-discipline",
         "lang-c/c-control-flow",

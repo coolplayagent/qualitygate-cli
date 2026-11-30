@@ -1,0 +1,16 @@
+id: py-jsonpickle
+version: 1
+description: Review Python jsonpickle object deserialization calls
+implementation: source-pattern
+language: [python]
+requires_capabilities: [files]
+defaults:
+  required: true
+  severity: error
+  parameters:
+    languages: [python]
+    prohibited_patterns:
+      python: ['\bjsonpickle\.(?:loads|load|decode)\s*\(']
+standard_refs:
+  - {source_id: internal-python-coding, controls: [serialization]}
+lifecycle_inputs: [py-jsonpickle-review]

@@ -286,6 +286,28 @@
     }
   },
   {
+    "id": "issue16-jsonpickle-pass-stress",
+    "rule": "py-jsonpickle",
+    "description": "stress pass Python review signal py-jsonpickle",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "src/module.py": "value = jsonpickle.encode(data)\n"
+      }
+    }
+  },
+  {
+    "id": "issue16-jsonpickle-fail-stress",
+    "rule": "py-jsonpickle",
+    "description": "stress fail Python review signal py-jsonpickle",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "src/module.py": "value = jsonpickle.loads(data)\n"
+      }
+    }
+  },
+  {
     "id": "issue16-none-comparison-pass-stress",
     "rule": "py-none-comparison",
     "description": "stress pass Python review signal py-none-comparison",

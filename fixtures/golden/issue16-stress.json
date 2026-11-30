@@ -142,6 +142,17 @@
     "/diagnostic_count": 1,
     "/diagnostics/0/evidence/language": "python"
   },
+  "issue16-jsonpickle-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/diagnostic_count": 0
+  },
+  "issue16-jsonpickle-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/diagnostic_count": 1,
+    "/diagnostics/0/evidence/language": "python"
+  },
   "issue16-none-comparison-pass-stress": {
     "/execution/status": "completed",
     "/verdict": "pass",
