@@ -1,6 +1,7 @@
 id: go-tls-insecure-skip-verify
 version: 1
 description: Flag literal TLS verification bypass on changed lines
+spec: "Verify the TLS peer certificate and hostname using the configured trust roots."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: py-assert-in-production
 version: 1
 description: Review assert statements used for production checks
+spec: "Use explicit runtime validation for production conditions that must survive optimized execution."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

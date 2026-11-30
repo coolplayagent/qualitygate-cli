@@ -35,6 +35,7 @@ pub const CAPABILITIES: &[&str] = &[
     "tool-facts.crapper.v1",
     "tool-facts.dryer.v1",
     "agent.contracts.v1",
+    "rules.builtin-specs.v1",
     "agent.delivery.v1",
     "agent.host.v1",
 ];

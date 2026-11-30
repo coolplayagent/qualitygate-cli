@@ -1,6 +1,7 @@
 id: ts-no-eval
 version: 1
 description: Review direct eval calls on changed JavaScript or TypeScript lines
+spec: "Use a parser or a closed dispatch table to interpret external input."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

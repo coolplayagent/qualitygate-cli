@@ -1,6 +1,7 @@
 id: cpp-no-delete-this
 version: 1
 description: Review delete this expressions in C++ code
+spec: "Assign object destruction to a clear lifetime owner."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

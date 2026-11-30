@@ -1,6 +1,7 @@
 id: ts-no-prototype-builtins
 version: 1
 description: Review direct prototype method calls on arbitrary objects
+spec: "Use Object.hasOwn or an equivalent safe prototype operation on arbitrary objects."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

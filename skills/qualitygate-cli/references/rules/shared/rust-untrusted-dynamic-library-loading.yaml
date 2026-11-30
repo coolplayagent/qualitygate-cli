@@ -1,6 +1,7 @@
 id: rust-untrusted-dynamic-library-loading
 version: 1
 description: Review dynamic library calls with a nonliteral first argument
+spec: "Load native libraries only from a verified source with a controlled path."
 implementation: source-pattern
 language: [rust]
 requires_capabilities: [files]

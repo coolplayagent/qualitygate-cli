@@ -1,6 +1,7 @@
 id: java-implicit-locale
 version: 1
 description: Review zero-argument case conversion calls
+spec: "Select an explicit locale for case conversion of protocol and machine-readable identifiers."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

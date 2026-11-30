@@ -1,6 +1,7 @@
 id: go-import-alias
 version: 1
 description: Review named import aliases in Go code
+spec: "Use a named import alias when a collision or clarity requirement justifies it."
 implementation: language-syntax
 language: [go]
 requires_capabilities: [files]

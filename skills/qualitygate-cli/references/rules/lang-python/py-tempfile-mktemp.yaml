@@ -1,6 +1,7 @@
 id: py-tempfile-mktemp
 version: 1
 description: Review race-prone tempfile.mktemp calls
+spec: "Create temporary files with an API that reserves the path atomically."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

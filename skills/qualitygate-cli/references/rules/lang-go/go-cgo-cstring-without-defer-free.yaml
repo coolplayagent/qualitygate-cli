@@ -1,6 +1,7 @@
 id: go-cgo-cstring-without-defer-free
 version: 1
 description: Review cgo C heap allocation calls for matching frees
+spec: "Pair C.CString allocations with C.free on every owned exit path."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

@@ -86,6 +86,13 @@ qualitygate rules validate candidate.yaml --format json
 qualitygate rules generate --input candidate.yaml --format json
 ```
 
+Read one developer spec with `rules describe RULE_ID`. Load a category with
+`rules context --specs --category core --format json`; `selected` can include
+disabled rules, and `mandatory` includes required enabled rules across categories.
+Project definitions and mandatory command checks remain available in this view.
+For the agent doing the work, `agent-contract` projects only built-ins selected by
+the full plan. Use the same policy and task with `check --profile full` for the verdict.
+
 `generate` writes a structured rule candidate; it does not turn arbitrary prose
 into an adopted rule. `rules enable`, `rules disable` and `rules configure` mutate
 candidate policy. Listing, describing, source binding, schema export and validation

@@ -1,6 +1,7 @@
 id: todo-marker
 version: 1
 description: Review added TODO, FIXME, and XXX markers before deferred work reaches a change
+spec: "Resolve new deferred-work markers or record the remaining work for review."
 implementation: source-pattern
 language: []
 requires_capabilities: [files]

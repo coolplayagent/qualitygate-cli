@@ -1,6 +1,7 @@
 id: py-bare-except
 version: 1
 description: Review bare except clauses on changed Python lines
+spec: "Catch the specific exceptions the operation can recover from."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

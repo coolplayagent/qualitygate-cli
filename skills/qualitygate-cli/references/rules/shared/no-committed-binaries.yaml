@@ -1,6 +1,7 @@
 id: no-committed-binaries
 version: 1
 description: Report prohibited binary artifacts in newly added files
+spec: "Keep prohibited binary artifacts out of new tracked files."
 implementation: artifact-hygiene
 language: []
 requires_capabilities: [files]

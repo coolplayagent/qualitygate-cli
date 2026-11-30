@@ -1,6 +1,7 @@
 id: cpp-no-macro-constant
 version: 1
 description: Review numeric macro constants in C++ code
+spec: "Use typed constants for numeric values with names and scope."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: go-dot-import
 version: 1
 description: Review dot imports on changed lines
+spec: "Qualify imported names with their package so their origin stays visible."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

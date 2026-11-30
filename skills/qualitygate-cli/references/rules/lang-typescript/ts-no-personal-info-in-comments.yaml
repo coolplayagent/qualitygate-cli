@@ -1,6 +1,7 @@
 id: ts-no-personal-info-in-comments
 version: 1
 description: Review personal contact markers in same-line comments
+spec: "Use team-owned references in comments where personal contact details would be exposed."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

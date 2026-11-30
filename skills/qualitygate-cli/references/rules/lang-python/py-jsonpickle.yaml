@@ -1,6 +1,7 @@
 id: py-jsonpickle
 version: 1
 description: Review Python jsonpickle object deserialization calls
+spec: "Decode external data through a schema with a constrained set of permitted types."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

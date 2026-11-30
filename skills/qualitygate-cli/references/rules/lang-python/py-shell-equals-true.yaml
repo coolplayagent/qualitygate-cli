@@ -1,6 +1,7 @@
 id: py-shell-equals-true
 version: 1
 description: Review same-line subprocess calls with shell=True
+spec: "Pass subprocess arguments as a sequence with shell interpretation disabled where possible."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

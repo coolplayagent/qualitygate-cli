@@ -1,6 +1,7 @@
 id: shell-sql-injection
 version: 1
 description: Flag database client commands with interpolated variables
+spec: "Pass SQL values as data through the database client's parameter mechanism."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

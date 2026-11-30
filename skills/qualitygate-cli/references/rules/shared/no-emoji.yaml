@@ -1,6 +1,7 @@
 id: no-emoji
 version: 1
 description: Flag configured emoji Unicode ranges in added UTF-8 files
+spec: "Use characters outside the configured prohibited emoji ranges in new text files."
 implementation: file-pattern
 language: []
 requires_capabilities: [files]

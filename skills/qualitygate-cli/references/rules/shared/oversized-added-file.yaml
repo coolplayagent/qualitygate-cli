@@ -1,6 +1,7 @@
 id: oversized-added-file
 version: 1
 description: Report newly added files above the configured byte limit
+spec: "Keep added files within the configured byte limit."
 implementation: artifact-hygiene
 language: []
 requires_capabilities: [files]

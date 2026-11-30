@@ -50,6 +50,20 @@ fn filtered_context_keeps_mandatory_baseline_and_matches_frozen_input() {
     )
     .unwrap();
     assert_eq!(context, frozen);
+    let mut compact = frozen;
+    compact_specs(&mut compact);
+    assert_eq!(compact["mandatory_checks"], context["mandatory_checks"]);
+    assert_eq!(
+        compact["mandatory"][0]["spec"],
+        context["mandatory"][0]["definition"]["builtin"]["spec"]
+    );
+    assert!(
+        compact["selected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["spec"].is_string() && row["defaults"].is_object())
+    );
     assert_eq!(
         std::fs::read(root.path().join("qualitygate.yaml")).unwrap(),
         before

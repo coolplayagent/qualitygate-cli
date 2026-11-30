@@ -1,6 +1,7 @@
 id: cpp-no-const-cast
 version: 1
 description: Review const_cast expressions in C++ code
+spec: "Preserve const correctness across interfaces and review any proposed removal of const."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

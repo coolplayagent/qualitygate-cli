@@ -1,6 +1,7 @@
 id: parameterized-tests
 version: 1
 description: Suggest parameterization for structurally similar added tests
+spec: "Parameterize structurally similar tests when the cases share the same behavior and assertions."
 implementation: parameterized-tests
 language: [java, python, rust, typescript, go]
 requires_capabilities: ["test_methods"]

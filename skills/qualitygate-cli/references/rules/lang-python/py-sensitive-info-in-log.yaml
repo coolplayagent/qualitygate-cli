@@ -1,6 +1,7 @@
 id: py-sensitive-info-in-log
 version: 1
 description: Review credential-like names passed to logging calls
+spec: "Keep credential values out of log messages and structured fields."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

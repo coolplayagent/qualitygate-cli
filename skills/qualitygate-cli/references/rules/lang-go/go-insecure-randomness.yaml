@@ -1,6 +1,7 @@
 id: go-insecure-randomness
 version: 1
 description: Review math/rand imports and calls on changed lines
+spec: "Use crypto/rand for tokens and other unpredictable values."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: python-test-naming
 version: 1
 description: Require lower snake case for added pytest tests
+spec: "Use discoverable lower snake case names for new pytest tests under the default pattern."
 implementation: test-naming
 language: [python]
 language_scope: fixed

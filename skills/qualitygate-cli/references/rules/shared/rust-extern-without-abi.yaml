@@ -1,6 +1,7 @@
 id: rust-extern-without-abi
 version: 1
 description: Review Rust extern blocks without an explicit ABI
+spec: "Declare the intended ABI explicitly at foreign function boundaries."
 implementation: source-pattern
 language: [rust]
 requires_capabilities: [files]

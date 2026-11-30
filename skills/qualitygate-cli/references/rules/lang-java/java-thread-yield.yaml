@@ -1,6 +1,7 @@
 id: java-thread-yield
 version: 1
 description: Review direct Thread.yield scheduling calls
+spec: "Use synchronization primitives for coordination between threads."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

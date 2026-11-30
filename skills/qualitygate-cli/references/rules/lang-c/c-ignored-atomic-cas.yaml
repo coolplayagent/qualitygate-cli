@@ -1,6 +1,7 @@
 id: c-ignored-atomic-cas
 version: 1
 description: Review explicitly discarded C11 compare-exchange results in C and C++ source
+spec: "Handle compare-exchange failure according to the selected atomic API, including retry semantics when needed."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

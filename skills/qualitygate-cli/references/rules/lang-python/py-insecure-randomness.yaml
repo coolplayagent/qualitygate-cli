@@ -1,6 +1,7 @@
 id: py-insecure-randomness
 version: 1
 description: Review calls to predictable random module functions
+spec: "Use secrets or an equivalent secure source for unpredictable values."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

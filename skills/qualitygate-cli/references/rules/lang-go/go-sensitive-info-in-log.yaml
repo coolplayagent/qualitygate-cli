@@ -1,6 +1,7 @@
 id: go-sensitive-info-in-log
 version: 1
 description: Review sensitive variable names in logging calls
+spec: "Exclude secret values from log fields, including error context."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

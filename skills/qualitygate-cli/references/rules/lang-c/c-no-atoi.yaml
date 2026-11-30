@@ -1,6 +1,7 @@
 id: c-no-atoi
 version: 1
 description: Review atoi, atol, atoll and atof calls in C and C++ code
+spec: "Use checked numeric conversion and validate range, trailing characters and failure."
 implementation: native-syntax
 language: [c, cpp]
 requires_capabilities: [files]

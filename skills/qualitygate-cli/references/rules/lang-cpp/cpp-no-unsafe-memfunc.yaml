@@ -1,6 +1,7 @@
 id: cpp-no-unsafe-memfunc
 version: 1
 description: Review unbounded C string operation calls
+spec: "Select bounded string operations and account for destination capacity and termination."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

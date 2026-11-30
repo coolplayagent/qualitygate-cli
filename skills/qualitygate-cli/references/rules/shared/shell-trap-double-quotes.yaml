@@ -1,6 +1,7 @@
 id: shell-trap-double-quotes
 version: 1
 description: Review double-quoted trap handlers
+spec: "Quote trap handlers so expansions occur at the intended time."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

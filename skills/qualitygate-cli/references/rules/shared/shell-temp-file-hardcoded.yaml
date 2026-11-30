@@ -1,6 +1,7 @@
 id: shell-temp-file-hardcoded
 version: 1
 description: Review predictable temporary paths
+spec: "Reserve unpredictable temporary paths with secure creation and arrange cleanup."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

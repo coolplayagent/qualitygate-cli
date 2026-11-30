@@ -178,6 +178,9 @@ enum Rules {
     Revoke(crate::interfaces::rule_lifecycle::Change),
     /// Load selected categories together with all mandatory policy constraints.
     Context {
+        /// Show compact developer specs for built-ins alongside project constraints.
+        #[arg(long)]
+        specs: bool,
         #[arg(long)]
         category: Option<String>,
         #[arg(long)]
@@ -791,11 +794,15 @@ async fn run_rules(
         return Ok((crate::interfaces::render::metadata(&result, format)?, 0));
     }
     if let Rules::Context {
+        specs,
         category,
         policy_ref,
     } = command
     {
-        let value = application::rule_context::read(root, path, category, policy_ref).await?;
+        let mut value = application::rule_context::read(root, path, category, policy_ref).await?;
+        if specs {
+            config::rule_query::compact_specs(&mut value);
+        }
         return Ok((crate::interfaces::render::metadata(&value, format)?, 0));
     }
     let active = application::policy_active::load(root.clone()).await?;

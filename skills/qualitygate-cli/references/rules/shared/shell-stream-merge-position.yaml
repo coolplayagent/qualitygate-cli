@@ -1,6 +1,7 @@
 id: shell-stream-merge-position
 version: 1
 description: Review stream merges followed by conflicting redirections
+spec: "Order redirections according to the intended destinations of stdout and stderr."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

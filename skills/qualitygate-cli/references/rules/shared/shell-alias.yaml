@@ -1,6 +1,7 @@
 id: shell-alias
 version: 1
 description: Review alias definitions in shell scripts
+spec: "Use functions for reusable commands in scripts."
 implementation: language-syntax
 language: [shell]
 requires_capabilities: [files]

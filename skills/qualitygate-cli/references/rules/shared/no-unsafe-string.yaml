@@ -1,6 +1,7 @@
 id: no-unsafe-string
 version: 1
 description: Reject unsafe string API call patterns in added C/C++ files
+spec: "Use string operations with explicit capacity and termination guarantees."
 implementation: file-pattern
 language: [c, cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: c-no-process-launch
 version: 1
 description: Review process-launch API calls in C and C++ code
+spec: "Prefer a library operation for the intended task and review any required child process launch."
 implementation: native-syntax
 language: [c, cpp]
 requires_capabilities: [files]

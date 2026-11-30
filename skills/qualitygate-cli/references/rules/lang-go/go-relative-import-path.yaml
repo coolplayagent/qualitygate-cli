@@ -1,6 +1,7 @@
 id: go-relative-import-path
 version: 1
 description: Review relative Go import paths on changed lines
+spec: "Use module-qualified import paths."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

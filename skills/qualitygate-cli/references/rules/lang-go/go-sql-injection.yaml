@@ -1,6 +1,7 @@
 id: go-sql-injection
 version: 1
 description: Review same-line SQL formatting and concatenation on changed lines
+spec: "Pass query data through database parameters."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: ts-no-extend-native
 version: 1
 description: Review assignments to native object prototypes
+spec: "Put application-specific helpers in owned modules and types."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

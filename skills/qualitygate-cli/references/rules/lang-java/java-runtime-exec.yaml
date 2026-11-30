@@ -1,6 +1,7 @@
 id: java-runtime-exec
 version: 1
 description: Review direct Runtime.exec calls
+spec: "Use a library API for the operation or review how a required process receives arguments."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

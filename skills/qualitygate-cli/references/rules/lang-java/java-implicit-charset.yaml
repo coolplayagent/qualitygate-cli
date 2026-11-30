@@ -1,6 +1,7 @@
 id: java-implicit-charset
 version: 1
 description: Review zero-argument getBytes calls
+spec: "Pass an explicit charset when converting strings to bytes."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: rust-unsafe-block-in-macro-definition
 version: 1
 description: Review same-line macro_rules definitions containing unsafe blocks
+spec: "Keep unsafe operations visible at the point where callers must uphold their safety contracts."
 implementation: source-pattern
 language: [rust]
 requires_capabilities: [files]

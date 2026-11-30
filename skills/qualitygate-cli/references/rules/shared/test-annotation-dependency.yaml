@@ -1,6 +1,7 @@
 id: test-annotation-dependency
 version: 1
 description: Require a resolved Maven test dependency when added Java tests use a configured annotation
+spec: "Declare the configured Maven test dependency when using the corresponding annotation in added tests."
 implementation: test-annotation-dependency
 language: [java]
 requires_capabilities: [test_methods, annotations, dependency_resolution]

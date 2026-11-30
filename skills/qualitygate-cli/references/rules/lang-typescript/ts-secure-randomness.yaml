@@ -1,6 +1,7 @@
 id: ts-secure-randomness
 version: 1
 description: Review Math.random use in security-sensitive contexts
+spec: "Use a cryptographically secure generator for tokens and other unpredictable values."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

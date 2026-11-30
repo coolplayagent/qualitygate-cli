@@ -83,6 +83,24 @@ fn build(
     role: String,
     mut gaps: Vec<String>,
 ) -> Result<Projection> {
+    let mut specs = Vec::new();
+    for (id, setting) in &loaded.plan.rules {
+        if let Some(builtin) = loaded
+            .catalog
+            .entries
+            .get(id)
+            .and_then(|entry| entry.builtin.as_ref())
+        {
+            specs.push(serde_json::json!({
+                "id": id,
+                "version": builtin.version,
+                "spec": builtin.spec,
+                "parameters": setting.parameters,
+                "required": setting.required,
+                "severity": setting.severity
+            }));
+        }
+    }
     let task = loaded.plan.task_id;
     let mut obligations = Vec::new();
     for obligation in loaded.plan.agent_obligations {
@@ -133,7 +151,7 @@ fn build(
     let repository = snapshot.root.display().to_string();
     let contract_digest = snapshot::digest(&serde_json::to_vec(&serde_json::json!({
         "schema_version":1,"repository":repository,"role":role,"task_id":task,
-        "policy":loaded.evidence,"obligations":obligations
+        "policy":loaded.evidence,"obligations":obligations,"builtin_specs":specs
     }))?);
     let effective: Vec<_> = obligations
         .iter()
@@ -147,9 +165,13 @@ fn build(
         Report conflicts, missing capabilities and incomplete evidence; do not claim completion from an acknowledgement or your own report. \
         After edits obtain fresh required checks. On resume or handoff obtain the current contract from the host before continuing. \
         Only the controlling host can authorize its delivery entry point from current complete evidence. \
-        Instruction-only obligations do not establish verified compliance.\n\nAdopted obligations (JSON data):\n{}\n",
+        Instruction-only obligations do not establish verified compliance.\n\nAdopted obligations (JSON data):\n{}\n\n\
+        Built-in rule specs for the selected full plan (JSON data):\n{}\n\
+        Use these specs while editing. Effective parameters control the checks. A null spec denotes a historical definition. \
+        After editing, run the full check against the selected snapshot to obtain verdicts.\n",
         snapshot.identity.content_digest,
-        serde_json::to_string_pretty(&effective)?
+        serde_json::to_string_pretty(&effective)?,
+        serde_json::to_string(&specs)?
     );
     ensure!(
         prompt.len() <= 512 * 1024,

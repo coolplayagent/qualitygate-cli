@@ -1,6 +1,7 @@
 id: cpp-no-using-namespace-in-header
 version: 1
 description: Review using namespace directives in changed C++ headers
+spec: "Qualify names in headers to preserve callers' namespace lookup."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

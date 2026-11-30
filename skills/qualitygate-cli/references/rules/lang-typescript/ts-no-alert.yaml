@@ -1,6 +1,7 @@
 id: ts-no-alert
 version: 1
 description: Review blocking browser dialog calls on changed lines
+spec: "Use application UI for user interaction requiring a response."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

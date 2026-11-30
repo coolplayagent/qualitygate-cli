@@ -1,6 +1,7 @@
 id: diff-size
 version: 1
 description: Report changes exceeding the configured added-line budget
+spec: "Keep added lines within the configured change budget and split independent changes into separate reviews."
 implementation: diff-size
 language: []
 requires_capabilities: ["files"]

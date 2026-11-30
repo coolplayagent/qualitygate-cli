@@ -1,6 +1,7 @@
 id: security-sensitive-api
 version: 1
 description: Review changed calls to high-risk APIs with language-specific bounded patterns
+spec: "Review changed calls matching the selected language's high-risk API patterns and constrain their inputs."
 implementation: source-pattern
 language: [java, python, rust, typescript, go]
 language_scope: subset

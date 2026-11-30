@@ -1,6 +1,7 @@
 id: ts-no-with
 version: 1
 description: Review with statements in TypeScript or JavaScript code
+spec: "Use explicit property access to keep identifier resolution predictable."
 implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: shell-trap-uncapturable
 version: 2
 description: Flag traps for SIGKILL or SIGSTOP
+spec: "Install handlers only for signals the process can catch."
 implementation: language-syntax
 language: [shell]
 requires_capabilities: [files]

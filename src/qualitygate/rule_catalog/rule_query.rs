@@ -150,6 +150,29 @@ fn context_rows(mut result: Value) -> Result<Value> {
     Ok(result)
 }
 
+/// Retain category selection, policy trust and mandatory constraints. Historical
+/// definitions stay tied to the selected policy even when they predate specs.
+pub fn compact_specs(context: &mut Value) {
+    for group in ["selected", "mandatory"] {
+        for row in context[group].as_array_mut().expect("context rows") {
+            if row["source"] == "builtin" {
+                let entry = row
+                    .as_object_mut()
+                    .expect("inventory row")
+                    .remove("definition")
+                    .expect("rule definition");
+                let builtin = &entry["builtin"];
+                row["spec"] = builtin["spec"].clone();
+                row["version"] = builtin["version"].clone();
+                row["origin"] = entry["origin"].clone();
+                if row["configuration"].is_null() {
+                    row["defaults"] = builtin["defaults"].clone();
+                }
+            }
+        }
+    }
+}
+
 pub fn categories(root: &Path, path: &str) -> Result<Value> {
     let inventory = Inventory::load(root, path, true)?;
     let policy = inventory.policy.clone().unwrap_or_default();
@@ -196,7 +219,7 @@ pub fn describe(root: &Path, path: &str, id: &str) -> Result<Value> {
     Ok(
         json!({"schema_version":1,"id":id,"version":definition["version"],
         "description": if builtin.is_null() { &custom["fix"] } else { &builtin["description"] },
-        "category":row["category"],"categories":row["categories"],"implementation":builtin["implementation"].as_str().unwrap_or("project-dsl"),
+        "spec":builtin["spec"],"category":row["category"],"categories":row["categories"],"implementation":builtin["implementation"].as_str().unwrap_or("project-dsl"),
         "language":row["language"],"requires_capabilities":definition["requires_capabilities"],
         "defaults":if builtin.is_null() { json!({"enabled":true,"severity":custom["severity"],"required":custom["required"]}) } else { builtin["defaults"].clone() },
         "enabled":row["enabled"],"configuration":row["configuration"],"parameters":parameters,

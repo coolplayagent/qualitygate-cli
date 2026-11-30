@@ -1,6 +1,7 @@
 id: commit-message-convention
 version: 1
 description: Require ticket-prefixed conventional commit subjects
+spec: "Start the commit subject with the ticket identifier and change type required by the configured pattern."
 implementation: commit-message
 language: []
 requires_capabilities: [commits]

@@ -1,6 +1,7 @@
 id: go-os-exit
 version: 1
 description: Review os.Exit and runtime.Goexit calls in Go code
+spec: "Return errors from library code and leave process termination to the entry point."
 implementation: language-syntax
 language: [go]
 requires_capabilities: [files]

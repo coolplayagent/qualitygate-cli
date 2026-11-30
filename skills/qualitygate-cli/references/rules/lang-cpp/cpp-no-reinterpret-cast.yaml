@@ -1,6 +1,7 @@
 id: cpp-no-reinterpret-cast
 version: 1
 description: Review reinterpret_cast expressions in C++ code
+spec: "Use a conversion with explicit type and lifetime guarantees whenever pointer reinterpretation is proposed."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

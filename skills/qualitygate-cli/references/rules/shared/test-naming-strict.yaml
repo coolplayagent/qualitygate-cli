@@ -1,6 +1,7 @@
 id: test-naming-strict
 version: 1
 description: Require should_behavior_when_condition names for added Java tests
+spec: "Name added Java tests for the behavior and condition according to the configured pattern."
 implementation: test-naming-strict
 language: [java]
 requires_capabilities: [test_methods, annotations]

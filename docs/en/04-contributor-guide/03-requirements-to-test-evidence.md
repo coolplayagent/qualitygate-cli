@@ -338,3 +338,7 @@ SARIF output (#81) is exercised by `sarif_preserves_gate_exits_locations_and_art
 ### #82 / #83
 
 Fingerprint match, retained evidence, unmatched and expired entries, full/partial scope, listing and envelope schema — `tests/quality_ledger.rs`, `quality_ledger::entries::tests`.
+
+### #99
+
+`tests/agent_contracts.rs::category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check` follows a packaged spec through category context and prompt delivery, checks that a disabled spec stays out of the prompt, and exercises a failing then passing full check for the same rule ID.

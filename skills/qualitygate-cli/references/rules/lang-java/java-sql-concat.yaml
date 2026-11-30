@@ -1,6 +1,7 @@
 id: java-sql-concat
 version: 1
 description: Review concatenation inside SQL execution calls
+spec: "Use prepared statements and bind query values."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

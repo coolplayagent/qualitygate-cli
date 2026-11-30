@@ -1,6 +1,7 @@
 id: comment-language
 version: 1
 description: Review changed comments against the configured language convention
+spec: "Write changed comments in the language required by the selected policy."
 implementation: comment-language
 language: []
 requires_capabilities: ["comments"]

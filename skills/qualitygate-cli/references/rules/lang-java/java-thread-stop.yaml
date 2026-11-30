@@ -1,6 +1,7 @@
 id: java-thread-stop
 version: 1
 description: Review deprecated Thread.stop calls
+spec: "Use cooperative cancellation with predictable cleanup."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

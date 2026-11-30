@@ -1,6 +1,7 @@
 id: java-weak-crypto
 version: 1
 description: Review weak named crypto algorithms
+spec: "Select a current algorithm appropriate to the security purpose and review its parameters."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

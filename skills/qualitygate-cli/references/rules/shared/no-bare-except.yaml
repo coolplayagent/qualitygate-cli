@@ -1,6 +1,7 @@
 id: no-bare-except
 version: 1
 description: Flag bare except clauses in added Python files
+spec: "Catch specific exceptions and preserve failures the handler cannot resolve."
 implementation: file-pattern
 language: [python]
 requires_capabilities: [files]

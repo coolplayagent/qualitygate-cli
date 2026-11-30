@@ -1,6 +1,7 @@
 id: java-finalizer
 version: 1
 description: Review finalize method declarations
+spec: "Release resources deterministically using an explicit close contract."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

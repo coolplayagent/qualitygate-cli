@@ -1,6 +1,7 @@
 id: cpp-no-unsafe-rand
 version: 1
 description: Review rand calls for security-sensitive use
+spec: "Use a cryptographically secure random source for security-sensitive values."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

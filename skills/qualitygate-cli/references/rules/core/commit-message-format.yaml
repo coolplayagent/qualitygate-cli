@@ -1,6 +1,7 @@
 id: commit-message-format
 version: 1
 description: Require an opt-in Conventional Commits subject subset
+spec: "Write a conventional commit subject with a change type, an optional scope and a concise summary matching the configured pattern."
 implementation: commit-message
 language: []
 requires_capabilities: [commits]

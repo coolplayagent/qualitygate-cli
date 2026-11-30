@@ -1,6 +1,7 @@
 id: shell-env-dump
 version: 1
 description: Review environment dump commands
+spec: "Print only the environment fields needed for diagnostics."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

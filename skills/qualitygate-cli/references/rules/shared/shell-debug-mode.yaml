@@ -1,6 +1,7 @@
 id: shell-debug-mode
 version: 1
 description: Review xtrace and verbose shell execution
+spec: "Disable shell tracing while handling secrets."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: no-os-path
 version: 1
 description: Flag selected os.path calls in added Python files
+spec: "Use pathlib for the selected path operations in new Python files."
 implementation: file-pattern
 language: [python]
 requires_capabilities: [files]
