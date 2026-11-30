@@ -1,6 +1,7 @@
 id: ts-no-arguments
 version: 1
 description: Review arguments object usage in TypeScript or JavaScript code
+spec: "Declare explicit parameters or rest parameters for variadic calls."
 implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]

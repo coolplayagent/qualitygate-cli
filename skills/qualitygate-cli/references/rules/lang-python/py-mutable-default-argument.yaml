@@ -1,6 +1,7 @@
 id: py-mutable-default-argument
 version: 1
 description: Review list, dict and set defaults in same-line function declarations
+spec: "Use a sentinel default and create mutable values inside the function when per-call state is needed."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

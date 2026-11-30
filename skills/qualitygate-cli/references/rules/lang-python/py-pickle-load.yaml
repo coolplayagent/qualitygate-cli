@@ -1,6 +1,7 @@
 id: py-pickle-load
 version: 1
 description: Review Python object deserialization calls
+spec: "Use a constrained data format at untrusted deserialization boundaries."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

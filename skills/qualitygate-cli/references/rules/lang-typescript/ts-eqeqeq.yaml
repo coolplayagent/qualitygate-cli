@@ -1,6 +1,7 @@
 id: ts-eqeqeq
 version: 1
 description: Review loose equality operators on changed lines
+spec: "Use strict equality and make intentional type conversions explicit."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

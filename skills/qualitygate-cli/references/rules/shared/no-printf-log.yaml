@@ -1,6 +1,7 @@
 id: no-printf-log
 version: 1
 description: Reject printf and fprintf call patterns in added C/C++ files
+spec: "Use the project's logging interface for diagnostic output."
 implementation: file-pattern
 language: [c, cpp]
 requires_capabilities: [files]

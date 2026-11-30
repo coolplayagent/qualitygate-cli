@@ -20,6 +20,9 @@ pub struct Builtin {
     pub id: String,
     pub version: u32,
     pub description: String,
+    /// Absent only in historical frozen catalogs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
     pub implementation: String,
     #[serde(default)]
     pub language: Vec<String>,
@@ -710,6 +713,13 @@ pub(crate) fn validate_required_archive_coverage(registry_yaml: &str) -> Result<
 }
 
 fn validate_builtin_standards(rule: &Builtin, standards: &Standards) -> Result<BTreeSet<String>> {
+    let spec = rule.spec.as_deref().unwrap_or_default();
+    if spec.trim().is_empty() || spec.len() > crate::domain::rule_guidance::MAX_TEXT_BYTES {
+        bail!(
+            "Built-in rule {} requires a nonblank spec of at most 4096 UTF-8 bytes",
+            rule.id
+        );
+    }
     crate::domain::rule_parameters::LanguageContract::builtin(
         &rule.implementation,
         &rule.language,

@@ -1,6 +1,7 @@
 id: c-control-flow
 version: 1
 description: Review open-ended for loops and floating loop declarations
+spec: "Give loops an explicit termination condition and use integral counters for discrete iterations."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: cpp-no-direct-mutex
 version: 1
 description: Review direct lock and unlock method calls
+spec: "Acquire mutexes through scoped lock guards so exceptions release locks."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

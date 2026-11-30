@@ -15,6 +15,12 @@ Use the same selected base, policy and task as verification. Omit only inputs
 that were not selected. `--staged` and `--diff <base>..<head>` are also supported.
 Projection is read-only and runs no formal checks or producer commands.
 
+With `rules.builtin-specs.v1`, the prompt includes the developer spec, rule ID,
+version, effective parameters, severity and requiredness of each planned built-in.
+This also works without configured agent obligations. Project rule overrides use
+their own definition. A frozen built-in that predates specs yields a null spec.
+Use the same task, policy and snapshot selectors for the subsequent full check.
+
 Read and apply the returned `prompt` to the agent doing the work. It addresses
 that agent's behavior, not a model judging code afterward. Preserve the current
 contract and prompt digests, task/role and snapshot identity. Reload after

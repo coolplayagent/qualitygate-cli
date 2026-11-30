@@ -1,6 +1,7 @@
 id: java-manual-gc
 version: 1
 description: Review explicit garbage-collection calls
+spec: "Let the runtime schedule collection and measure memory pressure before requesting collection explicitly."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

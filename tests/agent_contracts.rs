@@ -228,3 +228,74 @@ fn obligation_schema_and_runtime_reject_unknown_contracts_and_unbounded_inputs()
     write(root, &value);
     report(&cli(root, &["config", "--show", "--format", "json"]), 2);
 }
+
+#[test]
+fn category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check() {
+    let directory = fixture();
+    let root = directory.path();
+    write(
+        root,
+        &json!({"schema_version":1,"rules":{
+            "line-ending":{"required":true,"severity":"error"},"diff-size":{"enabled":false}
+        }}),
+    );
+    let detail = report(
+        &cli(
+            root,
+            &["rules", "describe", "line-ending", "--format", "json"],
+        ),
+        0,
+    );
+    let spec = detail["spec"].as_str().unwrap();
+    let context = report(
+        &cli(
+            root,
+            &[
+                "rules",
+                "context",
+                "--category",
+                "core",
+                "--specs",
+                "--format",
+                "json",
+            ],
+        ),
+        0,
+    );
+    let selected = context["selected"].as_array().unwrap();
+    let line = selected.iter().find(|r| r["id"] == "line-ending").unwrap();
+    assert_eq!(line["spec"], spec);
+    assert!(line.get("definition").is_none());
+    assert_eq!(context["mandatory"][0]["spec"], spec);
+    let inactive = selected.iter().find(|r| r["id"] == "diff-size").unwrap();
+    let prompt = project(root, 0, &[])["prompt"].as_str().unwrap().to_owned();
+    assert!(prompt.contains(spec));
+    assert!(!prompt.contains(inactive["spec"].as_str().unwrap()));
+    std::fs::write(root.join("added.txt"), b"new\r\n").unwrap();
+    let check = |code| {
+        report(
+            &cli(
+                root,
+                &[
+                    "check",
+                    "--worktree",
+                    "--profile",
+                    "full",
+                    "--format",
+                    "json",
+                ],
+            ),
+            code,
+        )
+    };
+    let failed = check(1);
+    assert!(
+        failed["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == line["id"] && row["verdict"] == "fail")
+    );
+    std::fs::write(root.join("added.txt"), b"new\n").unwrap();
+    assert_eq!(check(0)["gate"]["decision"], "pass");
+}

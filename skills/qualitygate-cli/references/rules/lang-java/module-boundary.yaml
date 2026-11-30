@@ -1,6 +1,7 @@
 id: module-boundary
 version: 1
 description: Enforce configured dependency directions using resolved Maven project facts
+spec: "Keep Maven module dependencies within the configured directions."
 implementation: module-boundary
 language: [java]
 requires_capabilities: [dependency_resolution]

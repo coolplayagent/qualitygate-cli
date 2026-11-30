@@ -1,6 +1,7 @@
 id: py-eval-exec
 version: 1
 description: Review direct eval and exec calls on changed Python lines
+spec: "Parse input as data using a parser for the expected format."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

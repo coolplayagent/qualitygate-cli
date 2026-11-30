@@ -1,6 +1,7 @@
 id: shell-weak-crypto
 version: 1
 description: Review legacy algorithm tokens in shell scripts
+spec: "Use a current cryptographic algorithm appropriate to the operation."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

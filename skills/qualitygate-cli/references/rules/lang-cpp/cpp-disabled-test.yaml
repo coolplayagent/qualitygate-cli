@@ -1,6 +1,7 @@
 id: cpp-disabled-test
 version: 1
 description: Review disabled test markers for a reason, tracking issue, and replacement coverage
+spec: "Keep tests runnable or record the reason, tracking issue and replacement coverage for a disabled test."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: ts-no-unsafe-postmessage
 version: 1
 description: Review postMessage target origin at changed call sites
+spec: "Set postMessage targetOrigin to the expected recipient origin."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

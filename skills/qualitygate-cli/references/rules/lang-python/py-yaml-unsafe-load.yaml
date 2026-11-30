@@ -1,6 +1,7 @@
 id: py-yaml-unsafe-load
 version: 1
 description: Review yaml.load calls and their Loader arguments
+spec: "Use safe_load or select a loader appropriate for the data's trust boundary."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

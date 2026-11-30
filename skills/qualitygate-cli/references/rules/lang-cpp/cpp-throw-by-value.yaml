@@ -1,6 +1,7 @@
 id: cpp-throw-by-value
 version: 1
 description: Review pointer allocation in throw expressions
+spec: "Throw exception objects by value."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

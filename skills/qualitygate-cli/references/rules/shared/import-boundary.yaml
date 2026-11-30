@@ -1,6 +1,7 @@
 id: import-boundary
 version: 2
 description: Enforce configured import declarations and report missing language boundaries
+spec: "Declare applicable import boundaries for each covered language and respect the configured directions."
 implementation: import-boundary
 language: [java, python, rust, typescript, go]
 requires_capabilities: [imports]

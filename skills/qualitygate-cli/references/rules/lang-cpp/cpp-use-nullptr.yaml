@@ -1,6 +1,7 @@
 id: cpp-use-nullptr
 version: 1
 description: Review NULL usage in C++ code
+spec: "Use nullptr for a null pointer value."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

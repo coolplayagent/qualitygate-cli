@@ -1,6 +1,7 @@
 id: ts-no-commented-code
 version: 1
 description: Review changed line comments that resemble disabled code
+spec: "Remove obsolete commented-out code and retain rationale in comments."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

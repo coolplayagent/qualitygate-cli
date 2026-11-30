@@ -1,6 +1,7 @@
 id: dependency-graph
 version: 1
 description: Check architecture element cycles, reverse dependencies, and undeclared imports
+spec: "Keep imports within declared architecture dependencies and preserve acyclic dependency directions."
 implementation: dependency-graph
 language: [java, python, rust, typescript, go]
 requires_capabilities: [imports]

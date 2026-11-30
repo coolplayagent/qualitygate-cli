@@ -1,6 +1,7 @@
 id: cpp-prefer-make-smart-pointer
 version: 1
 description: Review unique_ptr or shared_ptr construction from a new expression
+spec: "Construct owning smart pointers with make_unique or make_shared when appropriate."
 implementation: native-syntax
 language: [cpp]
 requires_capabilities: [files]

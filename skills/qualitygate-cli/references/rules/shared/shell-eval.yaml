@@ -1,6 +1,7 @@
 id: shell-eval
 version: 1
 description: Review eval usage in shell scripts
+spec: "Prefer direct invocation with quoted arguments and arrays for command construction."
 implementation: language-syntax
 language: [shell]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: go-panic-in-exported-function
 version: 1
 description: Review panic calls including those in exported functions
+spec: "Return an error for recoverable failures in exported functions."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

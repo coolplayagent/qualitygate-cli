@@ -1,6 +1,7 @@
 id: java-finally-exit
 version: 1
 description: Review abrupt exits within same-line finally blocks
+spec: "Preserve pending results and exceptions when executing finally blocks."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

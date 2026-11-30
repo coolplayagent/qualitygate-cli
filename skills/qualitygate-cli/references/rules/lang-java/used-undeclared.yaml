@@ -1,6 +1,7 @@
 id: used-undeclared
 version: 1
 description: Require direct declarations for dependencies used by compiled Maven sources
+spec: "Declare compiled dependencies directly in the owning Maven module."
 implementation: used-undeclared
 language: [java]
 requires_capabilities: [dependency_usage]

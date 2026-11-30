@@ -308,3 +308,7 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 ### #82 / #83
 
 指纹匹配、抑制证据、过期和未匹配条目、完整和部分覆盖、列表及 envelope schema — `tests/quality_ledger.rs`, `quality_ledger::entries::tests`.
+
+### #99
+
+`tests/agent_contracts.rs::category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check` 核对类别规范、agent 提示及检查结果使用同一规则 ID，验证禁用规则不会进入提示，并覆盖违规后修复并通过完整检查的路径。

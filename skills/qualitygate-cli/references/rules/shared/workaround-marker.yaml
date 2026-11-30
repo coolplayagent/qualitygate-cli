@@ -1,6 +1,7 @@
 id: workaround-marker
 version: 1
 description: Review temporary workarounds for a root-cause issue, owner or expiry condition, and removal plan
+spec: "Track each temporary workaround with its root cause, owner or expiry condition, and removal plan."
 implementation: source-pattern
 language: []
 requires_capabilities: [files]

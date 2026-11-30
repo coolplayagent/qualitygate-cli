@@ -1,6 +1,7 @@
 id: shell-exec-terminates
 version: 1
 description: Review exec replacing the current shell
+spec: "Use exec only when replacing the script process is intentional."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

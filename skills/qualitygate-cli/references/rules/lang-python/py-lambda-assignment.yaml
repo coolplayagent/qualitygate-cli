@@ -1,6 +1,7 @@
 id: py-lambda-assignment
 version: 1
 description: Review lambdas assigned to a name in Python code
+spec: "Give reusable functions a def declaration and a meaningful name."
 implementation: language-syntax
 language: [python]
 requires_capabilities: [files]

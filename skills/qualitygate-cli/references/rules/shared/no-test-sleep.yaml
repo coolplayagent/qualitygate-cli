@@ -1,6 +1,7 @@
 id: no-test-sleep
 version: 1
 description: Reject sleep call patterns in added test files
+spec: "Synchronize tests on observable conditions with bounded waits."
 implementation: file-pattern
 language: []
 requires_capabilities: [files]

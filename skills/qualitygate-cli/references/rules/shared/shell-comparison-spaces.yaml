@@ -1,6 +1,7 @@
 id: shell-comparison-spaces
 version: 2
 description: Flag comparison delimiters missing inner spaces
+spec: "Put whitespace between test delimiters and their expressions."
 implementation: language-syntax
 language: [shell]
 requires_capabilities: [files]

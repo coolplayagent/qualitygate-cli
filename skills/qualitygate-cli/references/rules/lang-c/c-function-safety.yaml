@@ -1,6 +1,7 @@
 id: c-function-safety
 version: 1
 description: Review abrupt termination and allocation API calls
+spec: "Check allocation outcomes and propagate failures through the caller's error path."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

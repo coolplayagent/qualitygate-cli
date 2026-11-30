@@ -1,6 +1,7 @@
 id: shell-assignment-spaces
 version: 2
 description: Review assignment-like commands split by spaces before an assignment operator
+spec: "Keep shell assignment names and the assignment operator adjacent."
 implementation: language-syntax
 language: [shell]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: shell-commented-dead-code
 version: 1
 description: Review blocks of three or more code-like comments
+spec: "Delete stale blocks of commented-out commands."
 implementation: shell-commented-code
 language: [shell]
 requires_capabilities: [files]

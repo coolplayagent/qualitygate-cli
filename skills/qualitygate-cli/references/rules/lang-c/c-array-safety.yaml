@@ -1,6 +1,7 @@
 id: c-array-safety
 version: 1
 description: Review variable-bound stack array declarations on changed C/C++ lines
+spec: "Size stack arrays from bounded constants or use checked storage for runtime lengths."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

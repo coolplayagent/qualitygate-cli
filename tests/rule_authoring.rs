@@ -106,6 +106,25 @@ fn language_inventory_works_without_policy_and_keeps_origins_distinct() {
             .iter()
             .any(|r| r["source"] == "project" && r["enabled"] == true)
     );
+    let specs = report(
+        &cli(root, &["rules", "context", "--specs", "--format", "json"]),
+        0,
+    );
+    let mandatory = &specs["mandatory"][0];
+    assert_eq!(mandatory["source"], "project");
+    assert_eq!(mandatory["definition"]["custom"]["fix"], rule["fix"]);
+    let shadowed = selected
+        .iter()
+        .find(|row| row["source"] == "builtin")
+        .unwrap();
+    let builtin_spec = shadowed["definition"]["builtin"]["spec"].as_str().unwrap();
+    let projection = report(&cli(root, &["agent-contract", "--format", "json"]), 0);
+    assert!(
+        !projection["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(builtin_spec)
+    );
     for invalid in ["", "Java", "all", "../java", "1java"] {
         report(
             &cli(

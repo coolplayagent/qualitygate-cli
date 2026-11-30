@@ -64,6 +64,12 @@ qualitygate rules validate candidate.yaml --format json
 qualitygate rules generate --input candidate.yaml --format json
 ```
 
+使用 `rules describe RULE_ID` 读取单条内置规则的开发规范，使用
+`rules context --specs --category core --format json` 按类别逐步加载。`selected` 可包含未启用的规则，
+`mandatory` 包含跨类别已启用的必需规则。项目规则定义和必需命令检查也会保留。
+开发前使用 `agent-contract` 获取完整计划所选内置规则的提示。开发后使用相同策略和任务执行
+`check --profile full` 获取检查结论。
+
 `generate` 写入结构化规则候选，不会把任意自然语言直接变成已采用规则。`rules enable`、
 `rules disable` 和 `rules configure` 修改候选策略；查看、描述、来源绑定、Schema 导出与验证均只读。
 详见[规则参考](02-rules.md)和[编写教程](../01-user-guide/06-schema-guided-repository-rules.md)。

@@ -1,6 +1,7 @@
 id: cpp-no-alloca
 version: 1
 description: Review nonstandard stack allocation calls
+spec: "Use bounded automatic storage or scoped containers for runtime-sized buffers."
 implementation: source-pattern
 language: [cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: java-insecure-random
 version: 1
 description: Review new Random calls in security-sensitive code
+spec: "Use SecureRandom for values that must be unpredictable."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

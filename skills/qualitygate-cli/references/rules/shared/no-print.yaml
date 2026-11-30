@@ -1,6 +1,7 @@
 id: no-print
 version: 1
 description: Warn on print calls in added Python files
+spec: "Route diagnostic output through the project's logger."
 implementation: file-pattern
 language: [python]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: shell-tilde-path
 version: 1
 description: Review tilde path components
+spec: "Use a path expression that expands the intended home directory in its quoting context."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

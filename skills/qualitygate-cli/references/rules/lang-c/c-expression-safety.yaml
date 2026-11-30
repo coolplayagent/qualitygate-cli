@@ -1,6 +1,7 @@
 id: c-expression-safety
 version: 1
 description: Review sizeof operands with increment or decrement side effects
+spec: "Move increments and decrements out of sizeof operands so evaluation order is explicit."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

@@ -1,6 +1,7 @@
 id: java-empty-catch
 version: 1
 description: Review empty same-line catch blocks
+spec: "Handle or propagate caught exceptions with enough context for the caller."
 implementation: source-pattern
 language: [java]
 requires_capabilities: [files]

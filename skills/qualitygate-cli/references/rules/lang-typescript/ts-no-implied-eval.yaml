@@ -1,6 +1,7 @@
 id: ts-no-implied-eval
 version: 1
 description: Flag string arguments to timer callbacks
+spec: "Pass a function as the timer callback."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

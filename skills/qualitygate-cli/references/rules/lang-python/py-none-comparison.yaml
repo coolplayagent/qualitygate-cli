@@ -1,6 +1,7 @@
 id: py-none-comparison
 version: 1
 description: Review equality comparisons against None in Python code
+spec: "Compare against None using identity."
 implementation: language-syntax
 language: [python]
 requires_capabilities: [files]

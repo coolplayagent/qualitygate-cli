@@ -1,6 +1,7 @@
 id: py-tls-verify-disabled
 version: 1
 description: Review literal verify=False assignments on changed Python lines
+spec: "Keep certificate verification enabled and supply the appropriate trust bundle."
 implementation: source-pattern
 language: [python]
 requires_capabilities: [files]

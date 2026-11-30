@@ -14,6 +14,7 @@ selected configuration; an absent configuration at `HEAD` is an error:
 
 ```bash
 qualitygate rules context --category test --policy-ref <selected-ref> --format json
+qualitygate rules context --specs --category test --policy-ref <selected-ref> --format json
 ```
 
 [Repository verification](verification.md) owns the missing-configuration and

@@ -35,6 +35,12 @@ required check, fabricate an approval, invent a trusted ref, or suppress a missi
 capability to produce a pass. Separately required repository checks still apply.
 Resolve findings within the authorized task and recheck after input changes.
 
+For runtimes advertising `rules.builtin-specs.v1`, load developer guidance by
+category with `rules context --specs --category <category> --format json`.
+Read the mandatory baseline as well as the selected rows. Use `agent-contract`
+for the specs in the actual full plan, even for a policy without agent obligations.
+Apply the prompt before editing and run the full check after editing.
+
 Code-task completion requires the final unfiltered `profile: full` report with
 `scope: delivery` or `scope: task`, empty `plan.pending_delivery_checks`,
 `gate.complete: true`, `gate.decision: pass` and exit code `0`, plus separately

@@ -1,6 +1,7 @@
 id: line-ending
 version: 1
 description: Preserve line endings; new text files use LF
+spec: "Preserve each edited text file's line endings and use LF in new text files."
 implementation: line-ending
 language: []
 requires_capabilities: ["files"]

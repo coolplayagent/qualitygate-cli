@@ -1,6 +1,7 @@
 id: junit-naming
 version: 1
 description: Validate Java JUnit test names
+spec: "Name added JUnit tests according to the configured test name pattern."
 implementation: test-naming
 language: ["java"]
 requires_capabilities: ["test_methods","annotations"]

@@ -1,6 +1,7 @@
 id: go-ssh-insecure-ignore-host-key
 version: 1
 description: Flag insecure SSH host key callback calls on changed lines
+spec: "Verify SSH host keys against the intended trust store."
 implementation: source-pattern
 language: [go]
 requires_capabilities: [files]

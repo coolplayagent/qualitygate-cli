@@ -1,6 +1,7 @@
 id: py-sql-string-format
 version: 2
 description: Review formatted SQL passed directly to execute calls
+spec: "Bind query values using the database driver's parameter API."
 implementation: language-syntax
 language: [python]
 requires_capabilities: [files]

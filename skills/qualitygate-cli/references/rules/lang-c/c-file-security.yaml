@@ -1,6 +1,7 @@
 id: c-file-security
 version: 1
 description: Review race-prone temporary filename APIs
+spec: "Create temporary files atomically with exclusive ownership."
 implementation: source-pattern
 language: [c, cpp]
 requires_capabilities: [files]

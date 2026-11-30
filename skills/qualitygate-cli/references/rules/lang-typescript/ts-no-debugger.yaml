@@ -1,6 +1,7 @@
 id: ts-no-debugger
 version: 1
 description: Flag standalone debugger statements on changed lines
+spec: "Remove debugger statements before delivery."
 implementation: source-pattern
 language: [typescript]
 requires_capabilities: [files]

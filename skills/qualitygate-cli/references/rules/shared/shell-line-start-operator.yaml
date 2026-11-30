@@ -1,6 +1,7 @@
 id: shell-line-start-operator
 version: 1
 description: Review leading pipe or logical operators
+spec: "Place continuation operators where the selected shell can parse the command across lines."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

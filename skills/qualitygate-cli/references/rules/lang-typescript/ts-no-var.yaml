@@ -1,6 +1,7 @@
 id: ts-no-var
 version: 1
 description: Review var declarations in TypeScript or JavaScript code
+spec: "Use const for stable bindings and let for reassignment."
 implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]

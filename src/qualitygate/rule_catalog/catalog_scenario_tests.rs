@@ -136,3 +136,27 @@ fn builtin_presentation_is_validated_even_before_a_rule_is_selected() {
     rule.implementation = "line-ending".into();
     assert!(validate_builtin_standards(&rule, &standards).is_err());
 }
+
+#[test]
+fn packaged_specs_are_required_and_byte_bounded_while_archived_definitions_round_trip() {
+    let catalog = Catalog::load(&Config::default(), []).unwrap();
+    let mut rule = catalog.entries["line-ending"].builtin.clone().unwrap();
+    let standards =
+        standards_from(STANDARD_REGISTRY, LIFECYCLE_MATRIX, LIFECYCLE_SUPPLEMENTS).unwrap();
+    for spec in [None, Some("  ".into()), Some("界".repeat(1366))] {
+        rule.spec = spec;
+        assert!(
+            validate_builtin_standards(&rule, &standards)
+                .unwrap_err()
+                .to_string()
+                .contains("spec")
+        );
+    }
+    rule.spec = Some("x".repeat(4096));
+    validate_builtin_standards(&rule, &standards).unwrap();
+    rule.spec = None;
+    let archived = serde_json::to_value(rule).unwrap();
+    assert!(archived.get("spec").is_none());
+    let restored: Builtin = serde_json::from_value(archived.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), archived);
+}

@@ -1,6 +1,7 @@
 id: shell-trap-numeric-signal
 version: 1
 description: Review numeric trap signal identifiers
+spec: "Use symbolic signal names in trap declarations."
 implementation: source-pattern
 language: [shell]
 requires_capabilities: [files]

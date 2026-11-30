@@ -1,6 +1,7 @@
 id: py-walrus-operator
 version: 1
 description: Review assignment expressions in Python code
+spec: "Use a separate assignment when it makes evaluation order clearer."
 implementation: language-syntax
 language: [python]
 requires_capabilities: [files]
