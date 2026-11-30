@@ -36,6 +36,41 @@ MR access uses caller-provided credentials and endpoints. Authentication,
 network, ref drift, rate limits, and unsupported provider responses are
 incomplete execution, never a clean result.
 
+## Recheck a particular candidate
+
+A worktree recheck reads the files present when it runs. `--expect-base` checks
+the Git base. Uncommitted files can change in the same worktree while its
+base and HEAD stay fixed. For a check of a previously selected candidate, append
+`--expect-content-digest` with its independently retained `snapshot.content_digest`
+(`sha256:` followed by 64 lowercase hexadecimal digits).
+
+In this example, the caller saved their own unpinned path-check envelope as
+`path-receipt.json` and retained a plain report as `candidate-A-report.json`
+when selecting A. Keep both outside the worktree. Append the expected digest
+to the advertised command to retain its selector, policy and budgets. If that
+command already includes the intended pin, replay its argv unchanged.
+
+```python
+import json
+import subprocess
+from pathlib import Path
+
+path_receipt = json.loads(Path("path-receipt.json").read_bytes())
+target = json.loads(Path("candidate-A-report.json").read_bytes())
+argv = path_receipt["payload"]["context"]["delivery_recheck"]["argv"]
+expected = target["snapshot"]["content_digest"]
+raise SystemExit(subprocess.run([*argv, "--expect-content-digest", expected]).returncode)
+```
+
+With matching content, checks run and return their own gate decision. If an edit
+turns failing A into passing B, a recheck pinned to A exits 2 (incomplete) with
+the expected and captured content digests. An unpinned recheck evaluates B.
+Restoring A makes its digest match again, so A is checked again. Both
+`context.recheck.argv` and `context.delivery_recheck.argv` retain an explicit
+pin. The content digest covers the paths, executable bits and bytes of captured
+files. Path and delivery checks of A can share that digest while having different
+`snapshot.verification_digest` values and run IDs.
+
 ## Plan, execute, decide
 
 The CLI loads strict configuration from the selected snapshot (or an explicit

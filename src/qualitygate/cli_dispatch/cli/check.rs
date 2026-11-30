@@ -66,8 +66,13 @@ pub(crate) async fn run(
         evidence_dir: args.evidence_dir,
     };
     if let Some(destination) = args.export_delivery {
-        let export =
-            application::delivery::check(options, args.expect_base.as_deref(), destination).await?;
+        let export = application::delivery::check_with_expected_content(
+            options,
+            args.expect_base.as_deref(),
+            args.expect_content_digest.as_deref(),
+            destination,
+        )
+        .await?;
         let code = export.report.gate.decision.exit_code();
         let output = tokio::task::spawn_blocking(move || {
             render::metadata(&serde_json::to_value(export)?, format)
@@ -75,8 +80,12 @@ pub(crate) async fn run(
         .await??;
         return Ok((output, code));
     }
-    let report =
-        application::check_with_expected_base(options, args.expect_base.as_deref()).await?;
+    let report = application::check_with_expected_content(
+        options,
+        args.expect_base.as_deref(),
+        args.expect_content_digest.as_deref(),
+    )
+    .await?;
     let code = report.gate.decision.exit_code();
     if args.feedback {
         let max_bytes = args.feedback_max_bytes.unwrap_or(32768) as usize;

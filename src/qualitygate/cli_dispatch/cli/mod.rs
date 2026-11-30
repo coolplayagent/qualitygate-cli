@@ -298,6 +298,9 @@ struct CheckArgs {
     /// Reject a replay if its captured base differs from this full commit ID.
     #[arg(long)]
     expect_base: Option<String>,
+    /// Require the captured candidate to have this sha256:… content digest.
+    #[arg(long)]
+    expect_content_digest: Option<String>,
     #[arg(long, default_value = "full", value_parser = ["quick", "full"])]
     profile: String,
     #[arg(long)]

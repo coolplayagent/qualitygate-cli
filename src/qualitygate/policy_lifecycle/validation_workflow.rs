@@ -399,7 +399,7 @@ async fn run_case(
                 Vec::new(),
                 false,
                 None,
-                Some(recheck),
+                Some(crate::application::Replay::Command(recheck)),
             )
             .await?;
             let observation = Observation::from_report(
