@@ -1,9 +1,11 @@
 # Bundled built-in rule guide
 
 The YAML files in `references/rules/` are the versioned built-in rule assets read by the
-matching Qualitygate CLI at runtime. Read this guide and the relevant YAML
-before proposing a rule. Then use `qualitygate rules list --format json` to
-verify what the installed executable can enforce. Do not edit the Skill assets
+matching Qualitygate CLI at runtime. Start with a filtered `rules list` to
+locate candidates, then use `rules describe <id> --format json` for the runtime
+contract. Read the matching section here and the rule YAML when you need its
+rationale or evidence limits. For the effective policy's development guidance,
+use the [progressive rule context](rule-management.md). Do not edit the Skill assets
 to change a repository policy; a repository policy selects and configures
 rules, while the executable owns evaluation.
 
