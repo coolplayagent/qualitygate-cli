@@ -1,16 +1,17 @@
 # Bounded Agent feedback
 
-This surface is a development addition. Check the selected runtime's
-`check --help` for `--feedback`; an older 0.4.0 release can lack it. Keep the
-runtime/Skill pair explicit. Do not silently install a development build.
+Use bounded feedback to locate repairs and missing evidence after a check.
+Check `check --help` for `--feedback` in the selected runtime. If the flag is
+unavailable, use the full JSON report from [repository verification](verification.md).
 
 For an authorized check, preserve the caller's task, snapshot and policy:
 
 ```bash
-"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" check --worktree \
-  --base "$BASE_COMMIT" --policy-ref "$TRUSTED_COMMIT" \
-  --task tasks/request.yaml --profile full --feedback
+"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree \
+  --profile full --feedback
 ```
+
+Include `--base`, `--policy-ref` and `--task` when selected for the check.
 
 `--feedback` is JSON regardless of `--format`. Its default budget is 32768
 bytes including newline; `--feedback-max-bytes` accepts 4096–262144. The complete
@@ -25,8 +26,9 @@ before following its JSON Pointer references or original artifact paths.
 - Respect per-category `total`, `filtered`, `omitted`, `items`, and text
   truncation. Filtered or omitted findings do not change the gate.
 - Use only complete `recheck.argv` or `delivery_recheck.argv` arrays. If omitted,
-  read the corresponding full report context. Final delivery uses full task
-  scope; recheck the actual combined snapshot after any merge or input change.
+  read the corresponding full report context. Final delivery requires a full
+  check with delivery or task scope. Recheck the combined snapshot after any
+  merge or input change.
   Replays include `--expect-base`; a moved implicit base remains incomplete
   until the caller explicitly chooses a new comparison.
 - Fixed caller-selected policies remain fixed. Do not remove rules, lower

@@ -1,7 +1,9 @@
 # Progressive discovery and candidate configuration
 
-Built-in discovery works without a repository configuration and does not change
-rule selection. Use the selected `--root` and `--config` consistently:
+Use `rules categories` to choose a category, `rules list` to find rule IDs,
+and `rules describe` to inspect a specific rule's parameters and language scope.
+These discovery commands work without a repository configuration. Use the
+selected `--root` and `--config` consistently.
 
 ```bash
 qualitygate rules categories --format json
@@ -9,13 +11,18 @@ qualitygate rules list --category test --language rust --source builtin --format
 qualitygate rules describe test-naming --format json
 ```
 
-Reading a frozen policy context also requires a Git reference containing the
-selected configuration; an absent configuration at `HEAD` is an error:
+Before editing, run the following when the runtime advertises
+`rules.builtin-specs.v1`. Read the mandatory rules and checks alongside the
+filtered specs. Repeat for another category when the task expands.
 
 ```bash
-qualitygate rules context --category test --policy-ref <selected-ref> --format json
-qualitygate rules context --specs --category test --policy-ref <selected-ref> --format json
+qualitygate rules context --specs --category test --format json
 ```
+
+Add `--policy-ref <selected-ref>` when using an explicit frozen policy. That
+reference must contain the selected configuration. Consult the policy precedence
+below for signed policies. Use [agent contracts](agent-contracts.md) to obtain
+the rule specs and obligations for the actual full check plan.
 
 [Repository verification](verification.md) owns the missing-configuration and
 initialization workflow. Discovery does not bypass that prerequisite for checks.

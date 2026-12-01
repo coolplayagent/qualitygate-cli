@@ -6,6 +6,10 @@ explicit repository check. First resolve a trusted matching runtime through
 Runtime inspection, selfcheck and read-only rule discovery do not require this
 workflow. Keep configuration prerequisites, preflight and gate results distinct.
 
+For coding tasks, use the [development workflow](../SKILL.md#development-workflow)
+before editing. Its rule context informs implementation. The final check below
+verifies the delivered snapshot under the selected policy.
+
 ## Initialization prerequisite
 
 Establish whether the required policy exists for the repository and selected
