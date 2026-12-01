@@ -1,6 +1,6 @@
 ---
 name: qualitygate-cli
-description: "Load task-relevant engineering rules before implementation, bug fixes or refactors and run the full Qualitygate CLI check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
+description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
   version: "1.7.1"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
@@ -17,7 +17,7 @@ Preserve the user's scope, selected runtime and existing authorization.
 
 | Task | Read when applicable | Boundary |
 | --- | --- | --- |
-| Implement, fix or refactor code | [Development workflow](#development-workflow) | Load the applicable rules before editing and verify the final delivery against the full plan. |
+| Implement, fix or refactor code | [Development workflow](#development-workflow) | Require the coding LLM to use this Skill before editing, during implementation and at final verification. |
 | Inspect help, capabilities or schemas; verify the runtime | [Runtime startup](references/runtime-startup.md), [compatibility](references/runtime-compatibility.md), [selfcheck](references/selfcheck.md) | These operations need no repository policy; do not initialize one for them. |
 | Discover or configure rules | [Rule management](references/rule-management.md), [bundled rules](references/builtin-rules.md) | Read-only discovery can precede initialization; policy context requires the selected existing policy. Candidate edits need authorization within the current task. |
 | Translate explicit repository constraints into rules | [Rule authoring](references/rule-authoring.md) | Select V1/V2/V3/V4 by supported evidence and runtime capabilities, export the matching Schema, bind sources and validate before generation. Generation is not adoption. |
@@ -29,6 +29,10 @@ and review-only requests do not imply a full repository check or policy adoption
 For code changes, the verification workflow remains a prerequisite to completion.
 
 ## Development workflow
+
+Every LLM that writes or changes code must use this Skill throughout the task.
+If you delegate coding, include this Skill and the applicable rule context in
+the handoff and require each coding agent to apply the workflow to its changes.
 
 ### Before editing
 
@@ -54,12 +58,24 @@ For code changes, the verification workflow remains a prerequisite to completion
    rule descriptions. Resolve any required obligation or host-control gaps
    before acting. Required host controls need a supporting host. Follow [agent contracts](references/agent-contracts.md).
 
+### While coding
+
+1. Apply the loaded rules to each coherent change and its tests. If the task
+   expands to new paths, languages or concerns, load the newly relevant rule
+   guidance and refresh the applicable contract before editing that area.
+2. At each coherent change point, use `check --profile quick` for fast feedback
+   or `check --path <path>` for a focused check, as supported by the selected
+   runtime and policy. Inspect findings and execution gaps before building on
+   the change. Fix applicable blocking findings within scope and recheck.
+   Report unavailable checks and carry pending delivery checks into final
+   verification.
+
 ### After editing
 
 1. Run an unfiltered `check --profile full --format json` against the final
    delivery snapshot. For a local worktree, use `--worktree`. Carry forward
-   required policy, task, base and evidence options. Quick and path checks can
-   guide iteration. The final report must cover the full selected delivery.
+   required policy, task, base and evidence options. The final report must cover
+   the full selected delivery.
 
    ```bash
    "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --format json
