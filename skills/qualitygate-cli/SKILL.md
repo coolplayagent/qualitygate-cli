@@ -1,6 +1,6 @@
 ---
 name: qualitygate-cli
-description: "Verify implementation, bug-fix and refactor changes with Qualitygate CLI, author source-bound repository rules, and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
+description: "Load task-relevant engineering rules before implementation, bug fixes or refactors and run the full Qualitygate CLI check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
   version: "1.7.0"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
@@ -17,7 +17,7 @@ Preserve the user's scope, selected runtime and existing authorization.
 
 | Task | Read when applicable | Boundary |
 | --- | --- | --- |
-| Verify implementation, bug fixes or refactors | [Verification](references/verification.md) | Establish the selected policy, run the final full check and retain its evidence. |
+| Implement, fix or refactor code | [Development workflow](#development-workflow) | Load the applicable rules before editing and verify the final delivery against the full plan. |
 | Inspect help, capabilities or schemas; verify the runtime | [Runtime startup](references/runtime-startup.md), [compatibility](references/runtime-compatibility.md), [selfcheck](references/selfcheck.md) | These operations need no repository policy; do not initialize one for them. |
 | Discover or configure rules | [Rule management](references/rule-management.md), [bundled rules](references/builtin-rules.md) | Read-only discovery can precede initialization; policy context requires the selected existing policy. Candidate edits need authorization within the current task. |
 | Translate explicit repository constraints into rules | [Rule authoring](references/rule-authoring.md) | Select V1/V2/V3/V4 by supported evidence and runtime capabilities, export the matching Schema, bind sources and validate before generation. Generation is not adoption. |
@@ -28,26 +28,60 @@ Read only the references needed for the task. Runtime inspection, rule discovery
 and review-only requests do not imply a full repository check or policy adoption.
 For code changes, the verification workflow remains a prerequisite to completion.
 
+## Development workflow
+
+### Before editing
+
+1. Identify the planned change, affected paths and languages, and applicable
+   task contract. Resolve the runtime and effective policy using the startup and
+   initialization guidance below. Keep the selected root, config, policy, task
+   and snapshot options consistent across planning and verification.
+2. With `rules.builtin-specs.v1`, use `rules categories --format json` to identify
+   available categories. Load the mandatory baseline and expand only categories
+   relevant to the work with
+   `rules context --specs --category <category> --format json`. For example, load
+   test guidance when changing tests, and architecture guidance when moving a
+   dependency across modules. Open a rule's linked source only when its details
+   affect a decision. Follow [rule management](references/rule-management.md).
+3. Run `agent-contract` with the selected snapshot, policy, task and role (such as
+   `implementer`) to obtain the obligations and rule specs for the actual full
+   plan. Use this projection when supported even if the policy declares no
+   agent obligations. Apply the prompt to the agent doing the work. Keep the
+   relevant rule IDs and source references with the implementation plan, and
+   turn applicable guidance into concrete code or test criteria. Refresh the
+   projection on resume, handoff or a change to its inputs. If the runtime lacks
+   rule projections, record the capability gap and use the available policy and
+   rule descriptions. Resolve any required obligation or host-control gaps
+   before acting. Required host controls need a supporting host. Follow [agent contracts](references/agent-contracts.md).
+
+### After editing
+
+1. Run an unfiltered `check --profile full --format json` against the final
+   delivery snapshot. For a local worktree, use `--worktree`. Carry forward
+   required policy, task, base and evidence options. Quick and path checks can
+   guide iteration. The final report must cover the full selected delivery.
+
+   ```bash
+   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --format json
+   ```
+2. Inspect rule IDs, locations and evidence. On exit `1`, repair blocking
+   violations within scope using the report or `check --feedback`. On exit
+   `2`, diagnose the missing prerequisite or incomplete evidence. After any
+   change to checked inputs, run the full check again on the new snapshot.
+3. Accept delivery only with `profile: full`, `scope: delivery` or `scope: task`,
+   empty `plan.pending_delivery_checks`, `gate.complete: true`,
+   `gate.decision: pass` and exit `0`. Run separately required repository checks
+   and retain the report, warnings, snapshot and policy evidence. Report any
+   rules or evidence that could not be verified. Follow
+   [verification](references/verification.md) and [agent feedback](references/agent-feedback.md).
+
 ## Execution and authority invariants
 
-Use the existing repository policy and applicable task contract. Never weaken a
-required check, fabricate an approval, invent a trusted ref, or suppress a missing
-capability to produce a pass. Separately required repository checks still apply.
-Resolve findings within the authorized task and recheck after input changes.
-
-For runtimes advertising `rules.builtin-specs.v1`, load developer guidance by
-category with `rules context --specs --category <category> --format json`.
-Read the mandatory baseline as well as the selected rows. Use `agent-contract`
-for the specs in the actual full plan, even for a policy without agent obligations.
-Apply the prompt before editing and run the full check after editing.
-
-Code-task completion requires the final unfiltered `profile: full` report with
-`scope: delivery` or `scope: task`, empty `plan.pending_delivery_checks`,
-`gate.complete: true`, `gate.decision: pass` and exit code `0`, plus separately
-required checks. Quick/path feedback, preflight, schema validity, prompt delivery
-and warning triage each provide narrower evidence. Preserve warnings, incomplete
-execution and unknowns. Follow [verification](references/verification.md) for the
-complete decision and initialization procedure.
+Use the existing repository policy and applicable task contract. Preserve
+higher-priority instructions and permissions. Never weaken required checks,
+fabricate approvals, invent a trusted ref or suppress gaps to obtain a pass.
+Review guidance and prompt delivery supply context. Enforcement comes from the
+checks selected and executed under the effective policy.
 
 When reporting `check` or `selfcheck`, preserve `verification.conclusion`,
 `verified_shapes`, `known_limits` and `unverified_assumptions`. A pass concerns
@@ -58,14 +92,6 @@ source and validation results. Read the complete exported Schema and keep
 unsupported obligations explicit. Do not extend the finite DSL from memory or
 describe a review signal as proof of a semantic defect. Existing authorization
 can cover candidate edits; approval and adoption remain separate decisions.
-
-When effective policy declares `agent_obligations`, obtain the current
-`agent-contract` projection with the selected role, task and policy before acting.
-Apply its prompt to the consuming agent and reload after resume, handoff or
-relevant input changes. Read [Agent contracts](references/agent-contracts.md).
-Required gaps block readiness; a ready projection proves neither compliance nor
-host enforcement. Preserve higher-priority instructions and existing permissions.
-Required host controls need an actual supporting host, not an acknowledgement.
 
 ## Runtime and path conventions
 
