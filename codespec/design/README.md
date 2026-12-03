@@ -6,7 +6,7 @@ The [tool facts and assertions design](tool-facts-and-assertions.md) describes h
 returns diagnostics or publishes typed facts for V4 rules, which runtime capabilities it needs,
 and how the offline bridge is distributed. Its [requirements](../requirements/tool-facts-and-assertions.md)
 define TFA-01–TFA-08. The [rule engine and agent-built tool review](rule-engine-and-tool-builders.md)
-records the fixture outcomes and the open producer-side validation gap for clone pairs.
+records the fixture outcomes and the clone-pair validation behavior before the TFA-02 fix.
 
 [Policy validation](../../docs/en/02-reference/04-policy-task-and-signed-evidence.md) specifies the immutable
 archive, protected operator inputs, shared snapshots, execution permits and
