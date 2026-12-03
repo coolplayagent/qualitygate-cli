@@ -26,13 +26,14 @@ correspondence only; use `test_effectiveness` separately for behavioral evidence
 [The complete candidate](examples/operators-v3.yaml) is source-bound to the
 section above and is validated by the integration suite. It is not enabled by
 default. Copy this convention into your own policy only when it is appropriate,
-obtain your own source binding, validate, generate and review before adoption:
+obtain your own source binding, then validate the draft from the
+[Skill workspace](operations.md#skill-workspace), generate and review before adoption:
 
 ```bash
 qualitygate schema operator-rule-v3
-qualitygate rules source --document AGENTS.md --section "File correspondence" --format json
-qualitygate rules validate candidate.yaml --format json
-qualitygate rules generate --input candidate.yaml --format json
+qualitygate --root "$REPOSITORY_ROOT" rules source --document AGENTS.md --section "File correspondence" --format json
+qualitygate --root "$REPOSITORY_ROOT" rules validate "$QUALITYGATE_WORK_REL/candidate.yaml" --format json
+qualitygate --root "$REPOSITORY_ROOT" rules generate --input "$QUALITYGATE_WORK_REL/candidate.yaml" --format json
 ```
 
 Replace the example's `source` with the exact returned object; generation does

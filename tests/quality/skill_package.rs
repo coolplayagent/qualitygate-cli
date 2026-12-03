@@ -270,7 +270,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         );
     }
     for expected in [
-        "rules validate candidate.yaml",
+        r#"rules validate "$QUALITYGATE_WORK_REL/candidate.yaml""#,
         "rules generate --input",
         "rules schema --format json",
         "rules source --document AGENTS.md",

@@ -161,7 +161,12 @@ fn schema_export_and_generation_use_the_shipped_contract_without_enabling() {
         serde_json::from_str::<Value>(rule_schema::SCHEMA).unwrap()
     );
     let rule = candidate(root, "rust-test-names", &["rust"]);
-    save(root, "candidate.yaml", &rule);
+    let draft = ".ai/qualitygate/run-123/candidate.yaml";
+    save(root, draft, &rule);
+    report(
+        &cli(root, &["rules", "validate", draft, "--format", "json"]),
+        0,
+    );
     let source = report(
         &cli(
             root,
@@ -182,14 +187,7 @@ fn schema_export_and_generation_use_the_shipped_contract_without_enabling() {
     let generated = report(
         &cli(
             root,
-            &[
-                "rules",
-                "generate",
-                "--input",
-                "candidate.yaml",
-                "--format",
-                "json",
-            ],
+            &["rules", "generate", "--input", draft, "--format", "json"],
         ),
         0,
     );
@@ -206,14 +204,7 @@ fn schema_export_and_generation_use_the_shipped_contract_without_enabling() {
     report(
         &cli(
             root,
-            &[
-                "rules",
-                "generate",
-                "--input",
-                "candidate.yaml",
-                "--format",
-                "json",
-            ],
+            &["rules", "generate", "--input", draft, "--format", "json"],
         ),
         2,
     );
@@ -228,7 +219,7 @@ fn schema_export_and_generation_use_the_shipped_contract_without_enabling() {
     .unwrap();
     let invalid = report(&cli(root, &["rules", "validate", "--format", "json"]), 1);
     assert_eq!(invalid["files"][0]["issues"][0]["stage"], "source");
-    assert!(rule_authoring::generate(root, "candidate.yaml").is_err());
+    assert!(rule_authoring::generate(root, draft).is_err());
     fs::remove_file(root.join("AGENTS.md")).unwrap();
     let missing = report(&cli(root, &["rules", "validate", "--format", "json"]), 2);
     assert_eq!(missing["complete"], false);

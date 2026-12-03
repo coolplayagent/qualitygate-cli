@@ -133,13 +133,13 @@ does not silently disappear.
    missing provenance to obtain a pass.
 
 5. Generate a YAML or JSON candidate using the schema's required fields,
-   enums and conditional constraints. Keep the temporary candidate outside
-   `qualitygate/rules`, inside the repository's authorized scratch location.
-   Validate it before publication:
+   enums and conditional constraints. Write the draft to
+   `$QUALITYGATE_WORK/candidate.yaml` in the [run directory](operations.md#skill-workspace).
+   Pass its repository-relative path to the CLI for validation and generation:
 
    ```bash
-   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" rules validate candidate.yaml --format json
-   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" rules generate --input candidate.yaml --format json
+   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" rules validate "$QUALITYGATE_WORK_REL/candidate.yaml" --format json
+   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" rules generate --input "$QUALITYGATE_WORK_REL/candidate.yaml" --format json
    "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" rules validate --format json
    ```
 

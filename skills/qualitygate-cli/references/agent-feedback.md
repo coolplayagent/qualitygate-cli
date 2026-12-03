@@ -8,7 +8,7 @@ For an authorized check, preserve the caller's task, snapshot and policy:
 
 ```bash
 "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree \
-  --profile full --feedback
+  --profile full --feedback --output-dir "$QUALITYGATE_WORK"
 ```
 
 Include `--base`, `--policy-ref` and `--task` when selected for the check.

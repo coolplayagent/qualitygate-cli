@@ -200,6 +200,70 @@ mod native {
     }
 
     #[test]
+    fn skill_workspace_keeps_independent_runs_under_the_target_and_out_of_git_inputs() {
+        let install = Install::new();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(&install.repo)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        };
+        git(&["init", "-q"]);
+        let inputs = git(&["ls-files", "--others", "--exclude-standard", "-z"]);
+        let allocate = || {
+            #[cfg(target_os = "linux")]
+            let mut command = {
+                let setup = snippet("operations", "## Skill workspace", "bash");
+                let mut command = Command::new("bash");
+                command.args(["-c", &format!("{setup}\nprintf '%s' \"$QUALITYGATE_HOME\"")]);
+                command
+            };
+            #[cfg(windows)]
+            let mut command = {
+                let setup = snippet("operations", "## Skill workspace", "powershell");
+                let mut command = Command::new("pwsh");
+                command.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &format!("{setup}\n[Console]::Write($env:QUALITYGATE_HOME)"),
+                ]);
+                command
+            };
+            let output = command
+                .current_dir(&install.path_bin)
+                .env("REPOSITORY_ROOT", &install.repo)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let run = PathBuf::from(String::from_utf8(output.stdout).unwrap());
+            assert_eq!(run.parent().unwrap(), install.repo.join(".ai/qualitygate"));
+            std::fs::write(run.join("report.json"), "evidence").unwrap();
+            run
+        };
+        let first = allocate();
+        let second = allocate();
+        assert_ne!(first, second);
+        assert!(first.join("report.json").is_file());
+        assert_eq!(
+            git(&["ls-files", "--others", "--exclude-standard", "-z"]),
+            inputs
+        );
+        assert!(!install.path_bin.join(".ai").exists());
+        assert!(!install.skill.join(".ai").exists());
+
+        let tracked = ".ai/qualitygate/retained.md";
+        std::fs::write(install.repo.join(tracked), "Project-owned record").unwrap();
+        git(&["add", "-f", "--", tracked]);
+        let files = crate::files(&install.repo);
+        assert!(files.contains(&install.repo.join(tracked)));
+        assert!(!files.contains(&first.join("report.json")));
+    }
+
+    #[test]
     fn skill_runtime_only_needs_no_repository_or_configuration_and_never_initializes() {
         let install = Install::new();
         std::fs::remove_dir_all(&install.repo).unwrap();

@@ -12,8 +12,10 @@ Protocol 1.1 includes `summary.suppressed` on check and feedback envelopes.
 The full report retains suppressed diagnostics and ledger attribution per rule.
 Protocol 1.0 envelopes retain their original shape and identity.
 
-`qualitygate judgment run --report check.json --policy judgment.yaml
---output-dir judgments --format json` optionally sends one warning to an
+Save the full check JSON as `$QUALITYGATE_WORK/check.json` in the
+[run directory](operations.md#skill-workspace) when preparing a judgment.
+`qualitygate judgment run --report "$QUALITYGATE_WORK/check.json" --policy judgment.yaml
+--output-dir "$QUALITYGATE_WORK/judgments" --format json` optionally sends one warning to an
 external provider. The strict version 1 policy declares fixed `argv`,
 `version_argv`, input paths, a versioned question, timeout, `shadow` or
 `advisory` mode, and optional calibration. Use `qualitygate judgment
@@ -27,7 +29,7 @@ successful abstention remains separate from an execution gap. The original
 repository gate and findings are retained in both modes.
 
 The run directory retains request, raw response, stderr, policy, report and
-decision with digests. `qualitygate judgment pilot --runs judgments --labels
+decision with digests. `qualitygate judgment pilot --runs "$QUALITYGATE_WORK/judgments" --labels
 labels.json --audit-seed <at-least-16-byte-seed> --format json` compares retained
 runs with independently declared labels in a later time cohort. It reports
 calibration metrics, risk coverage, review count, slices and a seeded audit
