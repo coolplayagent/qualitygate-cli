@@ -13,7 +13,9 @@ required. Runtime compatibility gaps remain distinct from fixture mismatches.
 "$QUALITYGATE_BIN" selfcheck --fixture stress --rule import-boundary --format json
 ```
 
-No repository or candidate policy is needed. Inputs and independent goldens
+For a project task, retain the requested selfcheck JSON in its
+[Skill workspace](operations.md#skill-workspace). A standalone installation
+selfcheck can report to stdout. No repository or candidate policy is needed. Inputs and independent goldens
 are compiled into the binary; rules come from the installed Skill assets.
 Native cases use Git and fixed child behaviors of the running CLI inside
 temporary directories. No candidate project commands or networked producers

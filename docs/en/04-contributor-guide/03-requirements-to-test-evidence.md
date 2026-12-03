@@ -79,7 +79,7 @@ checks and nightly Miri/ASan results are recorded separately.
 
 ## Skill guidance and design review
 
-[SKILL-GUIDANCE-01–06](../../../codespec/requirements/skill-guidance.md) separate
+[SKILL-GUIDANCE-01–07](../../../codespec/requirements/skill-guidance.md) separate
 instruction routing, deterministic rule evidence and contextual principle review.
 The [research record](../../../knowledge/best-practices/engineering-standards/guides/skill-contracts.md)
 maps the original gaps to four cards and their executable limits.
@@ -90,6 +90,7 @@ maps the original gaps to four cards and their executable limits.
 | Runtime-only and explicit selection | `tests/quality/skill_startup.rs` executes packaged examples with the real CLI: no repository/configuration for runtime-only mode, separate configuration inspection, preserved explicit executable/assets, failure distinctions and platform selection. Native platform evidence remains separate. |
 | Four source-bound design cards | `tests/review_pack.rs` consumes the original public pack and design pack through exported schema/source bindings, optional unadopted defaults, fixture adoption, selected roles, stale inputs and relocation. It proves instruction handling, not semantic design quality. |
 | Init and final evidence invariants | `tests/init.rs` covers custom configuration, selected policy refs, index/commit availability and malformed inputs; `tests/feedback.rs` preserves full-report scope, snapshot/policy binding, pending acceptance and incomplete execution through repair feedback. |
+| Skill workspace | `tests/quality/skill_startup.rs` exercises packaged setup and isolated runs in a target path containing spaces. `tests/rule_authoring.rs` verifies that a draft in the workspace generates the project rule at its contracted path. |
 | Principle coverage and agent behavior | Independent forward testing uses requested and adjacent tasks, retaining prompt, Skill revision/runtime/model, action trace, raw artifacts and outcome. This evidence is recorded separately; package/schema success is not a behavioral result. |
 
 The four samples are optional, unadopted, instruction-only obligations. Neither

@@ -1,3 +1,4 @@
 target
 .qualitygate
 .coverage
+.ai/qualitygate

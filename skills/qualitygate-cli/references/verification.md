@@ -109,15 +109,13 @@ when declared tool execution is authorized. MR doctor is not supported;
 retain that preflight gap for an MR check rather than substituting a worktree
 doctor as evidence for the MR. A request only for doctor ends at its result.
 
-With `doctor.summary.v1`, prefer `--summary --format json`. The bounded summary
-identifies the full JSON report by `report.path`, SHA-256 and byte count. Read
-that report for diagnostics and next-step argv; retain it through diagnosis.
-`details_truncated` concerns the summary, not evidence loss from the saved
-report. Exit `2`, including `report.write_failed`, remains blocked/incomplete.
-Repair prerequisites within scope. A preflight pass is not delivery acceptance.
+For Skill preflight, write the full JSON directly into the
+[run directory](operations.md#skill-workspace). Inspect its diagnostics and
+next-step argv, and preserve the exit status. Exit 2 means incomplete.
+A preflight pass applies to the requested prerequisites.
 
 ```bash
-"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" doctor --worktree --profile full --summary --format json
+"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" doctor --worktree --profile full --format json > "$QUALITYGATE_WORK/doctor.json"
 ```
 
 ## Final check and repair feedback
@@ -125,10 +123,10 @@ Repair prerequisites within scope. A preflight pass is not delivery acceptance.
 Use `--profile quick` or `--path` while editing. After the last change to checked
 inputs, run an unfiltered `check --profile full` on the final selected snapshot.
 Add required task, policy, trust, evidence and budget options consistently;
-preserve an explicit `--output-dir` when durable evidence was requested.
+use the run directory for check evidence unless the caller specified a destination.
 
 ```bash
-"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --format json
+"$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --output-dir "$QUALITYGATE_WORK" --format json
 ```
 
 Ensure all build, tests and analysis required by the repository run, whether

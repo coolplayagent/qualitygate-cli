@@ -9,6 +9,55 @@ For the check's configuration and repair evidence, read
 required paths, and [diagnostic ratchets](diagnostic-ratchets.md) when preventing
 analyzer debt growth. Both use the snapshot and policy boundaries below.
 
+## Skill workspace
+
+Start with the absolute target `REPOSITORY_ROOT` of the existing project. Create a
+fresh directory for each task, keep the two paths across shell calls, and use
+a distinct filename for each saved attempt. The per-run `.gitignore` keeps
+new evidence out of subsequent Git worktree snapshots. Existing tracked
+project inputs retain their normal visibility.
+
+Bash (including WSL and Git Bash):
+
+```bash
+: "${REPOSITORY_ROOT:?Set the absolute target repository root}"
+qualitygate_base="$REPOSITORY_ROOT/.ai/qualitygate"
+test -d "$REPOSITORY_ROOT" && ! test -L "$REPOSITORY_ROOT/.ai" && ! test -L "$qualitygate_base" || exit 2
+mkdir -p -- "$qualitygate_base" || exit 2
+QUALITYGATE_WORK=$(mktemp -d "$qualitygate_base/run-XXXXXXXX") || exit 2
+printf '*\n' > "$QUALITYGATE_WORK/.gitignore" || exit 2
+QUALITYGATE_WORK_REL=".ai/qualitygate/${QUALITYGATE_WORK##*/}"
+export QUALITYGATE_HOME="$QUALITYGATE_WORK"
+```
+
+PowerShell:
+
+```powershell
+if (-not [IO.Directory]::Exists($env:REPOSITORY_ROOT)) { throw 'Set the target repository root' }
+$qualitygateParent = Join-Path $env:REPOSITORY_ROOT '.ai'
+$qualitygateBase = Join-Path $qualitygateParent 'qualitygate'
+foreach ($directory in @($qualitygateParent, $qualitygateBase)) {
+  $item = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
+  if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Linked workspace directory: $directory"
+  }
+}
+$runName = 'run-' + [guid]::NewGuid().ToString('N')
+$QUALITYGATE_WORK_REL = ".ai/qualitygate/$runName"
+$QUALITYGATE_WORK = Join-Path $qualitygateBase $runName
+New-Item -ItemType Directory -Path $QUALITYGATE_WORK -ErrorAction Stop | Out-Null
+Set-Content -LiteralPath (Join-Path $QUALITYGATE_WORK '.gitignore') -Value '*' -Encoding ascii -ErrorAction Stop
+$env:QUALITYGATE_HOME = $QUALITYGATE_WORK
+```
+
+Use the absolute `QUALITYGATE_WORK` for shell redirections and `check --output-dir`.
+The session's `QUALITYGATE_HOME` also routes default check evidence on replays.
+Use `QUALITYGATE_WORK_REL` for CLI inputs that require repository-relative
+paths, including rule candidates. In Git Bash, convert absolute paths passed
+to the native executable with `cygpath -m` as in [startup](runtime-startup.md).
+Keep caller-selected final outputs and CLI-required external evidence at their
+specified locations.
+
 ## Snapshot and policy selection
 
 Choose exactly the selector the user requested:
@@ -139,9 +188,8 @@ a candidate does not establish team adoption or release a change.
 
 `qualitygate check` materializes a selected Git snapshot and may run configured
 project tools. Before running it, report the repository root, selector, profile,
-task, policy reference, and whether it can access networked tools. Preserve an
-explicit `--output-dir` when the user needs durable evidence; otherwise allow
-the CLI's bounded default evidence location.
+task, policy reference, and whether it can access networked tools. Use the [Skill workspace](#skill-workspace) for check evidence.
+Honor an explicitly requested output destination.
 
 ## Tasks, trust, and manual evidence
 

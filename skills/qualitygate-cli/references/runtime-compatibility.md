@@ -70,7 +70,8 @@ verification. Names must exist and have nonempty values; never print values.
 Formal check enforces the declarations too.
 
 For a runtime advertising `doctor.summary.v1`, `--summary --format json` avoids
-terminal truncation. Apply it to the requested doctor invocation.
+terminal truncation. For Skill-managed files, capture the full JSON directly as
+shown in [verification](verification.md#preflight-the-intended-snapshot).
 
 Default table/Markdown output also uses this summary. The
 [summary schema](schemas/doctor-summary.schema.json) is separate from the full
@@ -83,9 +84,12 @@ and `details_truncated` signals omitted summary detail. The saved report retains
 the existing full protocol, including its own inventory detail limits.
 Exit 2 still means blocked/incomplete. A failed write or the 16 MiB report limit
 returns `report.write_failed` and `report: null`, never a successful receipt.
-Delete the private temporary directory when finished; it survives CLI exit and
-is not governed by `QUALITYGATE_HOME`. No repository output files are created.
-Older runtimes retain `--format json`; redirect stdout to a temporary file and
+If the caller needs this summary during a project task, set the doctor process's
+temporary directory to the [Skill workspace](operations.md#skill-workspace)
+(`TMPDIR` on Unix, `TMP` and `TEMP` on Windows) so the retained report lands
+there. Otherwise use the full JSON redirection above. `QUALITYGATE_HOME`
+controls check evidence and has no effect on the doctor's temporary directory.
+Older runtimes retain `--format json`; redirect stdout into the Skill run directory and
 capture the CLI exit status before parsing it. Do not pass an unsupported flag.
 
 Choose a schema using the report's `schema_version`. A policy without an

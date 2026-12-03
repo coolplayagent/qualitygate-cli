@@ -15,9 +15,35 @@ mod skill_package;
 #[path = "quality/skill_startup.rs"]
 mod skill_startup;
 
+// Local runs can contain binaries, fixture repositories and long logs. Tracked
+// files under the reserved directory still belong to the authored inventory.
+fn tracked_workspace_files(root: &Path) -> Vec<PathBuf> {
+    let listed = std::process::Command::new("git")
+        .current_dir(root)
+        .args(["ls-files", "--cached", "-z", "--", ".ai/qualitygate/"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let mut files = Vec::new();
+    for name in listed
+        .stdout
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+    {
+        let relative = Path::new(std::str::from_utf8(name).unwrap());
+        let path = qualitygate::paths::confined(root, relative).unwrap();
+        if path.try_exists().unwrap() {
+            assert!(path.is_file(), "{}", path.display());
+            files.push(path);
+        }
+    }
+    files
+}
+
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut entries = Vec::new();
     let mut pending = vec![root.to_path_buf()];
+    let skill_workspace = root.join(".ai/qualitygate");
     let mut visited = 0;
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(directory).unwrap() {
@@ -37,7 +63,14 @@ fn files(root: &Path) -> Vec<PathBuf> {
                 entry.path().display()
             );
             if entry.file_type().unwrap().is_dir() {
-                pending.push(entry.path());
+                if entry.path() == skill_workspace && root.join(".git").exists() {
+                    let tracked = tracked_workspace_files(root);
+                    visited += tracked.len();
+                    assert!(visited <= 20_000, "Authored file inventory exceeds budget");
+                    entries.extend(tracked);
+                } else {
+                    pending.push(entry.path());
+                }
             } else {
                 entries.push(entry.path());
             }

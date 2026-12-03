@@ -13,6 +13,17 @@ Use this Skill to select the appropriate evidence and workflow; use the matching
 planning and checks. An agent's interpretation never replaces a CLI result.
 Preserve the user's scope, selected runtime and existing authorization.
 
+## Skill workspace
+
+Save intermediate files under `.ai/qualitygate/` in the **target repository**.
+When a task first needs files, create a fresh run directory using the
+[workspace setup](references/operations.md#skill-workspace). Reuse it for
+draft rules, schema exports, source bindings, review notes, check and doctor
+reports, feedback, logs and selfcheck results. Read-only queries can use stdout.
+Read project sources and installed assets in place. Write requested deliverables
+to their agreed destinations. Policy history, published rules and external
+trust, host and delivery artifacts follow their respective CLI contracts.
+
 ## Choose the task before running commands
 
 | Task | Read when applicable | Boundary |
@@ -78,7 +89,7 @@ the handoff and require each coding agent to apply the workflow to its changes.
    the full selected delivery.
 
    ```bash
-   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --format json
+   "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --output-dir "$QUALITYGATE_WORK" --format json
    ```
 2. Inspect rule IDs, locations and evidence. On exit `1`, repair blocking
    violations within scope using the report or `check --feedback`. On exit

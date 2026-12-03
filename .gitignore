@@ -4,6 +4,7 @@
 /bazel-testlogs
 /bazel-qualitygate-cli
 /.qualitygate/
+/.ai/qualitygate/
 /.coverage/
 *.profraw
 *.profdata
