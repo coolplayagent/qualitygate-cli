@@ -8,7 +8,7 @@ load(
 )
 
 _CARGO_ROOT_PACKAGE = ""
-_CARGO_PACKAGE_VERSION = "1.7.2"
+_CARGO_PACKAGE_VERSION = "1.7.3"
 
 def aliases(
         normal = False,
