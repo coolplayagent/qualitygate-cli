@@ -203,3 +203,46 @@ async fn public_projection_binds_selected_repository_and_rejects_partial_scope()
     assert_eq!(first.contract_digest, second.contract_digest);
     assert_ne!(first.prompt_digest, second.prompt_digest);
 }
+
+#[test]
+fn task_prompt_identifies_command_and_manual_acceptance_from_the_plan() {
+    let snapshot = test_support::snapshot(std::path::Path::new("/unit"));
+    let mut policy = loaded(vec![]);
+    for (id, description, check) in [
+        (
+            "behavior",
+            "Show the version",
+            serde_json::json!({"id":"version","argv":["git","--version"],"cwd":"app"}),
+        ),
+        (
+            "approval",
+            "Reviewer accepts the result",
+            serde_json::json!({"id":"review","kind":"manual","evidence_file":"review.json"}),
+        ),
+    ] {
+        policy
+            .plan
+            .acceptance
+            .insert(id.into(), check["id"].as_str().unwrap().into());
+        policy
+            .plan
+            .acceptance_descriptions
+            .insert(id.into(), description.into());
+        policy
+            .plan
+            .commands
+            .push(serde_json::from_value(check).unwrap());
+    }
+    let projection = build(&snapshot, policy, "implementer".into(), vec![]).unwrap();
+    let items: Vec<serde_json::Value> =
+        serde_json::from_str(projection.prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["kind"], "manual");
+    assert_eq!(items[0]["evidence_file"], "review.json");
+    assert_eq!(items[0]["argv"], serde_json::json!([]));
+    assert_eq!(items[1]["id"], "behavior");
+    assert_eq!(items[1]["description"], "Show the version");
+    assert_eq!(items[1]["check_id"], "version");
+    assert_eq!(items[1]["cwd"], "app");
+    assert_eq!(items[1]["argv"], serde_json::json!(["git", "--version"]));
+}

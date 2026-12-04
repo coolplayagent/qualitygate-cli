@@ -1,0 +1,12 @@
+schema_version: 1
+requires: {min_cli_version: 1.7.3}
+custom_rules: team-rules
+rules: {two-lines: {}}
+source_reviews:
+  two-lines:
+    id: fixture-review
+    reviewer: fixture-team
+    reference: regression-fixture
+    resolution: initial_mapping
+    rationale: The fixture rule enforces the two-line limit in the selected source.
+    binding_digest: sha256:a3a5b59d6dab5b253de94a1993c9d84f47578dc925e97c6fa62f3ee6b733d969

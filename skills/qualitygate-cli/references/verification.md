@@ -157,3 +157,25 @@ than evidence for new bytes. Missing runtime, policy, project tools or required
 task evidence leaves the code task verification-blocked. State what did run and
 what remains unknown. A prompt review, schema-valid candidate or manual
 acknowledgement does not repair a missing check or authorize policy adoption.
+
+## GitHub delivery
+
+For a submitted PR, record its current head with
+`gh pr view <pr> --json headRefOid`. Watch the repository's required PR checks
+with `gh pr checks <pr> --watch`. Verify the expected checks appeared and
+succeeded, and re-read the head before merging. Restart verification if it moved.
+
+Before releasing a merged commit, obtain its full SHA from the merged PR's
+`mergeCommit.oid`. For each required push workflow, query the destination branch,
+event and exact SHA. For example, this repository expects both `pr-checks.yml`
+and `bazel.yml` on main:
+
+```bash
+gh run list --workflow pr-checks.yml --branch main --event push --commit "$sha" --json databaseId,headSha,status,conclusion
+gh run list --workflow bazel.yml --branch main --event push --commit "$sha" --json databaseId,headSha,status,conclusion
+gh run watch "$run_id" --exit-status
+```
+
+A missing or pending run leaves verification open. Inspect failed, cancelled or
+skipped required checks before release. Record the successful run URLs and tag
+the verified SHA.

@@ -1,0 +1,12 @@
+schema_version: 1
+task_id: qualitygate-documentation
+acceptance:
+  - id: documentation-behavior
+    description: Repository Markdown links resolve and the documented CLI examples match the supported commands.
+    verification:
+      check_id: task-documentation
+      argv: [cargo, test, --locked, --all-features, --test, quality, documentation]
+      timeout_seconds: 300
+      tools:
+        - {id: cargo, argv: [cargo, --version]}
+        - {id: rustc, argv: [rustc, --version]}

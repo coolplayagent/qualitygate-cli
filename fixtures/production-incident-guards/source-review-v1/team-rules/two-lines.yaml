@@ -1,0 +1,28 @@
+schema_version: 1
+id: two-lines
+version: 1
+source:
+  document: AGENTS.md
+  section: Team rules
+  content_hash: sha256:d09e9a36d3ab64576d4b49156d4868d8e6387d62cacc09c4d93fbe4613975efc
+language: []
+required: true
+severity: error
+applies_to:
+  paths:
+  - '*.txt'
+  provenance_scope: null
+requires_capabilities:
+- files
+binding: null
+when:
+  entity: file
+  change: all
+then:
+  require_marker: false
+  require_dependency: null
+  name_pattern: null
+  forbid_pattern: null
+  max_count: null
+  max_lines: 2
+fix: Keep each changed text file at most two lines long.

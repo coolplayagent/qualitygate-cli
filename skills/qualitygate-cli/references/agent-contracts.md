@@ -22,6 +22,10 @@ with no explicit base, policy ref or task.
 Add `--base`, `--policy-ref` and `--task` when those inputs were selected.
 Use the same selected base, policy and task as verification. Omit only inputs
 that were not selected. `--staged` and `--diff <base>..<head>` are also supported.
+From v1.7.4, a selected task adds its acceptance descriptions, check IDs, command
+arguments, working directories and manual evidence paths to the prompt. These
+are plan data. A command may declare prerequisite checks or an expected nonzero
+exit code. Use the full check for the final verdict.
 Projection is read-only and runs no formal checks or producer commands.
 
 With `rules.builtin-specs.v1`, the prompt includes the developer spec, rule ID,

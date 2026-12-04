@@ -8,6 +8,8 @@
 
 ## 初始化与查看
 
+在任意目录执行 `qualitygate version`，输出与 `--version` 相同。脚本可通过 `qualitygate version --format json` 读取 `version` 字段。
+
 ```bash
 qualitygate init --format json
 qualitygate config --show --format json

@@ -44,6 +44,9 @@ mod tests {
     async fn process_boundary_distinguishes_help_parser_failure_success_and_execution_gap() {
         for (args, expected) in [
             (vec!["qualitygate", "--help"], 0),
+            (vec!["qualitygate", "version"], 0),
+            (vec!["qualitygate", "version", "--format", "json"], 0),
+            (vec!["qualitygate", "version", "--envelope"], 2),
             (vec!["qualitygate", "unknown-command"], 2),
             (
                 vec!["qualitygate", "--format", "sarif", "--envelope", "check"],

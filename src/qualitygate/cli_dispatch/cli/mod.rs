@@ -5,7 +5,7 @@ mod tests;
 
 use crate::{application, config, domain::Severity};
 use anyhow::{Result, bail};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use std::{future::Future, path::PathBuf, pin::Pin};
 
 type CommandFuture = Pin<Box<dyn Future<Output = Result<(String, u8)>> + Send>>;
@@ -41,6 +41,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Print the installed CLI version.
+    Version,
     /// Offline runtime identity, supported protocols, capabilities and resource limits.
     Capabilities,
     /// Inspect snapshot and command prerequisites without running formal checks.
@@ -393,6 +395,17 @@ impl Cli {
     }
 
     async fn run_other(self) -> Result<(String, u8)> {
+        if let Command::Version = self.command {
+            if self.envelope {
+                bail!("version does not produce a decision envelope");
+            }
+            let output = if self.format == Format::Json {
+                serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }).to_string()
+            } else {
+                Self::command().render_version().trim_end().to_owned()
+            };
+            return Ok((output, 0));
+        }
         if matches!(self.command, Command::Capabilities) && self.envelope {
             bail!("Preflight uses its own protocol and does not produce a decision envelope");
         }
@@ -501,7 +514,7 @@ impl Cli {
         }
         let root = application::repository_root::resolve(self.root).await?;
         match self.command {
-            Command::Capabilities | Command::Doctor(_) => {
+            Command::Version | Command::Capabilities | Command::Doctor(_) => {
                 unreachable!("preflight handled before repository discovery")
             }
             Command::Schema { .. } => unreachable!("schema export does not require a repository"),

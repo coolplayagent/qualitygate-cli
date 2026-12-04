@@ -8,14 +8,58 @@ use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 
 pub fn binding(id: &str, entry: &Entry, setting: &RuleSetting) -> Result<Option<String>> {
+    review_binding(id, entry, setting, None)
+}
+
+// The v1 digest included the CLI release. Only accept a historical digest if
+// the exact same reviewed subject reproduces it under a published v1 salt.
+const V1_RELEASES: &[&str] = &[
+    "1.7.3", "1.7.2", "1.7.1", "1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "1.1.0",
+    "1.0.2", "1.0.1", "1.0.0", "0.5.9", "0.5.8", "0.5.7", "0.5.6", "0.5.5", "0.5.4", "0.5.3",
+    "0.5.2", "0.5.1", "0.5.0", "0.4.0", "0.3.0",
+];
+
+fn review_binding(
+    id: &str,
+    entry: &Entry,
+    setting: &RuleSetting,
+    recorded: Option<&str>,
+) -> Result<Option<String>> {
     if setting.source.is_none() && entry.custom.is_none() {
         return Ok(None);
     }
-    let bytes = serde_json::to_vec(&serde_json::json!({
-        "binding_version":1,"engine_version":env!("CARGO_PKG_VERSION"),
-        "id":id,"definition":entry,"configuration":setting,
-    }))?;
-    Ok(Some(crate::domain::digest::sha256(&bytes)))
+    let mut subject = serde_json::json!({
+        "binding_version":2, "id":id, "definition":entry, "configuration":setting,
+    });
+    subject.sort_all_objects();
+    let current = crate::domain::digest::sha256(&serde_json::to_vec(&subject)?);
+    if let Some(previous) = recorded
+        && previous != current
+    {
+        // Preserve the historical field order for builds using preserve_order.
+        let mut legacy = serde_json::json!({
+            "binding_version":1, "engine_version":"", "id":id, "definition":entry, "configuration":setting,
+        });
+        let mut sorted = legacy.clone();
+        sorted.sort_all_objects();
+        let has_other_order = serde_json::to_vec(&sorted)? != serde_json::to_vec(&legacy)?;
+        if matches_v1_release(&mut sorted, previous)?
+            || (has_other_order && matches_v1_release(&mut legacy, previous)?)
+        {
+            return Ok(Some(previous.to_owned()));
+        }
+    }
+    Ok(Some(current))
+}
+
+fn matches_v1_release(subject: &mut serde_json::Value, recorded: &str) -> Result<bool> {
+    for release in V1_RELEASES {
+        subject["engine_version"] = (*release).into();
+        if crate::domain::digest::sha256(&serde_json::to_vec(subject)?) == recorded {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn evidence(
@@ -28,10 +72,16 @@ pub fn evidence(
             .entries
             .get(id)
             .with_context(|| format!("Unknown rule in source review: {id}"))?;
-        if let Some(digest) = binding(id, entry, setting)? {
+        let record = config.source_reviews.get(id);
+        if let Some(digest) = review_binding(
+            id,
+            entry,
+            setting,
+            record.map(|r| r.binding_digest.as_str()),
+        )? {
             result.insert(
                 id.clone(),
-                SourceReviewEvidence::new(digest, config.source_reviews.get(id).cloned()),
+                SourceReviewEvidence::new(digest, record.cloned()),
             );
         }
     }
@@ -81,6 +131,21 @@ mod tests {
         config.source_reviews.insert("line-ending".into(), record);
         assert_eq!(
             evidence(&config, &catalog).unwrap()["line-ending"].status,
+            crate::domain::ReviewStatus::Bound
+        );
+        let old_subject = serde_json::json!({
+            "binding_version": 1, "engine_version": "1.7.2", "id": "line-ending",
+            "definition": catalog.entries["line-ending"], "configuration": config.rules["line-ending"],
+        });
+        let old_digest = crate::domain::digest::sha256(&serde_json::to_vec(&old_subject).unwrap());
+        let mut legacy = config.clone();
+        legacy
+            .source_reviews
+            .get_mut("line-ending")
+            .unwrap()
+            .binding_digest = old_digest;
+        assert_eq!(
+            evidence(&legacy, &catalog).unwrap()["line-ending"].status,
             crate::domain::ReviewStatus::Bound
         );
         for key in ["required", "enabled", "severity", "depends_on", "source"] {
