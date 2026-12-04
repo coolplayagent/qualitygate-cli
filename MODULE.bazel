@@ -16,6 +16,12 @@ use_repo(rust, "rust_toolchains")
 register_toolchains("@rust_toolchains//:all")
 
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# Match Cargo's SHA-256 optimization for repeated snapshot and executable hashing.
+crate.annotation(
+    crate = "sha2",
+    version = "0.10.9",
+    rustc_flags = ["-Copt-level=3"],
+)
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",
