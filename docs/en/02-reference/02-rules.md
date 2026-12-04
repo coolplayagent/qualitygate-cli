@@ -2,6 +2,8 @@
 
 [简体中文](../../zh/02-reference/02-rules.md) · [Volume index](README.md)
 
+Upgrading the Skill keeps existing supported rule schemas and revisions. Source reviews stay bound to unchanged rule definitions, sources and effective settings across CLI releases. Signed active policies retain their evaluator identity check.
+
 ## Rule sources and categories
 
 Rules come from version-matched Skill assets, repository packages under

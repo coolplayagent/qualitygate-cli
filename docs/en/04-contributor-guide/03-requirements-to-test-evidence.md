@@ -79,7 +79,7 @@ checks and nightly Miri/ASan results are recorded separately.
 
 ## Skill guidance and design review
 
-[SKILL-GUIDANCE-01–08](../../../codespec/requirements/skill-guidance.md) separate
+[SKILL-GUIDANCE-01–09](../../../codespec/requirements/skill-guidance.md) separate
 instruction routing, deterministic rule evidence and contextual principle review.
 The [research record](../../../knowledge/best-practices/engineering-standards/guides/skill-contracts.md)
 maps the original gaps to four cards and their executable limits.
@@ -93,6 +93,7 @@ maps the original gaps to four cards and their executable limits.
 | Skill workspace | `tests/quality/skill_startup.rs` exercises packaged setup and isolated runs in a target path containing spaces. `tests/rule_authoring.rs` verifies that a draft in the workspace generates the project rule at its contracted path. |
 | Principle coverage and agent behavior | Independent forward testing uses requested and adjacent tasks, retaining prompt, Skill revision/runtime/model, action trace, raw artifacts and outcome. This evidence is recorded separately; package/schema success is not a behavioral result. |
 | Development evidence | [Repository documentation task](../../../qualitygate/tasks/documentation.yaml) selects the actual documentation tests. `tests/agent_contracts.rs` exercises task injection. Run `cargo test --locked --all-features --test coverage coverage_thresholds_use_exact_counts_before_rounding_percentages -- --exact` for IG-12 and its adjacent control. For delivery, record PR Checks and Bazel results for the release SHA. |
+| Rule compatibility on upgrade | `tests/custom_rules.rs::upgraded_cli_keeps_the_reviewed_v1_project_rule_without_migration` loads the v1.7.3 fixture in its existing rule directory, checks passing and violating inputs, verifies the project files are unchanged and rejects a changed rule with the old review. |
 
 The four samples are optional, unadopted, instruction-only obligations. Neither
 their projection nor a review's conclusion changes the deterministic gate.

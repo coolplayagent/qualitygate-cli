@@ -68,7 +68,7 @@ Issue #100 由 `tests/rule_management.rs` 中的
 
 ## Skill 指引与设计评审
 
-[SKILL-GUIDANCE-01–08](../../../codespec/requirements/skill-guidance.md) 区分指令路由、
+[SKILL-GUIDANCE-01–09](../../../codespec/requirements/skill-guidance.md) 区分指令路由、
 确定性规则证据与需要上下文的原则评审。[研究记录](../../../knowledge/best-practices/engineering-standards/guides/skill-contracts.md)
 将原有缺口映射到四张卡片及其可执行边界。
 
@@ -81,6 +81,7 @@ Issue #100 由 `tests/rule_management.rs` 中的
 | Skill 工作目录 | `tests/quality/skill_startup.rs` 在含空格的目标路径执行随包示例，核对各次运行的证据隔离。`tests/rule_authoring.rs` 验证工作目录里的草稿能生成到约定的项目规则路径。 |
 | 原则覆盖与 Agent 行为 | 独立前向测试使用目标任务及相邻任务，保留提示、Skill 版本/运行时/模型、动作轨迹、原始产物与结果。此证据单独记录；打包/Schema 成功不等于行为验证成功。 |
 | 开发过程证据 | [本仓库文档任务](../../../qualitygate/tasks/documentation.yaml) 选择实际文档测试。`tests/agent_contracts.rs` 验证任务验收进入提示。IG-12 的边界回归及相邻对照使用 `cargo test --locked --all-features --test coverage coverage_thresholds_use_exact_counts_before_rounding_percentages -- --exact`。发布前记录待发布 SHA 的 PR Checks 和 Bazel 结果。 |
+| 升级后的规则兼容性 | `tests/custom_rules.rs::upgraded_cli_keeps_the_reviewed_v1_project_rule_without_migration` 从项目原目录加载 v1.7.3 夹具，验证通过及违规用例、规则文件内容不变，并在修改规则后判定旧评审失效。 |
 
 四条示例义务默认可选、未采用且仅传递指令，其投影或评审结论均不改变确定性门禁。
 前向测试和最终检查执行后才能记录结果；缺少轨迹仍是未验证。本表是验收证据索引，

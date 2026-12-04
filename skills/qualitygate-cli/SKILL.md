@@ -113,7 +113,10 @@ the handoff and require each coding agent to apply the workflow to its changes.
 
 ## Execution and authority invariants
 
-Use the existing repository policy and applicable task contract. Preserve
+Use the existing repository policy and applicable task contract. When the Skill
+is upgraded, keep the project's selected rule schemas, rule revisions, source
+reviews and minimum CLI version. Adopt a newer rule format only when the
+requested change needs it. Preserve
 higher-priority instructions and permissions. Never weaken required checks,
 fabricate approvals, invent a trusted ref or suppress gaps to obtain a pass.
 Review guidance and prompt delivery supply context. Enforcement comes from the

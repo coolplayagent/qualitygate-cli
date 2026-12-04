@@ -714,3 +714,47 @@ fn retained_marker_obligations_do_not_satisfy_minimum_added_test_count() {
 
 #[path = "custom_rules/output_budget.rs"]
 mod output_budget;
+
+#[test]
+fn upgraded_cli_keeps_the_reviewed_v1_project_rule_without_migration() {
+    // These files were generated and reviewed with the released v1.7.3 CLI.
+    let directory = fixture();
+    let root = directory.path();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/production-incident-guards/source-review-v1");
+    std::fs::create_dir(root.join("team-rules")).unwrap();
+    for file in ["AGENTS.md", "qualitygate.yaml", "team-rules/two-lines.yaml"] {
+        std::fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "existing reviewed policy"]);
+    for (contents, code) in [("one\ntwo\n", 0), ("one\ntwo\nthree\n", 1)] {
+        std::fs::write(root.join("sample.txt"), contents).unwrap();
+        let result = check(root, code);
+        assert_eq!(
+            result["policy"]["source_reviews"]["two-lines"]["status"],
+            "bound"
+        );
+        assert_eq!(result["gate"]["complete"], true);
+    }
+    git(
+        root,
+        &[
+            "diff",
+            "--exit-code",
+            "HEAD",
+            "--",
+            "qualitygate.yaml",
+            "team-rules",
+        ],
+    );
+    let rule = root.join("team-rules/two-lines.yaml");
+    let changed = std::fs::read_to_string(&rule)
+        .unwrap()
+        .replace("max_lines: 2", "max_lines: 3");
+    std::fs::write(rule, changed).unwrap();
+    assert_eq!(
+        check(root, 2)["policy"]["source_reviews"]["two-lines"]["status"],
+        "stale"
+    );
+}

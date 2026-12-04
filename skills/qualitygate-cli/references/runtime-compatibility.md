@@ -11,6 +11,20 @@ Identity and compatibility evidence do not authenticate the binary's provenance.
 Require capabilities for the requested operation; reading this reference does
 not turn a runtime query or selfcheck into repository verification.
 
+## Existing projects after a Skill upgrade
+
+Run the existing policy and its selected rules in place. The CLI version, the
+project rule's `schema_version`, and its revision (`version`) are independent.
+`requires.min_cli_version` is a lower bound. Keep a project's `custom_rules`
+directory and its reviewed records, including when newer rule formats are available.
+
+From v1.7.4 a source review binds the rule definition, source and effective
+settings independently of the package version. A review from an earlier release
+stays bound when its digest matches those same inputs. Changes to the reviewed
+inputs still require review. Separately, a signed active policy pins a specific
+evaluator executable. Use its approved runtime, or validate the same policy
+with the replacement executable through the existing promotion workflow.
+
 ## Legacy runtime inspection
 
 The startup scripts require the capabilities command. To inspect an explicitly
