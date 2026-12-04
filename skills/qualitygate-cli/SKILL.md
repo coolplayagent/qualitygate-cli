@@ -2,7 +2,7 @@
 name: qualitygate-cli
 description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
-  version: "1.7.3"
+  version: "1.7.4"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
 ---
 
@@ -60,7 +60,10 @@ the handoff and require each coding agent to apply the workflow to its changes.
    affect a decision. Follow [rule management](references/rule-management.md).
 3. Run `agent-contract` with the selected snapshot, policy, task and role (such as
    `implementer`) to obtain the obligations and rule specs for the actual full
-   plan. Use this projection when supported even if the policy declares no
+   plan. For a selected task, identify its observable acceptance behavior and
+   the verification command or manual evidence in the prompt. Check that the
+   named target exists in this repository. With an older runtime, read those
+   fields from the selected task. Use this projection when supported even if the policy declares no
    agent obligations. Apply the prompt to the agent doing the work. Keep the
    relevant rule IDs and source references with the implementation plan, and
    turn applicable guidance into concrete code or test criteria. Refresh the
@@ -80,6 +83,9 @@ the handoff and require each coding agent to apply the workflow to its changes.
    the change. Fix applicable blocking findings within scope and recheck.
    Report unavailable checks and carry pending delivery checks into final
    verification.
+3. For a behavior change, run the smallest named regression that exercises it.
+   For a bug fix, reproduce the failing input and exercise the nearest valid
+   case with the same check. Inspect the executed test names and counts.
 
 ### After editing
 
@@ -101,6 +107,9 @@ the handoff and require each coding agent to apply the workflow to its changes.
    and retain the report, warnings, snapshot and policy evidence. Report any
    rules or evidence that could not be verified. Follow
    [verification](references/verification.md) and [agent feedback](references/agent-feedback.md).
+4. For a requested GitHub delivery, verify the required checks for the exact
+   submitted commit. After merging, verify the destination commit's required
+   push workflows before tagging a release.
 
 ## Execution and authority invariants
 

@@ -155,13 +155,12 @@ fn role_task_scope_conflicts_and_optional_gaps_remain_explicit() {
     adopt(root, &mut value);
     assert_eq!(project(root, 0, &[])["obligations"], json!([]));
     std::fs::write(root.join("task.yaml"), "schema_version: 1\ntask_id: task-a\nacceptance:\n  - id: acceptance\n    description: required producer\n    verification: {kind: command, check_id: producer, argv: [git, --version]}\n").unwrap();
-    assert_eq!(
-        project(root, 0, &["--task", "task.yaml"])["obligations"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let selected = project(root, 0, &["--task", "task.yaml"]);
+    assert_eq!(selected["obligations"].as_array().unwrap().len(), 1);
+    let acceptance: Value =
+        serde_json::from_str(selected["prompt"].as_str().unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(acceptance[0]["description"], "required producer");
+    assert_eq!(acceptance[0]["argv"], json!(["git", "--version"]));
     assert_eq!(
         project(root, 0, &["--task", "task.yaml", "--role", "reviewer"])["obligations"],
         json!([])

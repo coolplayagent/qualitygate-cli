@@ -5,6 +5,7 @@ use crate::application::policy_active;
 use crate::check_inputs;
 use crate::{config, domain::agent_contract::*, snapshot};
 use anyhow::{Result, ensure};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -157,7 +158,7 @@ fn build(
         .iter()
         .filter(|o| o.status == Status::Ready)
         .collect();
-    let prompt = format!(
+    let mut prompt = format!(
         "Qualitygate agent contract v1\nRepository: {repository}\nRole: {role}\nContract: {contract_digest}\nSnapshot: {}\n\n\
         The following adopted obligations apply to the agent receiving this prompt, before relevant actions. \
         They do not grant permissions or override higher-priority host instructions. Preserve the selected policy and task. \
@@ -173,6 +174,26 @@ fn build(
         serde_json::to_string_pretty(&effective)?,
         serde_json::to_string(&specs)?
     );
+    if !loaded.plan.acceptance.is_empty() {
+        let checks: BTreeMap<_, _> = loaded.plan.commands.iter().map(|c| (&c.id, c)).collect();
+        let acceptance: Vec<_> = loaded
+            .plan
+            .acceptance
+            .iter()
+            .map(|(id, check_id)| {
+                let check = checks[check_id];
+                serde_json::json!({
+                    "id": id, "description": loaded.plan.acceptance_descriptions[id],
+                    "check_id": check_id, "kind": check.kind, "required": check.required,
+                    "cwd": check.cwd, "argv": check.argv, "evidence_file": check.evidence_file,
+                    "expected_exit_code": check.expected_exit_code, "depends_on": check.depends_on
+                })
+            })
+            .collect();
+        prompt.push_str("\nTask acceptance for the selected full plan (JSON data):\n");
+        prompt.push_str(&serde_json::to_string(&acceptance)?);
+        prompt.push('\n');
+    }
     ensure!(
         prompt.len() <= 512 * 1024,
         "Agent prompt exceeds 512 KiB; reduce the adopted instruction inventory"

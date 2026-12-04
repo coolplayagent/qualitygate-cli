@@ -4,6 +4,23 @@ mod common;
 mod repository;
 use common::*;
 
+#[test]
+fn version_matches_the_flag_outside_a_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let shown = cli(root.path(), &["version"]);
+    let flag = cli(root.path(), &["--version"]);
+    assert!(shown.status.success() && flag.status.success());
+    assert_eq!(shown.stdout, flag.stdout);
+    assert_eq!(
+        String::from_utf8(shown.stdout).unwrap().trim_end(),
+        concat!("qualitygate ", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        report(&cli(root.path(), &["version", "--format", "json"]), 0),
+        serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn fresh_coverage_rejects_missing_sources_and_branches_before_a_successful_recheck() {

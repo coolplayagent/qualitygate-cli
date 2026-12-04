@@ -9,6 +9,8 @@ Uppercase identifiers and example paths must be replaced with your inputs.
 
 ## Initialization and inspection
 
+`qualitygate version` prints the same line as `--version` from any directory. Use `qualitygate version --format json` to read the `version` field.
+
 ```bash
 qualitygate init --format json
 qualitygate config --show --format json
