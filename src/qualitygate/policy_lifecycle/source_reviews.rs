@@ -31,22 +31,35 @@ fn review_binding(
     let mut subject = serde_json::json!({
         "binding_version":2, "id":id, "definition":entry, "configuration":setting,
     });
-    let digest = |value: &serde_json::Value| -> Result<String> {
-        Ok(crate::domain::digest::sha256(&serde_json::to_vec(value)?))
-    };
-    let current = digest(&subject)?;
+    subject.sort_all_objects();
+    let current = crate::domain::digest::sha256(&serde_json::to_vec(&subject)?);
     if let Some(previous) = recorded
         && previous != current
     {
-        subject["binding_version"] = 1.into();
-        for release in V1_RELEASES {
-            subject["engine_version"] = (*release).into();
-            if digest(&subject)? == previous {
-                return Ok(Some(previous.to_owned()));
-            }
+        // Preserve the historical field order for builds using preserve_order.
+        let mut legacy = serde_json::json!({
+            "binding_version":1, "engine_version":"", "id":id, "definition":entry, "configuration":setting,
+        });
+        let mut sorted = legacy.clone();
+        sorted.sort_all_objects();
+        let has_other_order = serde_json::to_vec(&sorted)? != serde_json::to_vec(&legacy)?;
+        if matches_v1_release(&mut sorted, previous)?
+            || (has_other_order && matches_v1_release(&mut legacy, previous)?)
+        {
+            return Ok(Some(previous.to_owned()));
         }
     }
     Ok(Some(current))
+}
+
+fn matches_v1_release(subject: &mut serde_json::Value, recorded: &str) -> Result<bool> {
+    for release in V1_RELEASES {
+        subject["engine_version"] = (*release).into();
+        if crate::domain::digest::sha256(&serde_json::to_vec(subject)?) == recorded {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn evidence(
