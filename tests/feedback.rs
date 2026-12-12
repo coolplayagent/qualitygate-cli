@@ -100,6 +100,41 @@ fn compact_feedback_retains_full_unfiltered_evidence_and_pinned_delivery_command
 }
 
 #[test]
+fn minimum_feedback_budget_shows_the_single_repair_and_its_source() {
+    let root = fixture();
+    let path = root.path();
+    std::fs::write(
+        path.join("qualitygate.yaml"),
+        "schema_version: 1\nrules: {line-ending: {enabled: true}}\n",
+    )
+    .unwrap();
+    std::fs::write(path.join("hello.txt"), "wrong\r\n").unwrap();
+    let run = cli(
+        path,
+        &[
+            "check",
+            "--worktree",
+            "--profile",
+            "full",
+            "--feedback",
+            "--feedback-max-bytes",
+            "4096",
+        ],
+    );
+    assert!(run.stdout.len() <= 4096);
+    let output = report(&run, 1);
+    let original = full(&output);
+    let finding = &output["findings"]["items"][0];
+    assert_eq!(output["findings"]["omitted"], 0);
+    assert_eq!(finding["file"]["text"], "hello.txt");
+    let source = original
+        .pointer(finding["report_pointer"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(finding["fix"]["text"], source["fix"]);
+    assert!(!finding["fix"]["text"].as_str().unwrap().is_empty());
+}
+
+#[test]
 fn path_and_policy_changes_preserve_scope_and_cannot_remove_acceptance() {
     let root = setup();
     let path = root.path();

@@ -148,3 +148,27 @@ fn diagnostics_drive_verdict_and_summary_counts_checks_separately() {
     let decoded: Summary = serde_json::from_str(&wire).unwrap();
     assert_eq!(decoded.checks_total, 4);
 }
+
+#[test]
+fn unverified_producer_diagnostics_cannot_become_blocking_findings() {
+    let mut optional = CheckResult::pending("producer", false, Severity::Error);
+    optional.diagnostics.push(crate::domain::report::diagnostic(
+        "producer",
+        None,
+        None,
+        "Partial output".into(),
+        serde_json::json!({"classification": "forbidden"}),
+        "Inspect producer",
+        "one",
+    ));
+    let decide =
+        |check: &CheckResult| evaluate(&[passed("build"), check.clone()], &[], &[]).decision;
+    optional.block(ExecutionStatus::Blocked, "Producer failed");
+    assert!(!optional.has_confirmed_findings());
+    assert_eq!(decide(&optional), Decision::Pass);
+    optional.independent_findings = true;
+    assert_eq!(decide(&optional), Decision::Fail);
+    optional.block(ExecutionStatus::TimedOut, "Deadline exceeded");
+    assert!(!optional.has_confirmed_findings());
+    assert_eq!(decide(&optional), Decision::Pass);
+}

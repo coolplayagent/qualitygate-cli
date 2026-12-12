@@ -18,6 +18,39 @@ fn junit_counts_executed_tests_instead_of_skipped_and_surfaces_assertions() {
 }
 
 #[test]
+fn named_junit_evidence_keeps_selector_order_and_exact_decoded_identities() {
+    let selectors: Vec<ExpectedJUnitCase> = ["err", "absent", "A&B", "retry", "skip", "pass"]
+        .map(|name| ExpectedJUnitCase {
+            classname: "group".into(),
+            name: name.into(),
+        })
+        .into();
+    let xml = br#"<testsuites><testsuite>
+        <testcase classname="group" name="pass"/><testcase/><testcase classname="group"/>
+        <testcase classname="group" name="skip"><skipped/></testcase>
+        <testcase classname="group" name="retry"><failure/></testcase>
+        <testcase classname="group" name="A&amp;B"/>
+        <testcase classname="group" name="err"><error/></testcase>
+        <testcase name="absent"/>
+        </testsuite><testsuite><testcase classname="group" name="retry"/></testsuite></testsuites>"#;
+    let (data, matches) = parse_with_expected_cases(ReportFormat::Junit, xml, &selectors).unwrap();
+    assert_eq!(data.tests.unwrap().failures, 2);
+    let (evidence, gap) = matches.evidence("report.xml");
+    assert!(gap.unwrap().contains("group#absent is missing"));
+    for ((row, selector), outcome) in evidence.as_array().unwrap().iter().zip(selectors).zip([
+        "failed",
+        "missing",
+        "passed",
+        "ambiguous",
+        "skipped",
+        "passed",
+    ]) {
+        assert_eq!(row["name"], selector.name);
+        assert_eq!(row["outcome"], outcome);
+    }
+}
+
+#[test]
 fn junit_validates_optional_counters_in_every_suite() {
     let cases = "<testcase/><testcase><failure message='first'/><failure message='second'/></testcase><testcase><error/></testcase><testcase><skipped/></testcase>";
     let counters = "tests='4' failures='1' errors='1' skipped='1'";

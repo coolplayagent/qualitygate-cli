@@ -640,7 +640,78 @@ rules:
             .any(|blocker| { blocker.as_str().unwrap().contains(missing) })
     );
 
+    assert_eq!(check["independent_findings"], true);
+    let optional = std::fs::read_to_string(&policy).unwrap().replace(
+        "  import-boundary:",
+        "  line-ending: {}\n  import-boundary:\n    required: false",
+    );
+    std::fs::write(&policy, &optional).unwrap();
+    let partial = import_boundary_check(root, 1);
+    assert_eq!(partial["gate"]["decision"], "fail");
+    assert_eq!(partial["gate"]["complete"], true);
+    assert_eq!(
+        import_boundary_result(&partial)["diagnostics"][0]["fingerprint"],
+        diagnostics[0]["fingerprint"]
+    );
+    let feedback = report(
+        &cli(
+            root,
+            &[
+                "check",
+                "--feedback",
+                "--envelope",
+                "--delivery-eligibility",
+                "--format",
+                "json",
+            ],
+        ),
+        1,
+    );
+    assert_eq!(
+        feedback["delivery_eligibility"]["reason"],
+        "blocking_findings"
+    );
+    assert_eq!(feedback["payload"]["findings"]["total"], 1);
+    assert_eq!(feedback["payload"]["execution_gaps"]["total"], 1);
+    assert_eq!(
+        feedback["payload"]["execution_gaps"]["items"][0]["unverified_diagnostics"],
+        0
+    );
+    assert_eq!(
+        feedback["payload"]["findings"]["items"][0]["fingerprint"]["text"],
+        diagnostics[0]["fingerprint"]
+    );
+    let sarif = report(&cli(root, &["check", "--format", "sarif"]), 1);
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["partialFingerprints"]["qualitygate/v1"],
+        diagnostics[0]["fingerprint"]
+    );
+    assert_eq!(
+        sarif["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    std::fs::write(
+        &policy,
+        optional.replace(
+            "    required: false",
+            "    required: false\n    severity: warning",
+        ),
+    )
+    .unwrap();
+    assert_eq!(import_boundary_check(root, 0)["gate"]["decision"], "pass");
+
     std::fs::remove_file(rust).unwrap();
+    std::fs::write(&policy, optional).unwrap();
+    let optional_gap = import_boundary_check(root, 0);
+    assert_eq!(
+        import_boundary_result(&optional_gap)["execution"]["status"],
+        "blocked"
+    );
+    assert!(
+        import_boundary_result(&optional_gap)
+            .get("independent_findings")
+            .is_none()
+    );
     std::fs::write(&policy, declared_only).unwrap();
     let uncovered = import_boundary_check(root, 2);
     assert!(

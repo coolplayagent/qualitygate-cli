@@ -83,6 +83,35 @@ checks complete; a blocked required dependent still yields exit 2). Ordinary JUn
 still accepts missing file, classname, name and failure-type metadata; paired
 test-effectiveness evidence keeps its additional identity and source requirements.
 
+A repository command or task verification can require specific cases in an
+ordinary full JUnit report. List the exact XML `classname` and `name`, including
+any parameter suffix. For example, a task that requires duplicate orders to be
+rejected can use this report in its verification command.
+
+```yaml
+reports:
+  - path: target/orders.xml
+    format: junit
+    minimum_tests: 1
+    expected_cases:
+      - classname: test_orders
+        name: test_duplicate_request
+```
+
+Each declared pair must occur exactly once in that report, across all suites.
+An executed failure or error is a violation. A missing, skipped or ambiguous
+pair makes the check incomplete. An incomplete required check blocks delivery. A failing assertion
+elsewhere in a valid report remains visible alongside the gap. The check keeps
+the original XML and records each selector's outcome under
+`metadata["target/orders.xml:expected_cases"]` in declaration order.
+`minimum_tests` also applies. Omit `expected_cases` to use count-only
+verification. Task descriptions are for the reader.
+
+A report accepts 1–256 distinct pairs when the list is present. Both fields are
+case-sensitive, nonempty strings of at most 1024 UTF-8 bytes each, with no
+control characters or surrounding whitespace. Use a separate verification
+command for paired `test_effectiveness` evidence.
+
 ## Coverage and static analysis
 
 Coverage producers support native coverage.py JSON, Cobertura XML, JaCoCo XML,

@@ -182,12 +182,20 @@ fn build(
             .iter()
             .map(|(id, check_id)| {
                 let check = checks[check_id];
-                serde_json::json!({
+                let mut item = serde_json::json!({
                     "id": id, "description": loaded.plan.acceptance_descriptions[id],
                     "check_id": check_id, "kind": check.kind, "required": check.required,
                     "cwd": check.cwd, "argv": check.argv, "evidence_file": check.evidence_file,
                     "expected_exit_code": check.expected_exit_code, "depends_on": check.depends_on
-                })
+                });
+                let named_reports: Vec<_> = check.reports.iter()
+                    .filter(|report| !report.expected_cases.is_empty())
+                    .map(|report| serde_json::json!({"path": report.path, "expected_cases": report.expected_cases}))
+                    .collect();
+                if !named_reports.is_empty() {
+                    item["junit_targets"] = serde_json::Value::Array(named_reports);
+                }
+                item
             })
             .collect();
         prompt.push_str("\nTask acceptance for the selected full plan (JSON data):\n");

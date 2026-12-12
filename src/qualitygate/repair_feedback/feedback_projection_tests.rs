@@ -91,6 +91,29 @@ fn findings_gaps_and_pending_delivery_are_independent_and_gate_is_unchanged() {
 }
 
 #[test]
+fn confirmed_partial_finding_and_uncovered_input_have_independent_feedback() {
+    let mut report = report();
+    let mut check = CheckResult::pending("partial", false, Severity::Error);
+    check.diagnostics.push(diagnostic(1));
+    check.block(ExecutionStatus::Blocked, "missing Java policy");
+    check.independent_findings = true;
+    report.checks.push(check);
+    let output = decode(&report, MIN_BYTES, None);
+    assert_eq!(output["findings"]["items"][0]["file"]["text"], "source.rs");
+    assert_eq!(
+        output["execution_gaps"]["items"][0]["reason"]["text"],
+        "missing Java policy"
+    );
+    assert_eq!(
+        output["execution_gaps"]["items"][0]["unverified_diagnostics"],
+        0
+    );
+    let filtered = decode(&report, MIN_BYTES, Some(Severity::Warning));
+    assert_eq!(filtered["findings"]["filtered"], 1);
+    assert_eq!(filtered["execution_gaps"], output["execution_gaps"]);
+}
+
+#[test]
 fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_truncation() {
     let mut report = report();
     let mut failed = CheckResult::pending("unmapped", true, Severity::Error);
@@ -118,6 +141,36 @@ fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_trunc
 }
 
 #[test]
+fn unused_inventory_space_fits_an_exact_size_finding_and_preserves_the_byte_limit() {
+    let mut report = report();
+    let mut failed = CheckResult::pending("tests", true, Severity::Error);
+    failed.diagnostics = vec![diagnostic(0)];
+    failed.complete();
+    report.checks.push(failed);
+    report.gate = evaluate(&report.checks, &[], &[]);
+    report.plan.acceptance.clear();
+    let mut full_view = decode(&report, MAX_BYTES, None);
+    full_view["max_bytes"] = json!(MIN_BYTES);
+    let size = serde_json::to_vec(&full_view).unwrap().len() + 1;
+    // Grow only the identity; the same finding now exactly fits the real limit.
+    report.run_id.push_str(&"x".repeat(MIN_BYTES - size));
+    let fits = render(&report, artifact(), MIN_BYTES, None).unwrap();
+    assert_eq!(fits.len() + 1, MIN_BYTES);
+    let fits: Value = serde_json::from_str(&fits).unwrap();
+    assert_eq!(fits["findings"], full_view["findings"]);
+    assert_eq!(
+        fits["findings"]["items"][0]["fix"]["text"],
+        "Repair implementation"
+    );
+
+    report.run_id.push('x');
+    let over = decode(&report, MIN_BYTES, None);
+    assert_eq!(over["findings"]["omitted"], 1);
+    assert_eq!(over["findings"]["items"], json!([]));
+    assert_eq!(over["gate"], full_view["gate"]);
+}
+
+#[test]
 fn smaller_later_members_and_checks_survive_an_exhausted_inventory() {
     let mut report = report();
     let mut large = diagnostic(0);
@@ -133,7 +186,7 @@ fn smaller_later_members_and_checks_survive_an_exhausted_inventory() {
     small.fix.clear();
     small.file = None;
     small.range = None;
-    let mut long = CheckResult::pending("long-check".repeat(100), true, Severity::Error);
+    let mut long = CheckResult::pending("long-check".repeat(100), true, Severity::Warning);
     long.diagnostics = vec![large, small.clone(), small.clone()];
     long.complete();
     let mut short = CheckResult::pending("tests", true, Severity::Error);
@@ -147,7 +200,17 @@ fn smaller_later_members_and_checks_survive_an_exhausted_inventory() {
 
     // Leave room for one long-check member and one shorter check, but not
     // two long-check members. Oversized earlier entries must not end the scan.
-    let output = decode(&report, 8500, None);
+    let mut expected = decode(&report, MAX_BYTES, None);
+    let members = expected["findings"]["items"].as_array_mut().unwrap();
+    members.remove(2);
+    members.remove(0);
+    expected["findings"]["omitted"] = json!(2);
+    expected["max_bytes"] = json!(MIN_BYTES);
+    let size = serde_json::to_vec(&expected).unwrap().len() + 1;
+    if size < MIN_BYTES {
+        report.run_id.push_str(&"x".repeat(MIN_BYTES - size));
+    }
+    let output = decode(&report, size.max(MIN_BYTES), None);
     let items = output["findings"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{output}");
     assert_eq!(items[0]["id"]["text"], "small-long-check");

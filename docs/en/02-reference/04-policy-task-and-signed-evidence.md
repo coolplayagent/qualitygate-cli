@@ -76,6 +76,30 @@ An optional external judgment provider may assess warnings in shadow or advisory
 mode. Probabilistic, abstained, invalid, and execution-gap outcomes never change
 the deterministic gate or approve policy.
 
+## Machine-readable delivery eligibility
+
+`qualitygate check --envelope --delivery-eligibility --format json` opts into
+decision 1.2.0, including with `--feedback`. Hosts can discover support with
+`decision.delivery-eligibility.v1` and validate against `qualitygate schema decision`.
+The default envelope remains 1.1.0 for pinned readers. A host requiring delivery
+authorization must receive a valid 1.2.0 envelope with `delivery_eligibility.eligible: true`.
+An early failure before report generation returns exit 2 without this evidence.
+
+The exporter uses the same criteria. A full profile, unfiltered delivery selection
+(including a task on that selection), complete passing gate and zero pending
+delivery checks are required. `reason` gives the first applicable result in order:
+`full_profile_required`, `delivery_scope_required`, `incomplete`, `blocking_findings`,
+`pending_checks`, `eligible`. A quick or path-scoped pass can have route `accept` with
+`eligible: false`. The projection records the underlying `selection_mode`.
+The existing feedback `delivery_ready` field describes task acceptance.
+
+When `import-boundary` completes entity analysis and records both a classified
+violation and a declaration coverage gap, `independent_findings: true` identifies
+the retained findings. A confirmed optional error blocks a gate with completed
+checks. An optional warning or gap alone can pass. A required gap remains
+incomplete. Feedback exposes confirmed findings and execution gaps separately.
+Analysis timeouts and producer failures leave their retained diagnostics unverified.
+
 ---
 
 [Previous: Projects and tool reports](03-projects-and-tool-reports.md) · [Contents](../README.md) · [Next: Exit codes and resource limits](05-exit-codes-and-resource-limits.md)

@@ -98,9 +98,12 @@ pub(crate) async fn run(
         let output = tokio::task::spawn_blocking(move || -> Result<String> {
             let payload: serde_json::Value = serde_json::from_str(&feedback)?;
             config::decision_schema::validate_feedback(&payload)?;
-            let mut envelope = crate::domain::decision_envelope::DecisionEnvelope::from_feedback(
-                &report, payload,
-            )?;
+            let mut envelope =
+                crate::domain::decision_envelope::DecisionEnvelope::from_feedback_with_eligibility(
+                    &report,
+                    payload,
+                    args.delivery_eligibility,
+                )?;
             let mut output = serde_json::to_string(&envelope)?;
             if output.len() + 1 > max_bytes {
                 envelope.compact_feedback()?;
@@ -118,7 +121,11 @@ pub(crate) async fn run(
     }
     if envelope {
         let output = tokio::task::spawn_blocking(move || {
-            let envelope = crate::domain::decision_envelope::DecisionEnvelope::from_check(&report)?;
+            let envelope =
+                crate::domain::decision_envelope::DecisionEnvelope::from_check_with_eligibility(
+                    &report,
+                    args.delivery_eligibility,
+                )?;
             decision_json(&envelope)
         })
         .await??;

@@ -96,6 +96,9 @@ retain a bounded real child test for inheritance and credential non-disclosure.
 
 All authored source, tests, documentation, and workflow files must be at most
 1,000 lines and 2 MiB; generated lockfiles are exempt where documented.
+In a Git checkout the authored inventory includes tracked files and visible new
+files under `.ai/`. Per-run ignore rules can exclude generated evidence. A
+materialized source tree without Git metadata checks the files it contains.
 Markdown links, anchors, references, HTML links, and fenced blocks are parsed by
 the Rust documentation gate. The bilingual book also enforces path parity,
 language switches, complete indexes, and a clean `docs/` root.

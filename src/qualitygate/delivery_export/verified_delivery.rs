@@ -1,7 +1,6 @@
 //! Bind passing full checks to an artifact made from exactly the checked bytes.
 use super::delivery_contracts::ExportReport;
 use crate::application::CheckOptions;
-use crate::domain::Decision;
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
 
@@ -30,11 +29,7 @@ pub async fn check_with_expected_content(
     let (report, snapshot) =
         crate::application::check_and_snapshot(options, expected_base, expected_content_digest)
             .await?;
-    let delivery = if report.gate.complete
-        && report.gate.decision == Decision::Pass
-        && report.plan.pending_delivery_checks.is_empty()
-        && ["delivery", "task"].contains(&report.scope.as_str())
-    {
+    let delivery = if report.delivery_eligibility().eligible {
         Some(
             tokio::task::spawn_blocking(move || {
                 crate::snapshot::delivery::export(&snapshot, &destination)

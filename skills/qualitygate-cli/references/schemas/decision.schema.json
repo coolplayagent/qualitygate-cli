@@ -24,7 +24,8 @@
     "protocol_version": {
       "enum": [
         "1.0.0",
-        "1.1.0"
+        "1.1.0",
+        "1.2.0"
       ]
     },
     "decision_id": {
@@ -261,6 +262,60 @@
           "minimum": 0
         }
       }
+    },
+    "delivery_eligibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eligible",
+        "reason",
+        "selection_mode"
+      ],
+      "properties": {
+        "eligible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "eligible",
+            "full_profile_required",
+            "delivery_scope_required",
+            "incomplete",
+            "blocking_findings",
+            "pending_checks"
+          ]
+        },
+        "selection_mode": {
+          "enum": [
+            "delivery",
+            "repository",
+            null
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "eligible": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": "eligible"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reason": {
+            "not": {
+              "const": "eligible"
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -322,7 +377,10 @@
       "if": {
         "properties": {
           "protocol_version": {
-            "const": "1.1.0"
+            "enum": [
+              "1.1.0",
+              "1.2.0"
+            ]
           },
           "command_kind": {
             "enum": [
@@ -341,6 +399,35 @@
         "not": {
           "required": [
             "summary"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "protocol_version": {
+            "const": "1.2.0"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "delivery_eligibility"
+        ],
+        "properties": {
+          "command_kind": {
+            "enum": [
+              "check",
+              "feedback"
+            ]
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "delivery_eligibility"
           ]
         }
       }

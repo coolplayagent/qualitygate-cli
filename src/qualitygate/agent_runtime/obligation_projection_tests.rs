@@ -212,7 +212,9 @@ fn task_prompt_identifies_command_and_manual_acceptance_from_the_plan() {
         (
             "behavior",
             "Show the version",
-            serde_json::json!({"id":"version","argv":["git","--version"],"cwd":"app"}),
+            serde_json::json!({"id":"version","argv":["producer"],"cwd":"app",
+                "reports":[{"format":"junit","path":"version.xml","expected_cases":[{"classname":"Version","name":"shows_version"}]},
+                           {"format":"junit","path":"smoke.xml"}]}),
         ),
         (
             "approval",
@@ -244,5 +246,12 @@ fn task_prompt_identifies_command_and_manual_acceptance_from_the_plan() {
     assert_eq!(items[1]["description"], "Show the version");
     assert_eq!(items[1]["check_id"], "version");
     assert_eq!(items[1]["cwd"], "app");
-    assert_eq!(items[1]["argv"], serde_json::json!(["git", "--version"]));
+    assert_eq!(items[1]["argv"], serde_json::json!(["producer"]));
+    assert!(items[0].get("junit_targets").is_none());
+    assert_eq!(
+        items[1]["junit_targets"],
+        serde_json::json!([
+            {"path":"version.xml","expected_cases":[{"classname":"Version","name":"shows_version"}]}
+        ])
+    );
 }

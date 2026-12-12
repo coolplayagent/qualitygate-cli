@@ -139,3 +139,62 @@ fn coverage_target_requires_an_ordered_pair_within_the_percentage_range() {
         assert_eq!(validate(&config).is_ok(), valid, "{floor:?}/{target}");
     }
 }
+
+#[test]
+fn named_junit_selectors_are_bounded_distinct_and_opt_in() {
+    let legacy = json!({"path":"test.xml","format":"junit"});
+    let legacy_spec: ReportSpec = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(
+        serde_json::to_value(legacy_spec)
+            .unwrap()
+            .get("expected_cases")
+            .is_none()
+    );
+    let selector = json!({"classname":"orders","name":"reject[duplicate]"});
+    let config = |report: serde_json::Value, effectiveness: bool| {
+        let mut check = json!({"id":"verify","argv":["tool"],"tools":[{"id":"tool","argv":["tool","--version"]}],"reports":[report]});
+        if effectiveness {
+            check["findings_exit_codes"] = json!([1]);
+            check["test_effectiveness"] = json!({"source_paths":["src/**"],"test_paths":["tests/**"],"assertion_failure_types":["AssertionError"]});
+        }
+        let config = serde_json::from_value(json!({"schema_version":1,"checks":[check]}))?;
+        validate(&config)
+    };
+    let named = |cases| {
+        let mut report = legacy.clone();
+        report["expected_cases"] = cases;
+        report
+    };
+    config(named(json!([selector])), false).unwrap();
+    for invalid in [
+        json!([]),
+        json!(null),
+        json!([selector, selector]),
+        json!(["orders#reject"]),
+        json!([{"name":"test"}]),
+        json!([{"classname":"","name":"test"}]),
+        json!([{"classname":"orders","name":" test"}]),
+        json!([{"classname":"orders","name":"test\nline"}]),
+        json!([{"classname":"orders","name":"x".repeat(1025)}]),
+        json!([{"classname":"orders","name":"test","suite":"unknown"}]),
+        json!(
+            (0..257)
+                .map(|n| json!({"classname":"orders","name":n.to_string()}))
+                .collect::<Vec<_>>()
+        ),
+    ] {
+        assert!(config(named(invalid), false).is_err());
+    }
+    for field in [("format", "diagnostics"), ("mode", "changed_lines")] {
+        let mut report = named(json!([selector]));
+        report[field.0] = json!(field.1);
+        assert!(config(report, false).is_err());
+    }
+    config(legacy.clone(), true).unwrap();
+    assert!(
+        config(named(json!([selector])), true)
+            .unwrap_err()
+            .to_string()
+            .contains("ordinary full JUnit")
+    );
+}

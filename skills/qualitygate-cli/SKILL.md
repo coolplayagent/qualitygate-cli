@@ -2,7 +2,7 @@
 name: qualitygate-cli
 description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
-  version: "1.7.4"
+  version: "1.8.0"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
 ---
 

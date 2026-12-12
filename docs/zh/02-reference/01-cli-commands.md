@@ -21,6 +21,8 @@ qualitygate doctor --worktree --profile full --format json
 `capabilities` 只读；默认 `doctor` 不运行项目命令，`doctor --probe-tools` 会执行声明的工具探针。
 诊断、兼容性和初始化行为见[运行时与预检](06-runtime-and-preflight.md)。
 
+自动化交付使用 `check --envelope --delivery-eligibility --format json`，同时读取当前门禁结果、`delivery_eligibility.eligible` 及其 `reason`。[决策与导出契约](04-policy-task-and-signed-evidence.md)
+
 ## 变更文件的架构归属
 
 在 `qualitygate.yaml` 中声明可选配置，即可在 quick 和 full 计划中启用必需检查 `architecture-coverage`。

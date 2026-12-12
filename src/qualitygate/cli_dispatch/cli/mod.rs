@@ -276,6 +276,10 @@ enum Categories {
 #[derive(Debug, Args)]
 #[group(skip)]
 struct CheckArgs {
+    /// Include full-delivery export eligibility in decision 1.2 for check or feedback.
+    /// A quick or path-filtered pass is ineligible. Early failures can occur before a report exists.
+    #[arg(long, requires = "envelope")]
+    delivery_eligibility: bool,
     /// Emit bounded JSON feedback linked to the unfiltered persisted report.
     #[arg(long)]
     feedback: bool,

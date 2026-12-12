@@ -15,21 +15,37 @@ mod skill_package;
 #[path = "quality/skill_startup.rs"]
 mod skill_startup;
 
-// Local runs can contain binaries, fixture repositories and long logs. Tracked
-// files under the reserved directory still belong to the authored inventory.
-fn tracked_workspace_files(root: &Path) -> Vec<PathBuf> {
-    let listed = std::process::Command::new("git")
-        .current_dir(root)
-        .args(["ls-files", "--cached", "-z", "--", ".ai/qualitygate/"])
-        .output()
+// Skill runs hold generated logs and binaries. Ask Git for both indexed
+// files and visible new files, respecting per-run ignore rules.
+fn authored_workspace_files(root: &Path) -> Vec<PathBuf> {
+    let listed = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(qualitygate::snapshot::run_git(
+            root,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--deduplicate",
+                "-z",
+                "--",
+                ".ai/",
+            ],
+            None,
+        ))
         .unwrap();
-    assert!(listed.status.success(), "{listed:?}");
     let mut files = Vec::new();
     for name in listed
-        .stdout
         .split(|&byte| byte == 0)
         .filter(|name| !name.is_empty())
     {
+        assert!(
+            files.len() < 20_000,
+            "Authored file inventory exceeds budget"
+        );
         let relative = Path::new(std::str::from_utf8(name).unwrap());
         let path = qualitygate::paths::confined(root, relative).unwrap();
         if path.try_exists().unwrap() {
@@ -43,7 +59,7 @@ fn tracked_workspace_files(root: &Path) -> Vec<PathBuf> {
 fn files(root: &Path) -> Vec<PathBuf> {
     let mut entries = Vec::new();
     let mut pending = vec![root.to_path_buf()];
-    let skill_workspace = root.join(".ai/qualitygate");
+    let skill_workspace = root.join(".ai");
     let mut visited = 0;
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(directory).unwrap() {
@@ -64,10 +80,10 @@ fn files(root: &Path) -> Vec<PathBuf> {
             );
             if entry.file_type().unwrap().is_dir() {
                 if entry.path() == skill_workspace && root.join(".git").exists() {
-                    let tracked = tracked_workspace_files(root);
-                    visited += tracked.len();
+                    let authored = authored_workspace_files(root);
+                    visited += authored.len();
                     assert!(visited <= 20_000, "Authored file inventory exceeds budget");
-                    entries.extend(tracked);
+                    entries.extend(authored);
                 } else {
                     pending.push(entry.path());
                 }
@@ -77,6 +93,41 @@ fn files(root: &Path) -> Vec<PathBuf> {
         }
     }
     entries
+}
+
+#[test]
+fn authored_inventory_keeps_new_and_indexed_files_but_excludes_ignored_receipts() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    let run = root.join(".ai/qualityprobe/run");
+    std::fs::create_dir_all(&run).unwrap();
+    let tracked = run.join("accepted.md");
+    let generated = run.join("raw.log");
+    let new_doc = root.join(".ai/notes.md");
+    std::fs::write(run.join(".gitignore"), "*\n").unwrap();
+    std::fs::write(&tracked, "reviewed").unwrap();
+    std::fs::write(&generated, "receipt\n".repeat(1001)).unwrap();
+    std::fs::write(&new_doc, "draft\n".repeat(1001)).unwrap();
+
+    // A materialized snapshot without Git metadata checks its supplied files.
+    assert!(files(root).contains(&generated));
+
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-f", "--", ".ai/qualityprobe/run/accepted.md"]);
+    let inventory = files(root);
+    assert!(inventory.contains(&tracked));
+    assert!(inventory.contains(&new_doc));
+    assert!(!inventory.contains(&generated));
 }
 
 #[test]
