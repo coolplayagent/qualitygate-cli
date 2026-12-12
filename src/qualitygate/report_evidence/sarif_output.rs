@@ -57,7 +57,9 @@ pub(crate) fn render(report: &Report) -> anyhow::Result<String> {
     let mut notifications = Vec::new();
     for check in &report.checks {
         rules.push(json!({"id":check.id}));
-        results.extend(check.diagnostics.iter().map(|d| result(check, d)));
+        if check.has_confirmed_findings() {
+            results.extend(check.diagnostics.iter().map(|d| result(check, d)));
+        }
         if check.verdict.is_none() {
             notifications.push(json!({"level":"error","descriptor":{"id":check.id},
                 "message":{"text":check.execution.reason.as_deref().unwrap_or("Incomplete check")}}));
@@ -110,5 +112,39 @@ mod tests {
                 d.fingerprint
             );
         }
+    }
+    #[test]
+    fn failed_producer_outputs_only_an_execution_notification() {
+        let mut check = CheckResult::pending("analyzer", false, Severity::Error);
+        check
+            .diagnostics
+            .push(crate::report_evidence::report::diagnostic(
+                "analyzer",
+                None,
+                None,
+                "partial output".into(),
+                json!({"classification":"forbidden"}),
+                "Inspect the producer",
+                "one",
+            ));
+        check.block(
+            crate::domain::ExecutionStatus::ToolError,
+            "Producer exited early",
+        );
+        let report = serde_json::from_value(json!({
+            "schema_version":1, "run_id":"run", "scope":"delivery", "profile":"full",
+            "snapshot":{"mode":"worktree","base":"base","head":"head","content_digest":"content"},
+            "policy":{"source":"config","trust":"local","config_digest":"config","rules_digest":"rules","changes":[]},
+            "plan":{"required_checks":[],"pending_delivery_checks":[],"acceptance":{}},
+            "gate":{"complete":false,"decision":"incomplete","blockers":["analyzer"]},
+            "checks":[check], "summary":crate::domain::Summary::default(),
+        })).unwrap();
+        let sarif: Value = serde_json::from_str(&render(&report).unwrap()).unwrap();
+        let run = &sarif["runs"][0];
+        assert_eq!(run["results"], json!([]));
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+            "Producer exited early"
+        );
     }
 }

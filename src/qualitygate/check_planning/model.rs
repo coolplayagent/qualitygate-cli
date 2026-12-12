@@ -356,6 +356,25 @@ pub struct ToolVersion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ExpectedJUnitCase {
+    pub classname: String,
+    pub name: String,
+}
+
+fn explicit_expected_cases<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ExpectedJUnitCase>, D::Error> {
+    let cases = Vec::<ExpectedJUnitCase>::deserialize(deserializer)?;
+    if cases.is_empty() {
+        return Err(serde::de::Error::custom(
+            "expected_cases must be nonempty when declared",
+        ));
+    }
+    Ok(cases)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReportSpec {
     pub path: String,
     pub format: ReportFormat,
@@ -367,6 +386,12 @@ pub struct ReportSpec {
     pub baseline: Option<String>,
     #[serde(default)]
     pub minimum_tests: Option<usize>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "explicit_expected_cases"
+    )]
+    pub expected_cases: Vec<ExpectedJUnitCase>,
     #[serde(default)]
     pub minimum_coverage: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

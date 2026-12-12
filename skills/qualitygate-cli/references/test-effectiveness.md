@@ -35,7 +35,14 @@ and comparable selected case inventories. A `<failure>` requires an allowed
 `type`; `<error>`, absent/unknown types, selected skips, missing cases, compiler
 errors, absent reports, timeout and input mutation remain incomplete. The
 producer owns these classifications. A weaker JUnit export cannot establish the
-requested proof. Ordinary JUnit checks retain their existing meaning.
+requested proof.
+
+For a task that requires a named case on the current snapshot, declare an
+ordinary full JUnit report with `expected_cases` in a separate verification
+command. Each entry specifies the exact XML `classname` and `name` including
+parameter suffixes. A missing, skipped or repeated identity makes the check
+incomplete. A uniquely matched failing case produces a violation. Inspect the
+report's `<path>:expected_cases` metadata and original XML for the result.
 
 The old code is the invocation's resolved base. Production selectors cannot
 overlap test/support files. The overlay retains additions, removals and file

@@ -53,6 +53,7 @@ legacy inspection does not grant it.
 | Consuming-agent contracts, Rust host and immutable delivery | v0.5.8 | `a780603`, `4579f40`, `8c4488a`; require `agent.contracts.v1`, `agent.host.v1` and `agent.delivery.v1` |
 | Default document/media exclusions, retention and classified inventory evidence | v0.5.9 | `be889e9`; require `snapshot.unstructured-documents.v1` |
 | Named collections and lexical lambdas | v1.0.0 | `b8cb5c8`; require `rules.operators.v3` and export `schema operator-rule-v3`; v1/v2 remain supported. |
+| Named JUnit targets, delivery eligibility and independent findings | v1.8.0 | Check for `reports.junit.expected-cases.v1`, `decision.delivery-eligibility.v1` and `rules.independent-findings.v1` respectively. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

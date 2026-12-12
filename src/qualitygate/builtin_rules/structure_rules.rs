@@ -274,8 +274,11 @@ fn imports(
     }
     if let Err(error) = evaluation {
         reasons.push(error.to_string());
+        bail!("{}", reasons.join(", "));
     }
-    bail!("{}", reasons.join(", "))
+    result.block(crate::domain::ExecutionStatus::Blocked, reasons.join(", "));
+    result.independent_findings = !result.diagnostics.is_empty();
+    Ok(())
 }
 
 type ImportPattern<'a> = &'a (String, Regex);

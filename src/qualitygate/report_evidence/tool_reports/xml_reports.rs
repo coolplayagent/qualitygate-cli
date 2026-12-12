@@ -3,14 +3,11 @@ use super::*;
 use anyhow::{Context, Result, bail};
 use roxmltree::Node;
 
-pub(super) fn parse(format: ReportFormat, text: &str) -> Result<Data> {
-    parse_with_budget(format, text, Budget::new("Normalized diagnostics"))
-}
-
 pub(super) fn parse_with_budget(
     format: ReportFormat,
     text: &str,
     mut budget: Budget,
+    expected: &mut ExpectedCases<'_>,
 ) -> Result<Data> {
     let text = super::xml_header::normalize(format, text)?;
     let document = crate::adapters::xml_document::parse(&text)?;
@@ -29,7 +26,7 @@ pub(super) fn parse_with_budget(
         bail!("Unexpected XML root for {format:?}");
     }
     match format {
-        ReportFormat::Junit => junit(root, &mut data, &mut budget)?,
+        ReportFormat::Junit => junit(root, &mut data, &mut budget, expected)?,
         ReportFormat::Checkstyle | ReportFormat::Pmd | ReportFormat::PmdWithSuppressed => {
             file_diagnostics(format, root, &mut data, &mut budget)?
         }
@@ -42,7 +39,12 @@ pub(super) fn parse_with_budget(
     Ok(data)
 }
 
-fn junit(root: Node<'_, '_>, data: &mut Data, budget: &mut Budget) -> Result<()> {
+fn junit(
+    root: Node<'_, '_>,
+    data: &mut Data,
+    budget: &mut Budget,
+    expected: &mut ExpectedCases<'_>,
+) -> Result<()> {
     super::junit_validation::validate(root)?;
     let mut tests = Tests::default();
     for case in root
@@ -50,10 +52,9 @@ fn junit(root: Node<'_, '_>, data: &mut Data, budget: &mut Budget) -> Result<()>
         .filter(|node| node.has_tag_name("testcase"))
     {
         let failures = super::junit_validation::outcomes(case)?;
-        if failures
-            .first()
-            .is_some_and(|node| node.has_tag_name("skipped"))
-        {
+        let outcome = failures.first().map(|node| node.tag_name().name());
+        expected.observe(case, outcome);
+        if outcome == Some("skipped") {
             tests.skipped += 1;
             continue;
         }

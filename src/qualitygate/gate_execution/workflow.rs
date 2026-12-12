@@ -455,7 +455,10 @@ pub(crate) async fn check_prepared(
                 .insert("command_definition".into(), serde_json::to_value(command)?);
         }
         if rule.is_some() {
-            if snapshot.delivery() && result.execution.status == ExecutionStatus::Completed {
+            if snapshot.delivery()
+                && (result.execution.status == ExecutionStatus::Completed
+                    || result.independent_findings)
+            {
                 let before = result.diagnostics.len();
                 result.diagnostics.retain(|diagnostic| {
                     scope.selects_diagnostic(diagnostic.file.as_deref(), diagnostic.range.as_ref())
@@ -464,7 +467,9 @@ pub(crate) async fn check_prepared(
                     "delivery_filtered".into(),
                     (before - result.diagnostics.len()).into(),
                 );
-                if result.verdict != Some(Verdict::Skipped) {
+                if result.execution.status == ExecutionStatus::Completed
+                    && result.verdict != Some(Verdict::Skipped)
+                {
                     result.complete();
                 }
             }

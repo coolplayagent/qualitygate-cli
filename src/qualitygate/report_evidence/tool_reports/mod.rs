@@ -4,6 +4,7 @@ mod cargo_clippy;
 mod cobertura;
 mod coverage_py;
 mod eslint_json;
+mod expected_cases;
 mod golangci_json;
 mod jacoco;
 mod javac;
@@ -17,8 +18,9 @@ mod sarif_locations;
 mod xml_header;
 mod xml_reports;
 
-use crate::config::ReportFormat;
+use crate::config::{ExpectedJUnitCase, ReportFormat};
 use anyhow::{Result, bail};
+pub use expected_cases::ExpectedCases;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +122,15 @@ fn coverage_budget(remaining: &mut usize, file: &str) -> Result<()> {
 }
 
 pub fn parse(format: ReportFormat, bytes: &[u8]) -> Result<Data> {
+    Ok(parse_with_expected_cases(format, bytes, &[])?.0)
+}
+
+pub fn parse_with_expected_cases<'a>(
+    format: ReportFormat,
+    bytes: &[u8],
+    selectors: &'a [ExpectedJUnitCase],
+) -> Result<(Data, ExpectedCases<'a>)> {
+    let mut expected = ExpectedCases::new(selectors);
     if bytes.len() > crate::snapshot::MAX_FILE_BYTES {
         bail!("Report exceeds size budget");
     }
@@ -138,7 +149,12 @@ pub fn parse(format: ReportFormat, bytes: &[u8]) -> Result<Data> {
         ReportFormat::Sarif => sarif::sarif(text)?,
         ReportFormat::CoveragePy => coverage_py::parse(text)?,
         ReportFormat::Diagnostics => serde_json::from_str(text)?,
-        _ => xml_reports::parse(format, text)?,
+        _ => xml_reports::parse_with_budget(
+            format,
+            text,
+            json_budget::Budget::new("Normalized diagnostics"),
+            &mut expected,
+        )?,
     };
     for issue in &data.issues {
         if issue.rule.is_empty() || issue.message.trim().is_empty() || issue.line == Some(0) {
@@ -185,7 +201,7 @@ pub fn parse(format: ReportFormat, bytes: &[u8]) -> Result<Data> {
             bail!("Invalid coverage record");
         }
     }
-    Ok(data)
+    Ok((data, expected))
 }
 
 #[cfg(test)]

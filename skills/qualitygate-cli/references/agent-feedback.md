@@ -22,9 +22,12 @@ before following its JSON Pointer references or original artifact paths.
   incomplete. A missing configuration may return the ordinary incomplete
   error object instead of an `agent_feedback` envelope.
 - Keep `findings`, `execution_gaps` and `pending_delivery_checks` distinct.
-  Never present diagnostics from an incomplete producer as confirmed defects.
+  Partial import checks may report independently confirmed findings alongside a gap.
+  Other diagnostics from an incomplete producer require inspection of the full report.
 - Respect per-category `total`, `filtered`, `omitted`, `items`, and text
-  truncation. Filtered or omitted findings do not change the gate.
+  truncation. The projection reserves space for delivery items, blockers, task
+  acceptance and execution gaps, then uses the bytes left for actionable findings.
+  Filtered or omitted findings do not change the gate.
 - Use only complete `recheck.argv` or `delivery_recheck.argv` arrays. If omitted,
   read the corresponding full report context. Final delivery requires a full
   check with delivery or task scope. Recheck the combined snapshot after any

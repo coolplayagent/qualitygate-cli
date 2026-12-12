@@ -1,5 +1,6 @@
 //! Versioned execution results; a successful tool exit alone is not a gate pass.
 
+use crate::domain::check_scope::CheckScope;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -97,6 +98,73 @@ pub struct Report {
     pub verification: crate::domain::VerificationBoundary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ReportContext>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryReason {
+    Eligible,
+    FullProfileRequired,
+    DeliveryScopeRequired,
+    Incomplete,
+    BlockingFindings,
+    PendingChecks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryEligibility {
+    pub eligible: bool,
+    pub reason: DeliveryReason,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub selection_mode: Option<CheckScope>,
+}
+
+impl DeliveryEligibility {
+    pub(crate) fn assess(
+        profile: &str,
+        scope: &str,
+        selection_mode: Option<CheckScope>,
+        decision: crate::domain::Decision,
+        complete: bool,
+        pending_checks: usize,
+    ) -> Self {
+        use crate::domain::Decision;
+        let reason = if profile != "full" {
+            DeliveryReason::FullProfileRequired
+        } else if selection_mode != Some(CheckScope::Delivery)
+            || !matches!(scope, "delivery" | "task")
+        {
+            DeliveryReason::DeliveryScopeRequired
+        } else if !complete || decision == Decision::Incomplete {
+            DeliveryReason::Incomplete
+        } else if decision == Decision::Fail {
+            DeliveryReason::BlockingFindings
+        } else if pending_checks > 0 {
+            DeliveryReason::PendingChecks
+        } else {
+            DeliveryReason::Eligible
+        };
+        Self {
+            eligible: reason == DeliveryReason::Eligible,
+            reason,
+            selection_mode,
+        }
+    }
+}
+
+impl Report {
+    /// Whether the verified delivery exporter can use this exact check.
+    pub fn delivery_eligibility(&self) -> DeliveryEligibility {
+        DeliveryEligibility::assess(
+            &self.profile,
+            &self.scope,
+            self.selection.as_ref().map(|s| s.mode),
+            self.gate.decision,
+            self.gate.complete,
+            self.plan.pending_delivery_checks.len(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +289,9 @@ pub struct CheckResult {
     pub applicability: Applicability,
     pub execution: Execution,
     pub verdict: Option<Verdict>,
+    /// All retained diagnostics were independently classified before a coverage gap was recorded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub independent_findings: bool,
     pub matched_entities: usize,
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,6 +300,15 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
+    pub fn has_confirmed_findings(&self) -> bool {
+        self.execution.status == ExecutionStatus::Completed
+            && self.applicability == Applicability::Applicable
+            && matches!(self.verdict, Some(Verdict::Pass | Verdict::Fail))
+            || self.independent_findings
+                && self.execution.status == ExecutionStatus::Blocked
+                && self.verdict.is_none()
+    }
+
     pub fn finding_severity(&self, diagnostic: &Diagnostic) -> Severity {
         diagnostic.severity.unwrap_or(self.severity)
     }
@@ -276,6 +356,7 @@ impl CheckResult {
                 artifacts: Vec::new(),
             },
             verdict: None,
+            independent_findings: false,
             matched_entities: 0,
             diagnostics: Vec::new(),
             suppressed_diagnostics: None,
@@ -285,6 +366,7 @@ impl CheckResult {
 
     /// A completed check may still fail its acceptance conditions.
     pub fn complete(&mut self) {
+        self.independent_findings = false;
         self.applicability = Applicability::Applicable;
         self.execution.status = ExecutionStatus::Completed;
         self.execution.reason = None;
@@ -297,6 +379,7 @@ impl CheckResult {
 
     /// Capability or execution gaps never become a skipped/pass verdict.
     pub fn block(&mut self, status: ExecutionStatus, reason: impl Into<String>) {
+        self.independent_findings = false;
         self.execution.status = status;
         self.execution.reason = Some(reason.into());
         self.verdict = None;
@@ -304,6 +387,7 @@ impl CheckResult {
 
     /// A skip requires a positive non-applicability explanation.
     pub fn skip(&mut self, reason: impl Into<String>) {
+        self.independent_findings = false;
         self.applicability = Applicability::NotApplicable;
         self.execution.status = ExecutionStatus::NotRun;
         self.execution.reason = Some(reason.into());

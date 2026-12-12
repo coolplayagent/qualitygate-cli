@@ -353,3 +353,13 @@ Fingerprint match, retained evidence, unmatched and expired entries, full/partia
 ### #99
 
 `tests/agent_contracts.rs::category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check` follows a packaged spec through category context and prompt delivery, checks that a disabled spec stays out of the prompt, and exercises a failing then passing full check for the same rule ID.
+
+## Harness acceptance (1.8)
+
+| Requirement | Executable regression |
+| --- | --- |
+| HAR-01 | `tests/execution/junit_counts.rs::named_junit_cases_bind_task_delivery_to_exact_report_identities` checks target substitution, missing and duplicate identities, outcomes and retained evidence. |
+| HAR-02 | `tests/rule_management.rs::import_boundary_cli_distinguishes_declared_forbidden_and_uncovered_imports` checks confirmed findings with an independent language gap. |
+| HAR-03 | `tests/decision_envelope.rs::delivery_eligibility_is_opt_in_and_matches_the_exporter` compares the decision protocol with the verified exporter. |
+| HAR-04 | `tests/feedback.rs::minimum_feedback_budget_shows_the_single_repair_and_its_source` checks the finding, report pointer and serialized byte limit. |
+| HAR-05 | `tests/quality.rs::authored_inventory_keeps_new_and_indexed_files_but_excludes_ignored_receipts` checks which local evidence and sources enter the authored-file gate. |

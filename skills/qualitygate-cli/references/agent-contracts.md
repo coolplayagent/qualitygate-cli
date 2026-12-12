@@ -25,7 +25,9 @@ that were not selected. `--staged` and `--diff <base>..<head>` are also supporte
 From v1.7.4, a selected task adds its acceptance descriptions, check IDs, command
 arguments, working directories and manual evidence paths to the prompt. These
 are plan data. A command may declare prerequisite checks or an expected nonzero
-exit code. Use the full check for the final verdict.
+exit code. When a task selects named JUnit cases, `junit_targets` in its prompt
+lists each selected report path and the exact class and case names. Use the full
+check for the final verdict.
 Projection is read-only and runs no formal checks or producer commands.
 
 With `rules.builtin-specs.v1`, the prompt includes the developer spec, rule ID,

@@ -92,6 +92,7 @@ pub(crate) async fn collect(
 #[derive(Default)]
 pub(crate) struct CollectedReports {
     pub findings: bool,
+    pub expected_case_gap: Option<String>,
     pub coverage: Option<crate::tool_evidence::contracts::CoverageEvidence>,
 }
 
@@ -162,7 +163,7 @@ async fn collect_current(
         let mut next = result.clone();
         let snapshot = Arc::clone(snapshot);
         let workspace = workspace.to_owned();
-        let (next, found, coverage) = tokio::task::spawn_blocking(move || {
+        let (next, found, coverage, gap) = tokio::task::spawn_blocking(move || {
             if effectiveness {
                 let cases = reports::test_cases::parse(&bytes, &snapshot, &workspace)?;
                 let executed = cases
@@ -187,9 +188,17 @@ async fn collect_current(
                 next.matched_entities = executed;
                 next.metadata
                     .insert("test_cases".into(), serde_json::to_value(&cases)?);
-                return Ok((next, found, Ok(None)));
+                return Ok((next, found, Ok(None), None));
             }
-            let data = reports::parse(spec.format, &bytes)?;
+            let (data, cases) =
+                reports::parse_with_expected_cases(spec.format, &bytes, &spec.expected_cases)?;
+            let mut gap = None;
+            if !spec.expected_cases.is_empty() {
+                let (evidence, unresolved) = cases.evidence(&spec.path);
+                next.metadata
+                    .insert(format!("{}:expected_cases", spec.path), evidence);
+                gap = unresolved;
+            }
             let found = data.has_findings();
             let before = next.diagnostics.len();
             let coverage = if coverage_ambiguous {
@@ -210,10 +219,13 @@ async fn collect_current(
                 }
             }
             let found = found || next.diagnostics.len() > before;
-            Ok::<_, anyhow::Error>((next, found, coverage))
+            Ok::<_, anyhow::Error>((next, found, coverage, gap))
         })
         .await??;
         *result = next;
+        if collected.expected_case_gap.is_none() {
+            collected.expected_case_gap = gap;
+        }
         collected.findings |= found;
         let coverage = coverage.and_then(|coverage| {
             if let Some(coverage) = coverage {

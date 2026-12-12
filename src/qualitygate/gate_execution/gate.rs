@@ -66,10 +66,14 @@ pub fn evaluate(checks: &[CheckResult], required: &[String], invalid: &[String])
         if (check.required || required.contains(&check.id)) && !valid_completed && !valid_skip {
             gaps.push(required_check_gap(check));
         }
-        if valid_completed
+        let failed_check = valid_completed
             && check.verdict == Some(Verdict::Fail)
             && (check.finding_count(Severity::Error) > 0
-                || check.diagnostics.is_empty() && check.severity == Severity::Error)
+                || check.diagnostics.is_empty() && check.severity == Severity::Error);
+        if failed_check
+            || check.independent_findings
+                && check.has_confirmed_findings()
+                && check.finding_count(Severity::Error) > 0
         {
             failures.push(check.id.clone());
         }

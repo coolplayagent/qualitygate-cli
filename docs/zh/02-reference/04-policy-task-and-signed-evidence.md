@@ -55,6 +55,26 @@ Agent provenance 认证所声明的输入、输出、变换和工具身份；Git
 omission。可选外部 judgment provider 只能在 shadow/advisory 模式评估 warning；概率结果、abstain、
 非法输出或执行缺口都不能改变确定性 gate 或批准策略。
 
+## 机器可读的交付资格
+
+运行 `qualitygate check --envelope --delivery-eligibility --format json` 可选择
+decision 1.2.0，也可添加 `--feedback`。宿主通过 `decision.delivery-eligibility.v1`
+发现该能力，用 `qualitygate schema decision` 校验。默认输出仍为 1.1.0，兼容固定使用旧协议的客户端。
+宿主需要交付资格时，须取得有效的 1.2.0 envelope，且 `delivery_eligibility.eligible` 为
+`true`。快照或配置提前失败时退出码为 2，尚未生成交付资格证据。
+
+导出器使用同一判定条件。必须运行 full profile，选择未按路径过滤的 delivery 范围（可带 task），
+且 gate 已完整通过，待执行的交付检查数为零。`reason` 依次取首个适用值
+`full_profile_required`、`delivery_scope_required`、`incomplete`、`blocking_findings`、
+`pending_checks` 或 `eligible`。quick 或 path 检查通过时，route 可为 `accept`，
+同时 `eligible` 为 `false`。`selection_mode` 记录底层范围。反馈中已有的
+`delivery_ready` 表示任务验收状态。
+
+当 `import-boundary` 完成实体分析，同时确定某项导入违规、另一项导入缺少边界声明时，
+`independent_findings: true` 标明已确认的诊断。若其他检查已经完成，可选规则中的已确认
+error 会使 gate 失败；仅有 warning 或可选规则的覆盖缺口仍可通过。必选规则的覆盖缺口
+保持 incomplete。反馈分别列出已确认诊断和执行缺口。生产者执行失败或超时后保留的诊断仍待验证。
+
 ---
 
 [上一章：项目与工具报告](03-projects-and-tool-reports.md) · [全书目录](../README.md) · [下一章：退出码与资源限制](05-exit-codes-and-resource-limits.md)

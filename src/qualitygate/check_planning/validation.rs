@@ -208,6 +208,9 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             if let Some(baseline) = &report.baseline {
                 crate::paths::relative(Path::new(baseline))?;
             }
+            if !report.expected_cases.is_empty() {
+                validate_expected_cases(report, check)?;
+            }
             if report.minimum_tests == Some(0) {
                 bail!("minimum_tests must be at least one");
             }
@@ -327,6 +330,39 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
     }
     for path in &config.verification_assets {
         globset::Glob::new(path)?;
+    }
+    Ok(())
+}
+
+fn validate_expected_cases(report: &ReportSpec, check: &CommandCheck) -> Result<()> {
+    if report.format != ReportFormat::Junit
+        || report.mode != IncrementMode::Full
+        || check.test_effectiveness.is_some()
+    {
+        bail!("expected_cases requires an ordinary full JUnit report");
+    }
+    if report.expected_cases.len() > 256 {
+        bail!("expected_cases exceeds 256 selectors per report");
+    }
+    let mut identities = BTreeSet::new();
+    for case in &report.expected_cases {
+        if [&case.classname, &case.name].iter().any(|field| {
+            field.is_empty()
+                || field.trim() != field.as_str()
+                || field.len() > 1024
+                || field.chars().any(char::is_control)
+        }) {
+            bail!(
+                "expected_cases needs nonempty exact classname and name strings of at most 1024 bytes without control characters or surrounding whitespace"
+            );
+        }
+        if !identities.insert((&case.classname, &case.name)) {
+            bail!(
+                "Duplicate expected_cases selector: {}#{}",
+                case.classname,
+                case.name
+            );
+        }
     }
     Ok(())
 }

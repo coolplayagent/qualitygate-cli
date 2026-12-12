@@ -12,6 +12,38 @@ Protocol 1.1 includes `summary.suppressed` on check and feedback envelopes.
 The full report retains suppressed diagnostics and ledger attribution per rule.
 Protocol 1.0 envelopes retain their original shape and identity.
 
+### Full-delivery eligibility
+
+Run `qualitygate check --envelope --delivery-eligibility --format json` when a host
+needs to decide whether the checked snapshot qualifies for export. Add
+`--feedback` for the bounded projection. Discover support with capability
+`decision.delivery-eligibility.v1`. Both commands opt into decision 1.2.0.
+Validate using `qualitygate schema decision` and check
+`delivery_eligibility.eligible`. Without the selector, the CLI still emits 1.1.0.
+Readers pinned to a 1.1 schema or parser must use the default command. Readers
+that require eligibility must recognize version 1.2.0 and the explicit boolean.
+
+The exporter uses the same predicate. It requires a complete, passing full
+profile with no pending delivery checks and an unfiltered delivery selection,
+including task checks on that selection. A quick pass can have route `accept`
+and reason `full_profile_required`. A path-filtered or repository check has
+reason `delivery_scope_required`. Other reasons are `incomplete`,
+`blocking_findings`, `pending_checks` and `eligible`, in evaluation order after
+profile and scope. `selection_mode` records the underlying scope, including
+`null` for older reports that lack selection evidence. An early snapshot or
+configuration failure can return exit 2 before an envelope exists. Require a
+valid affirmative envelope before scheduling export. Export rechecks the
+snapshot and writes its own artifact. The feedback payload's existing
+`delivery_ready` flag describes task acceptance.
+
+For `import-boundary`, a configured import may have a confirmed error even when
+another changed language or import lacks a declaration. With capability
+`rules.independent-findings.v1`, a check can record `independent_findings: true`
+and an execution gap together. An optional check's confirmed error blocks a
+completed gate. A required gap keeps exit 2. Feedback includes the finding and
+the gap with their full-report pointers. A producer that times out or fails to
+finish has unverified diagnostics.
+
 Save the full check JSON as `$QUALITYGATE_WORK/check.json` in the
 [run directory](operations.md#skill-workspace) when preparing a judgment.
 `qualitygate judgment run --report "$QUALITYGATE_WORK/check.json" --policy judgment.yaml

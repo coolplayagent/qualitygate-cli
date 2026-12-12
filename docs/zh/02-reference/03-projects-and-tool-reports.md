@@ -54,6 +54,29 @@ JUnit 会逐层核对每个套件声明的 `tests`、`failures`、`errors` 和 `
 file、classname、name 和 failure type 元数据；
 配对测试有效性证据继续保留额外的用例身份与源码要求。
 
+仓库命令和任务验收命令都可以在普通 full 模式 JUnit 报告中指定必跑用例。填写 XML 中的
+`classname` 和 `name` 原值，包含参数化用例的后缀。例如，验收“拒绝重复订单”时，可在验收命令中声明以下报告。
+
+```yaml
+reports:
+  - path: target/orders.xml
+    format: junit
+    minimum_tests: 1
+    expected_cases:
+      - classname: test_orders
+        name: test_duplicate_request
+```
+
+在该报告的所有套件中，每个指定组合都必须恰好出现一次。已执行用例的 failure 或 error
+计为违规。目标缺席、跳过或重复均使检查未完成。未完成的必需检查会阻止交付。如果一份有效报告同时记录了
+其他断言失败，检查会保留其诊断和原始 XML。检查按声明顺序把每个目标的结果写入
+`metadata["target/orders.xml:expected_cases"]`。`minimum_tests` 仍然生效。省略
+`expected_cases` 可继续使用计数验收。任务描述供人阅读。
+
+显式列表允许 1 至 256 个互异组合。两个字段均区分大小写，必须为非空字符串，
+各自最多 1024 个 UTF-8 字节，且不得含有控制字符或首尾空白。配对 `test_effectiveness`
+证据可由单独的验收命令产生。
+
 ## 覆盖率与静态分析
 
 覆盖率判定使用精确的已覆盖数与总数，按配置阈值的规范化十进制值比较；展示百分比的舍入不参与判定。

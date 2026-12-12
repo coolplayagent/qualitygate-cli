@@ -584,6 +584,11 @@ async fn execute_checked(
                     }
                 }
             }
+            if let Some(reason) = reports.expected_case_gap {
+                result.block(ExecutionStatus::Blocked, reason);
+                result.independent_findings = !result.diagnostics.is_empty();
+                return result;
+            }
             result.complete();
             if evidence.coverage.is_some() || !evidence.projects.is_empty() {
                 evidence.receipt = Some(super::fact_execution::Receipt::new(

@@ -24,6 +24,8 @@ command candidates. `config --show` and `capabilities` are read-only; default
 probes. See [runtime and preflight](06-runtime-and-preflight.md) for diagnostics,
 compatibility and initialization behavior.
 
+For automated delivery decisions use `check --envelope --delivery-eligibility --format json`. Read `delivery_eligibility.eligible` and `reason` alongside the current gate. [Decision and export contract](04-policy-task-and-signed-evidence.md)
+
 ## Changed-file architecture coverage
 
 Add this optional section to `qualitygate.yaml` to enable the required

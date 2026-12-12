@@ -1,13 +1,9 @@
 use super::*;
 use std::process::Command;
 
-#[test]
-fn contradictory_junit_is_incomplete_with_retained_report_and_blocked_dependents() {
-    let root = fixture();
-    let root = root.path();
-    let external = tempfile::tempdir().unwrap();
-    let source = external.path().join("producer.rs");
-    let binary = external.path().join("producer.exe");
+fn junit_producer(directory: &Path) -> std::path::PathBuf {
+    let source = directory.join("producer.rs");
+    let binary = directory.join("producer.exe");
     std::fs::write(
         &source,
         r#"
@@ -18,6 +14,9 @@ fn main() {
     }
     std::fs::create_dir_all("target").unwrap();
     std::fs::copy("report.input", "target/tests.xml").unwrap();
+    if std::env::args().any(|arg| arg == "--also-stdout") {
+        print!("{}", std::fs::read_to_string("report.stdout").unwrap());
+    }
 }
 "#,
     )
@@ -33,6 +32,15 @@ fn main() {
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
+    binary
+}
+
+#[test]
+fn contradictory_junit_is_incomplete_with_retained_report_and_blocked_dependents() {
+    let root = fixture();
+    let root = root.path();
+    let external = tempfile::tempdir().unwrap();
+    let binary = junit_producer(external.path());
     std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
     let checks = json!([
         {"id":"tests","argv":[binary],"tools":[{"id":"producer","argv":[binary,"--version"]}],
@@ -162,4 +170,151 @@ fn main() {
         json!({"executed":1,"failures":0,"skipped":0})
     );
     assert_eq!(repaired["checks"][1]["verdict"], "pass");
+}
+
+#[test]
+fn named_junit_cases_bind_task_delivery_to_exact_report_identities() {
+    let root = fixture();
+    let root = root.path();
+    let external = tempfile::tempdir().unwrap();
+    let producer = junit_producer(external.path());
+    std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    policy(root, json!([]));
+    let selector = json!({"classname":"orders","name":"reject[duplicate]"});
+    let verification = json!({
+        "check_id":"orders-test","argv":[producer],
+        "tools":[{"id":"producer","argv":[producer,"--version"]}],
+        "reports":[{"path":"target/tests.xml","format":"junit","minimum_tests":1,
+                    "expected_cases":[selector]}]
+    });
+    let task = json!({"schema_version":1,"task_id":"orders","acceptance":[
+        {"id":"behavior","description":"Verify the requested behavior","verification":verification}
+    ]});
+    std::fs::write(root.join("task.yaml"), task.to_string()).unwrap();
+    for (records, expected, code, diagnostic) in [
+        (
+            "<testcase/><testcase classname='orders' name='reject[duplicate]'/>",
+            "passed",
+            0,
+            None,
+        ),
+        (
+            "<testcase classname='other' name='reject[duplicate]'/><testcase classname='orders' name='reject'/>",
+            "missing",
+            2,
+            None,
+        ),
+        (
+            "<testcase/><testcase classname='orders' name='reject[duplicate]'><skipped/></testcase>",
+            "skipped",
+            2,
+            None,
+        ),
+        (
+            "<testcase classname='orders' name='reject[duplicate]'/></testsuite><testsuite><testcase classname='orders' name='reject[duplicate]'/>",
+            "ambiguous",
+            2,
+            None,
+        ),
+        (
+            "<testcase classname='orders' name='reject[duplicate]'><failure message='wrong result'/></testcase>",
+            "failed",
+            1,
+            Some("wrong result"),
+        ),
+        (
+            "<testcase classname='other' name='new'><error message='independent failure'/></testcase>",
+            "missing",
+            2,
+            Some("independent failure"),
+        ),
+    ] {
+        let xml = format!("<testsuites><testsuite>{records}</testsuite></testsuites>");
+        std::fs::write(root.join("report.input"), &xml).unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let output = report(
+            &cli(
+                root,
+                &[
+                    "check",
+                    "--task",
+                    "task.yaml",
+                    "--format",
+                    "json",
+                    "--export-delivery",
+                    destination.path().to_str().unwrap(),
+                ],
+            ),
+            code,
+        );
+        assert_eq!(output["delivery"].is_object(), code == 0);
+        assert_eq!(
+            std::fs::read_dir(destination.path()).unwrap().count() > 0,
+            code == 0
+        );
+        let run = &output["report"];
+        assert_eq!(run["scope"], "task");
+        assert_eq!(run["gate"]["complete"], code != 2);
+        let check = run["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "orders-test")
+            .unwrap();
+        assert_eq!(
+            check["metadata"]["target/tests.xml:expected_cases"],
+            json!([
+                {"classname":"orders","name":"reject[duplicate]","outcome":expected}
+            ])
+        );
+        assert_artifact_contains(&check["execution"], "report-0", &xml);
+        if code == 2 {
+            assert!(check["verdict"].is_null());
+            assert_eq!(check["execution"]["status"], "blocked");
+            assert!(
+                check["execution"]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected)
+            );
+        }
+        if let Some(message) = diagnostic {
+            assert!(
+                check["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["message"].as_str().unwrap().contains(message))
+            );
+            if code == 2 {
+                assert_eq!(check["independent_findings"], true);
+            }
+        }
+    }
+    // The same selectors are valid directly on a repository-owned command.
+    let mut repo_check = verification;
+    repo_check.as_object_mut().unwrap().remove("check_id");
+    repo_check["id"] = json!("orders-test");
+    repo_check["argv"] = json!([producer, "--also-stdout"]);
+    repo_check["reports"].as_array_mut().unwrap().push(json!({
+        "format":"junit","path":"stdout.xml","from_stdout":true,"expected_cases":[selector]
+    }));
+    let stdout = "<testsuite><testcase classname='orders' name='reject[duplicate]'/></testsuite>";
+    std::fs::write(root.join("report.stdout"), stdout).unwrap();
+    policy(root, json!([repo_check]));
+    std::fs::write(
+        root.join("report.input"),
+        "<testsuite><testcase name='other'/></testsuite>",
+    )
+    .unwrap();
+    let output = report(&cli(root, &["check", "--format", "json"]), 2);
+    assert_eq!(
+        output["checks"][0]["metadata"]["stdout.xml:expected_cases"][0]["outcome"],
+        "passed"
+    );
+    assert_artifact_contains(&output["checks"][0]["execution"], "report-1", stdout);
+    assert_eq!(
+        output["checks"][0]["metadata"]["target/tests.xml:expected_cases"][0]["outcome"],
+        "missing"
+    );
 }

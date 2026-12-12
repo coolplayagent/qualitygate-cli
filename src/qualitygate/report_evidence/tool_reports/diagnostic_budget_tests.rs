@@ -50,7 +50,12 @@ fn read_with_limit(
     if format == ReportFormat::EslintJson {
         super::eslint_json::parse_with_budget(text, budget)
     } else {
-        super::xml_reports::parse_with_budget(format, text, budget)
+        super::xml_reports::parse_with_budget(
+            format,
+            text,
+            budget,
+            &mut super::ExpectedCases::new(&[]),
+        )
     }
 }
 

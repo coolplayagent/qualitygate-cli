@@ -419,3 +419,72 @@ fn retained_v1_envelope_keeps_its_original_identity_without_a_summary_field() {
     envelope.protocol_version = PROTOCOL_VERSION.into();
     rejects_rebound(envelope, "Decision summary conflicts");
 }
+
+#[test]
+fn eligible_task_checks_require_a_bound_delivery_selection_and_no_pending_checks() {
+    use crate::domain::{
+        DeliveryReason,
+        check_scope::{CheckScope, ScopeEvidence},
+    };
+    let mut source = report();
+    source.scope = "task".into();
+    assert_eq!(
+        source.delivery_eligibility().reason,
+        DeliveryReason::DeliveryScopeRequired
+    );
+    source.selection = Some(ScopeEvidence::default());
+    assert_eq!(
+        source.delivery_eligibility().reason,
+        DeliveryReason::DeliveryScopeRequired
+    );
+    source.selection.as_mut().unwrap().mode = CheckScope::Delivery;
+    assert!(source.delivery_eligibility().eligible);
+    source.plan.pending_delivery_checks.push("test".into());
+    let mut envelope = DecisionEnvelope::from_check_with_eligibility(&source, true).unwrap();
+    assert_eq!(
+        envelope.delivery_eligibility.unwrap().reason,
+        DeliveryReason::PendingChecks
+    );
+    envelope.delivery_eligibility.as_mut().unwrap().eligible = true;
+    rejects_rebound(envelope, "Delivery eligibility conflicts");
+    source.gate.complete = false;
+    source.gate.decision = Decision::Incomplete;
+    assert_eq!(
+        source.delivery_eligibility().reason,
+        DeliveryReason::Incomplete
+    );
+    let mut envelope = DecisionEnvelope::from_check_with_eligibility(&source, true).unwrap();
+    envelope.delivery_eligibility = None;
+    rejects_rebound(envelope, "Delivery eligibility conflicts");
+}
+
+#[test]
+fn feedback_eligibility_rejects_rebound_scope_and_pending_conflicts() {
+    use crate::domain::check_scope::{CheckScope, ScopeEvidence};
+    let mut source = report();
+    source.selection = Some(ScopeEvidence {
+        mode: CheckScope::Delivery,
+        ..ScopeEvidence::default()
+    });
+    let mut payload = feedback(&source);
+    payload["profile"] = json!("full");
+    payload["scope"] = json!("delivery");
+    payload["pending_delivery_checks"]["total"] = json!(0);
+    let envelope =
+        DecisionEnvelope::from_feedback_with_eligibility(&source, payload, true).unwrap();
+    for (key, value) in [
+        ("scope", json!("path")),
+        ("profile", json!("quick")),
+        ("pending_delivery_checks", json!({"total": 1})),
+    ] {
+        let mut altered = envelope.clone();
+        altered.payload[key] = value;
+        rejects_rebound(altered, "Delivery eligibility conflicts");
+    }
+    let mut missing = serde_json::to_value(&envelope).unwrap();
+    missing["delivery_eligibility"]
+        .as_object_mut()
+        .unwrap()
+        .remove("selection_mode");
+    assert!(serde_json::from_value::<DecisionEnvelope>(missing).is_err());
+}

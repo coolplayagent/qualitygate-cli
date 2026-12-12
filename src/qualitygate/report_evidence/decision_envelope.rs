@@ -2,6 +2,7 @@
 
 use crate::domain::Artifact;
 use crate::domain::Decision;
+use crate::domain::DeliveryEligibility;
 use crate::domain::ExecutionStatus;
 use crate::domain::Report;
 use crate::domain::RuleValidationReport;
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 pub const SCHEMA_URI: &str = "urn:qualitygate:decision:1";
 pub const PROTOCOL_VERSION: &str = "1.1.0";
+pub const ELIGIBILITY_VERSION: &str = "1.2.0";
 
 #[cfg(test)]
 #[path = "decision_envelope_tests.rs"]
@@ -92,18 +94,24 @@ pub struct DecisionEnvelope {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_summary"
+        deserialize_with = "present"
     )]
     pub summary: Option<DecisionSummary>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub delivery_eligibility: Option<DeliveryEligibility>,
     pub evidence_refs: Vec<Artifact>,
     pub verification: VerificationBoundary,
     pub payload: Value,
 }
 
-fn present_summary<'de, D: serde::Deserializer<'de>>(
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     input: D,
-) -> Result<Option<DecisionSummary>, D::Error> {
-    DecisionSummary::deserialize(input).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -199,6 +207,7 @@ impl DecisionEnvelope {
                 pending_check_count: 0,
             },
             summary: None,
+            delivery_eligibility: None,
             evidence_refs,
             verification: VerificationBoundary {
                 conclusion: VerificationBoundary::conclusion(outcome).into(),
@@ -213,6 +222,10 @@ impl DecisionEnvelope {
         Ok(envelope)
     }
     pub fn from_check(report: &Report) -> Result<Self> {
+        Self::from_check_with_eligibility(report, false)
+    }
+
+    pub fn from_check_with_eligibility(report: &Report, include_eligibility: bool) -> Result<Self> {
         let warning_count = report
             .checks
             .iter()
@@ -230,7 +243,13 @@ impl DecisionEnvelope {
         let payload = serde_json::to_value(report)?;
         let mut envelope = Self {
             schema_uri: SCHEMA_URI.into(),
-            protocol_version: PROTOCOL_VERSION.into(),
+            protocol_version: if include_eligibility {
+                ELIGIBILITY_VERSION
+            } else {
+                PROTOCOL_VERSION
+            }
+            .into(),
+            delivery_eligibility: include_eligibility.then(|| report.delivery_eligibility()),
             decision_id: String::new(),
             command_kind: CommandKind::Check,
             subject: DecisionSubject {
@@ -293,6 +312,7 @@ impl DecisionEnvelope {
             execution: DecisionExecution { complete: report.complete, omissions: Vec::new() },
             gate: DecisionGate { outcome: report.decision, route: route(report.decision, 0, 0, usize::from(!report.complete)), warning_count: 0, execution_gap_count: usize::from(!report.complete), pending_check_count: 0 },
             summary: None,
+            delivery_eligibility: None,
             evidence_refs: Vec::new(),
             verification: VerificationBoundary { conclusion: VerificationBoundary::conclusion(report.decision).into(), verified_shapes: vec![format!("{} rule files validated", report.files.len())], known_limits: vec!["Rule validation checks declarations and local bindings; it does not execute the proposed rule on a project.".into()], unverified_assumptions: Vec::new() }, payload,
         };
@@ -331,6 +351,7 @@ impl DecisionEnvelope {
                 pending_check_count: 0,
             },
             summary: None,
+            delivery_eligibility: None,
             evidence_refs: Vec::new(),
             verification: report.verification.clone(),
             payload,
@@ -341,6 +362,14 @@ impl DecisionEnvelope {
     }
 
     pub fn from_feedback(report: &Report, payload: Value) -> Result<Self> {
+        Self::from_feedback_with_eligibility(report, payload, false)
+    }
+
+    pub fn from_feedback_with_eligibility(
+        report: &Report,
+        payload: Value,
+        include_eligibility: bool,
+    ) -> Result<Self> {
         if payload["kind"] != "agent_feedback"
             || payload["run_id"] != report.run_id
             || payload["gate"]["decision"] != serde_json::to_value(report.gate.decision)?
@@ -349,7 +378,7 @@ impl DecisionEnvelope {
             bail!("Feedback does not match its full check report");
         }
         let artifact: Artifact = serde_json::from_value(payload["full_report"].clone())?;
-        let mut envelope = Self::from_check(report)?;
+        let mut envelope = Self::from_check_with_eligibility(report, include_eligibility)?;
         envelope.command_kind = CommandKind::Feedback;
         envelope.evidence_refs = vec![artifact];
         envelope.execution.omissions = [
@@ -408,15 +437,24 @@ impl DecisionEnvelope {
 
     pub fn validate(&self) -> Result<()> {
         if self.schema_uri != SCHEMA_URI
-            || !matches!(self.protocol_version.as_str(), "1.0.0" | PROTOCOL_VERSION)
+            || !matches!(
+                self.protocol_version.as_str(),
+                "1.0.0" | PROTOCOL_VERSION | ELIGIBILITY_VERSION
+            )
         {
             bail!("Unknown decision schema or protocol version");
         }
-        let needs_summary = self.protocol_version == PROTOCOL_VERSION
-            && matches!(
-                self.command_kind,
-                CommandKind::Check | CommandKind::Feedback
-            );
+        let check_or_feedback = matches!(
+            self.command_kind,
+            CommandKind::Check | CommandKind::Feedback
+        );
+        let eligibility_version = self.protocol_version == ELIGIBILITY_VERSION;
+        if self.delivery_eligibility.is_some() != eligibility_version
+            || eligibility_version && !check_or_feedback
+        {
+            bail!("Delivery eligibility conflicts with command kind or protocol version");
+        }
+        let needs_summary = self.protocol_version != "1.0.0" && check_or_feedback;
         if self.summary.is_some() != needs_summary {
             bail!("Decision summary conflicts with command kind or protocol version");
         }
@@ -456,6 +494,12 @@ impl DecisionEnvelope {
         match self.command_kind {
             CommandKind::Check => {
                 let report: Report = serde_json::from_value(self.payload.clone())?;
+                if self
+                    .delivery_eligibility
+                    .is_some_and(|eligibility| eligibility != report.delivery_eligibility())
+                {
+                    bail!("Delivery eligibility conflicts with check report");
+                }
                 if self
                     .summary
                     .as_ref()
@@ -538,6 +582,28 @@ impl DecisionEnvelope {
                 }
             }
             CommandKind::Feedback => {
+                if let Some(eligibility) = self.delivery_eligibility {
+                    let profile = self.payload["profile"]
+                        .as_str()
+                        .ok_or_else(|| anyhow::anyhow!("Missing feedback profile"))?;
+                    let scope = self.payload["scope"]
+                        .as_str()
+                        .ok_or_else(|| anyhow::anyhow!("Missing feedback scope"))?;
+                    if self.payload["pending_delivery_checks"]["total"].as_u64()
+                        != Some(self.gate.pending_check_count as u64)
+                        || eligibility
+                            != DeliveryEligibility::assess(
+                                profile,
+                                scope,
+                                eligibility.selection_mode,
+                                self.gate.outcome,
+                                self.execution.complete,
+                                self.gate.pending_check_count,
+                            )
+                    {
+                        bail!("Delivery eligibility conflicts with feedback");
+                    }
+                }
                 if self.payload["kind"] != "agent_feedback"
                     || self.payload["gate"]["decision"] != serde_json::to_value(self.gate.outcome)?
                     || self.payload["gate"]["complete"] != self.execution.complete

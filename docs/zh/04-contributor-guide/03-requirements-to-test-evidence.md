@@ -322,3 +322,13 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 ### #99
 
 `tests/agent_contracts.rs::category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check` 核对类别规范、agent 提示及检查结果使用同一规则 ID，验证禁用规则不会进入提示，并覆盖违规后修复并通过完整检查的路径。
+
+## Harness 验收（1.8）
+
+| 条款 | 可执行回归用例 |
+| --- | --- |
+| HAR-01 | `tests/execution/junit_counts.rs::named_junit_cases_bind_task_delivery_to_exact_report_identities` 覆盖目标替换、缺失、重复、执行结果及原件保留。 |
+| HAR-02 | `tests/rule_management.rs::import_boundary_cli_distinguishes_declared_forbidden_and_uncovered_imports` 验证独立语言缺口与确定违规并存时的阻塞语义。 |
+| HAR-03 | `tests/decision_envelope.rs::delivery_eligibility_is_opt_in_and_matches_the_exporter` 对照决策协议与实际交付导出结果。 |
+| HAR-04 | `tests/feedback.rs::minimum_feedback_budget_shows_the_single_repair_and_its_source` 核对诊断、原件指针和序列化后的字节数。 |
+| HAR-05 | `tests/quality.rs::authored_inventory_keeps_new_and_indexed_files_but_excludes_ignored_receipts` 检查哪些本地证据和源码进入手写文件门禁。 |

@@ -44,9 +44,10 @@ pub use policy_input::{NextStep, PolicyInputError};
 pub use project::*;
 pub use provenance::*;
 pub use report::{
-    Applicability, Artifact, CheckResult, Diagnostic, Execution, ExecutionStatus,
-    MAX_DIAGNOSTIC_BYTES, MAX_DIAGNOSTICS, MergeRequest, PlanSummary, PolicyEvidence, Range,
-    Recheck, Report, ReportContext, Severity, SnapshotIdentity, Summary, Verdict,
+    Applicability, Artifact, CheckResult, DeliveryEligibility, DeliveryReason, Diagnostic,
+    Execution, ExecutionStatus, MAX_DIAGNOSTIC_BYTES, MAX_DIAGNOSTICS, MergeRequest, PlanSummary,
+    PolicyEvidence, Range, Recheck, Report, ReportContext, Severity, SnapshotIdentity, Summary,
+    Verdict,
 };
 pub use rule_validation::*;
 pub use source_review::*;

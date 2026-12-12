@@ -17,6 +17,149 @@ fn exported(root: &std::path::Path, name: &str) -> Value {
 }
 
 #[test]
+fn delivery_eligibility_is_opt_in_and_matches_the_exporter() {
+    let repository = fixture();
+    let root = repository.path();
+    std::fs::write(root.join("qualitygate.yaml"), "schema_version: 1\nrules: {line-ending: {}}\nprofiles: {quick: {include: [line-ending]}, full: {include: [line-ending]}}\n").unwrap();
+    std::fs::write(root.join("hello.txt"), "changed\n").unwrap();
+    let validator = jsonschema::draft202012::options()
+        .build(&exported(root, "decision"))
+        .unwrap();
+    let default = report(&cli(root, &["check", "--envelope", "--format", "json"]), 0);
+    assert_eq!(default["protocol_version"], "1.1.0");
+    assert!(default.get("delivery_eligibility").is_none());
+    let packages = tempfile::tempdir().unwrap();
+    let destination = packages.path().to_str().unwrap();
+    for (selector, reason) in [
+        (vec![], "eligible"),
+        (vec!["--profile", "quick"], "full_profile_required"),
+        (vec!["--path", "hello.txt"], "delivery_scope_required"),
+        (
+            vec!["--worktree", "--path", "hello.txt"],
+            "delivery_scope_required",
+        ),
+    ] {
+        for feedback in [false, true] {
+            let mut args = vec![
+                "check",
+                "--envelope",
+                "--delivery-eligibility",
+                "--format",
+                "json",
+            ];
+            args.extend(&selector);
+            if feedback {
+                args.push("--feedback");
+            }
+            let envelope = report(&cli(root, &args), 0);
+            assert!(validator.is_valid(&envelope));
+            DecisionEnvelope::parse(&serde_json::to_vec(&envelope).unwrap()).unwrap();
+            assert_eq!(envelope["protocol_version"], "1.2.0");
+            assert_eq!(envelope["gate"]["route"], "accept");
+            assert_eq!(
+                envelope["delivery_eligibility"],
+                json!({
+                    "eligible": reason == "eligible", "reason": reason, "selection_mode":"delivery"
+                })
+            );
+            let mut downgraded = envelope;
+            downgraded["protocol_version"] = json!("1.1.0");
+            assert!(!validator.is_valid(&downgraded));
+        }
+        let mut args = vec![
+            "check",
+            "--format",
+            "json",
+            "--export-delivery",
+            destination,
+        ];
+        args.extend(selector);
+        let export = report(&cli(root, &args), if reason == "eligible" { 0 } else { 2 });
+        assert_eq!(
+            export["delivery"]["artifact"]["path"].is_string(),
+            reason == "eligible"
+        );
+    }
+    std::fs::write(root.join("task.yaml"), "schema_version: 1\ntask_id: delivery\nacceptance:\n  - id: behavior\n    description: Run configured check\n    verification: {kind: command, check_id: behavior, argv: [git, --version]}\n").unwrap();
+    let task = report(
+        &cli(
+            root,
+            &[
+                "check",
+                "--task",
+                "task.yaml",
+                "--envelope",
+                "--delivery-eligibility",
+                "--feedback",
+                "--format",
+                "json",
+            ],
+        ),
+        0,
+    );
+    assert_eq!(task["payload"]["scope"], "task");
+    assert_eq!(task["payload"]["delivery_ready"], true);
+    assert_eq!(task["delivery_eligibility"]["eligible"], true);
+    let task_export = report(
+        &cli(
+            root,
+            &[
+                "check",
+                "--task",
+                "task.yaml",
+                "--export-delivery",
+                destination,
+                "--format",
+                "json",
+            ],
+        ),
+        0,
+    );
+    assert!(task_export["delivery"]["artifact"]["path"].is_string());
+    std::fs::write(root.join("hello.txt"), "changed\r\n").unwrap();
+    let args = [
+        "check",
+        "--envelope",
+        "--delivery-eligibility",
+        "--format",
+        "json",
+    ];
+    let failed = report(&cli(root, &args), 1);
+    assert_eq!(
+        failed["delivery_eligibility"]["reason"],
+        "blocking_findings"
+    );
+    let export = report(
+        &cli(
+            root,
+            &[
+                "check",
+                "--format",
+                "json",
+                "--export-delivery",
+                destination,
+            ],
+        ),
+        1,
+    );
+    assert!(export["delivery"].is_null());
+    let early = report(
+        &cli(root, &[&args[..], &["--base", "no-such-revision"]].concat()),
+        2,
+    );
+    assert!(early.get("delivery_eligibility").is_none());
+    assert_eq!(early["gate"]["decision"], "incomplete");
+    assert!(
+        !cli(
+            root,
+            &["check", "--delivery-eligibility", "--format", "json"]
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
 fn check_and_feedback_envelopes_bind_scope_on_every_platform() {
     let repository = fixture();
     let root = repository.path();
