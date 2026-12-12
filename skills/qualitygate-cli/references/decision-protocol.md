@@ -33,7 +33,8 @@ profile and scope. `selection_mode` records the underlying scope, including
 `null` for older reports that lack selection evidence. An early snapshot or
 configuration failure can return exit 2 before an envelope exists. Require a
 valid affirmative envelope before scheduling export. Export rechecks the
-snapshot and writes its own artifact. The feedback payload's existing
+snapshot and writes its own artifact. For a feedback audit, verify the
+referenced full report's digest and inspect its selection evidence. The feedback payload's existing
 `delivery_ready` flag describes task acceptance.
 
 For `import-boundary`, a configured import may have a confirmed error even when
