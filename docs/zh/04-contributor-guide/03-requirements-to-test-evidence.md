@@ -245,7 +245,8 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | 需求领域 | 主要可重复证据 |
 | --- | --- |
 | CI-NODE-01：Node 24 action 运行时，显式关闭 npm 自动缓存 | `.github/workflows/pr-checks.yml` 的 `eslint-project` 实际执行 ESLint ratchet 与修复测试；`.github/workflows/release.yml` 使用相同 setup 输入。`tests/quality/skill_package.rs` 验证发布打包，不执行发布。 |
-| CI-WINDOWS-01 与 macOS 目标覆盖 | `tests/quality/gates.rs::documentation_repository_integration_gate_covers_cargo_targets` 按 Cargo 元数据核对原生分组。对照 `--all-targets` 逐目标核对完整及仅忽略用例的 `--list` 清单。每个平台的五个作业与 Windows 两种原生 Shell 预检均须通过，取消仍属未完成。 |
+| CI-WINDOWS-01 与 macOS 目标覆盖 | `tests/quality/gates.rs::documentation_repository_integration_gate_covers_cargo_targets` 按 Cargo 元数据核对原生分组。对照 `--all-targets` 逐目标核对完整及仅忽略用例的 `--list` 清单。每个平台的四个作业与 Windows 两种原生 Shell 预检均须通过，取消仍属未完成。 |
+| PR 排队顺序与独立的失败证据 | `tests/quality/gates.rs::slow_pr_gates_queue_immediately_and_format_failure_keeps_short_checks_runnable` 核对长作业的依赖、格式与集成命令、短作业的取消条件。对照工作流创建时间、作业开始时间和完成时间。 |
 | DIST-01 发布顺序 | `tests/quality/gates.rs::release_builds_wait_for_every_parallel_gate_and_only_pushes_publish` 验证依赖关系。手动试运行发布工作流，并用完整、缺少成员和被截断的归档验证清单检查。 |
 | CI-ARTIFACT-01：Node 24 证据上传与静态 Pages 交付 | `tests/quality/site.rs::pages_workflow_deploys_only_the_static_site_from_main` 绑定站点路径及隐藏文件排除；`tests/quality/skill_package.rs` 校验打包。架构/覆盖率实际上传、`.github/workflows/selfcheck.yml` 三平台产物及 `.github/workflows/pages.yml` 部署需分别保留执行证据。 |
 | CI-INVENTORY-01：由 Cargo 发现集成目标 | `tests/quality/gates.rs::documentation_repository_integration_gate_covers_cargo_targets` 使用有界、离线的 Cargo 元数据核对仓库策略，拒绝目标遗漏或过滤。`qualitygate.yaml` 与 CI `rust-integration` 作业使用字面量 `*` 目标选择器；实际执行与 `--list` 清单验证所选测试。忽略测试仍需在文档规定的环境中单独执行。 |

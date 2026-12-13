@@ -48,18 +48,23 @@ filters. Ignored tests remain excluded from the default run and require separate
 execution in their documented environments. Existing live producer CI jobs
 continue to provide their tool-specific evidence.
 
-Windows and macOS run the same three groups in five parallel jobs per platform.
-The largest group, integration targets starting with a through m, uses three
+PR checks queue the native suites, Linux integration, Miri, ASan and coverage
+immediately. Shorter checks can wait for formatting to finish. Their
+[`!cancelled()` condition](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+keeps them runnable after a formatting failure. Formatting still has to pass.
+
+Windows and macOS run the same three groups in four parallel jobs per platform.
+The largest group, integration targets starting with a through m, uses two
 jobs. Cargo expands the quoted globs, including newly added targets.
 
 | Group | Cargo selectors |
 | --- | --- |
 | Core | `--lib --bins --examples --benches` |
-| Integration a–m | `--test '[a-c]*'`, `--test '[d-h]*'`, `--test '[i-m]*'` |
+| Integration a–m | `--test '[a-d]*'`, `--test '[e-m]*'` |
 | Other integration | `--test '[!a-m]*'` |
 
 Each job runs `cargo test --locked --all-features` with its selectors and a
-30-minute budget. The Windows a–c job also runs both native shell preflights.
+30-minute budget. The Windows a–d job also runs both native shell preflights.
 All jobs must pass. When changing the split, compare each target's `-- --list`
 and `-- --ignored --list` output with the local `--all-targets` run. Include empty
 targets and check that every target occurs exactly once.
@@ -70,7 +75,8 @@ omits debug information to reduce linking and repeated executable hashing.
 Debug assertions and overflow checks stay enabled. Test builds optimize the
 three YAML dependencies used for repeated rule validation (`saphyr-parser`,
 `serde_norway` and `unsafe-libyaml-norway`) at level 2. The repository selfcheck
-uses the same profile. For full debugger information set
+uses `--profile=test` as one argument so older CLIs can distinguish the
+selfcheck from a Cargo test run. For full debugger information set
 `CARGO_PROFILE_TEST_DEBUG=2`, as Miri and ASan do in CI. Local dev and release
 profiles keep their existing settings.
 

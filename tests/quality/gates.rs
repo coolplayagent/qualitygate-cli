@@ -84,6 +84,18 @@ async fn documentation_repository_integration_gate_covers_cargo_targets() {
         "Unselected integration targets: {missing:?}"
     );
     check_native_partition(&targets);
+
+    // Older CLI versions classify any standalone "test" argument as a
+    // request for Cargo test evidence, even after the "run" subcommand.
+    let selfcheck = policy["checks"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "selfcheck")
+        .unwrap();
+    let args = selfcheck["argv"].as_sequence().unwrap();
+    assert!(args.iter().any(|arg| arg == "--profile=test"));
+    assert!(!args.iter().any(|arg| arg == "test"));
 }
 
 fn workflow(file: &str) -> Value {
@@ -134,6 +146,42 @@ fn check_native_partition(targets: &[&str]) {
             step["if"] == condition
                 && step["run"] == "cargo test --locked --all-features ${{ matrix.suite.targets }}"
         }));
+    }
+}
+
+#[test]
+fn slow_pr_gates_queue_immediately_and_format_failure_keeps_short_checks_runnable() {
+    let ci = workflow("pr-checks.yml");
+    let jobs = &ci["jobs"];
+    for name in ["miri", "coverage", "cross-platform", "address-sanitizer"] {
+        assert!(
+            jobs[name].is_mapping() && jobs[name]["needs"].is_null(),
+            "{name}"
+        );
+    }
+    let ready = "github.event_name != 'pull_request' || github.event.pull_request.draft == false";
+    for (name, command) in [
+        ("format", "cargo fmt --all -- --check"),
+        (
+            "rust-integration",
+            "cargo test --locked --no-fail-fast --test '*' --all-features",
+        ),
+    ] {
+        let job = &jobs[name];
+        assert!(job["needs"].is_null());
+        assert_eq!(job["if"], ready);
+        let steps = job["steps"].as_sequence().unwrap();
+        for required in [command, "git diff --exit-code"] {
+            assert!(steps.iter().any(|step| step["run"] == required), "{name}");
+        }
+    }
+    assert_eq!(jobs["stable"]["needs"], "format");
+    for (name, job) in jobs.as_mapping().unwrap() {
+        if job["needs"] == "format" {
+            let condition = job["if"].as_str().unwrap();
+            assert!(condition.contains("!cancelled()"), "{name:?}");
+            assert!(!condition.contains("success()"), "{name:?}");
+        }
     }
 }
 

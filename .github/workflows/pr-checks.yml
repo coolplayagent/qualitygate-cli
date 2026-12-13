@@ -16,8 +16,38 @@ permissions:
   contents: read
 
 jobs:
-  stable:
+  # Queue the longest jobs immediately. Short checks wait for formatting to
+  # finish, even on a formatting failure, and still stop on cancellation.
+  format:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: git diff --exit-code
+
+  rust-integration:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup show
+      - run: cargo test --locked --no-fail-fast --test '*' --all-features
+      - run: git diff --exit-code
+
+  stable:
+    needs: format
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: ${{ matrix.gate }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -28,16 +58,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - gate: format
-            command: cargo fmt --all -- --check
           - gate: check
             command: cargo check --locked --all-targets --all-features
           - gate: clippy
             command: cargo clippy --locked --all-targets --all-features -- -D warnings
           - gate: unit-test
             command: cargo test --locked --lib --bins --all-features
-          - gate: rust-integration
-            command: cargo test --locked --no-fail-fast --test '*' --all-features
           - gate: selfcheck-minimal
             command: cargo run --locked -- selfcheck --fixture minimal --format json
           - gate: documentation
@@ -88,12 +114,10 @@ jobs:
         suite:
           - name: core
             targets: --lib --bins --examples --benches
-          - name: integration-a-c
-            targets: --test '[a-c]*'
-          - name: integration-d-h
-            targets: --test '[d-h]*'
-          - name: integration-i-m
-            targets: --test '[i-m]*'
+          - name: integration-a-d
+            targets: --test '[a-d]*'
+          - name: integration-e-m
+            targets: --test '[e-m]*'
           - name: integration-other
             targets: --test '[!a-m]*'
     steps:
@@ -106,7 +130,7 @@ jobs:
           TMP: ${{ runner.temp }}
         run: cargo test --locked --all-features ${{ matrix.suite.targets }}
       - name: Native PowerShell preflight in a path with spaces
-        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-c'
+        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-d'
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'qualitygate preflight powershell'
@@ -121,7 +145,7 @@ jobs:
           & $bin doctor --root $root --worktree --probe-tools --format json
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell doctor failed' }
       - name: Native Git Bash preflight with explicit path conversion
-        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-c'
+        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-d'
         shell: bash
         run: |
           qualitygate_root="$(cygpath -u "$RUNNER_TEMP")/qualitygate preflight git bash"
@@ -175,6 +199,8 @@ jobs:
         run: cargo test --locked --test maven -- --ignored --nocapture --test-threads=1
 
   python-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -188,6 +214,8 @@ jobs:
         run: cargo test --locked --test python -- --ignored --nocapture
 
   java-compatibility:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -201,6 +229,8 @@ jobs:
         run: cargo test --locked --test compatibility_live -- --ignored --nocapture
 
   java-deprecation:
+    needs: format
+    if: ${{ !cancelled() }}
     name: java-deprecation (JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -226,6 +256,8 @@ jobs:
         run: cargo test --locked --test java_deprecation --test java_forbidden_annotation -- --ignored --nocapture
 
   sarif-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -238,6 +270,8 @@ jobs:
         run: cargo test --locked --test clippy_ratchet -- --ignored --nocapture
 
   c-family-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -251,6 +285,8 @@ jobs:
         run: cargo test --locked --test c_family_ratchet -- --ignored --nocapture
 
   eslint-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -271,6 +307,8 @@ jobs:
         run: cargo test --locked --test language_deprecation real_typed_eslint -- --ignored --nocapture
 
   shell-deprecation:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -287,6 +325,8 @@ jobs:
         run: cargo test --locked --test language_deprecation real_shellcheck -- --ignored --nocapture
 
   python-deprecation:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -307,6 +347,8 @@ jobs:
         run: cargo test --locked --test python_deprecation -- --ignored --nocapture
 
   golangci-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -326,6 +368,8 @@ jobs:
         run: cargo test --locked --test golangci_ratchet -- --ignored --nocapture
 
   ruff-project:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -344,6 +388,8 @@ jobs:
         run: cargo test --locked --test ruff_ratchet -- --ignored --nocapture
 
   coverage-producers:
+    needs: format
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

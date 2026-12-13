@@ -39,17 +39,21 @@ benchmark、文档与架构门禁仍分别报告结果。仓库质量测试通�
 输出核对策略选择器，拒绝漏选目标、混入单元目标或按测试名过滤。默认运行仍跳过忽略测试，
 这些测试需要在文档规定的环境中单独执行。现有 live producer CI 作业继续提供各自工具的执行证据。
 
-Windows 和 macOS 各用五个并行作业执行相同的三组目标。耗时最长的 a–m 组拆为三个作业。
+PR 工作流先排入跨平台原生测试、Linux 集成测试、Miri、ASan 和覆盖率检查。
+部分短作业等格式检查结束后再排队。[`!cancelled()` 条件](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)
+让格式检查失败时这些作业仍能运行。格式检查本身仍须通过。
+
+Windows 和 macOS 各用四个并行作业执行相同的三组目标。耗时最长的 a–m 组拆为两个作业。
 Cargo 展开带引号的互补 glob，自动纳入新增集成目标。
 
 | 分组 | Cargo 选择器 |
 | --- | --- |
 | 核心目标 | `--lib --bins --examples --benches` |
-| 集成目标 a–m | `--test '[a-c]*'`、`--test '[d-h]*'`、`--test '[i-m]*'` |
+| 集成目标 a–m | `--test '[a-d]*'`、`--test '[e-m]*'` |
 | 其余集成目标 | `--test '[!a-m]*'` |
 
 每个作业使用 `cargo test --locked --all-features` 和对应选择器，保留 30 分钟预算。
-Windows 的 a–c 作业还执行 PowerShell 和 Git Bash 原生预检。所有作业均须通过。
+Windows 的 a–d 作业还执行 PowerShell 和 Git Bash 原生预检。所有作业均须通过。
 调整分组时，逐目标比较各组与本地 `--all-targets` 的 `-- --list` 和
 `-- --ignored --list` 清单，包含空目标。每个目标必须恰好出现一次。
 详见 [Cargo 目标选择](https://doc.rust-lang.org/cargo/commands/cargo-test.html#target-selection)。
@@ -58,7 +62,8 @@ Windows 的 a–c 作业还执行 PowerShell 和 Git Bash 原生预检。所有�
 减少链接和反复计算可执行文件摘要的开销。调试断言与溢出检查仍显式启用。
 测试构建对反复校验规则用到的三个 YAML 依赖（`saphyr-parser`、`serde_norway` 和
 `unsafe-libyaml-norway`）使用 2 级优化。
-仓库自检使用同一测试配置。需要完整调试信息时可设置 `CARGO_PROFILE_TEST_DEBUG=2`，
+仓库自检使用单个参数 `--profile=test`，避免旧版 CLI 将自检误判为 Cargo 测试命令。
+需要完整调试信息时可设置 `CARGO_PROFILE_TEST_DEBUG=2`，
 与 CI 中的 Miri 和 ASan 一致。本地 dev 和 release 配置保持不变。
 
 发布流程先核验版本和格式，再并行执行三项作业。编译、Clippy 与包校验共用一个作业，
