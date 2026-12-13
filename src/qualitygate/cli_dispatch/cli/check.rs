@@ -65,14 +65,12 @@ pub(crate) async fn run(
         trust_store: args.trust_store,
         evidence_dir: args.evidence_dir,
     };
+    let base = args.expect_base.as_deref();
+    let content = args.expect_content_digest.as_deref();
     if let Some(destination) = args.export_delivery {
-        let export = application::delivery::check_with_expected_content(
-            options,
-            args.expect_base.as_deref(),
-            args.expect_content_digest.as_deref(),
-            destination,
-        )
-        .await?;
+        let export =
+            application::delivery::check_with_expected_content(options, base, content, destination)
+                .await?;
         let code = export.report.gate.decision.exit_code();
         let output = tokio::task::spawn_blocking(move || {
             render::metadata(&serde_json::to_value(export)?, format)
@@ -80,21 +78,14 @@ pub(crate) async fn run(
         .await??;
         return Ok((output, code));
     }
-    let report = application::check_with_expected_content(
-        options,
-        args.expect_base.as_deref(),
-        args.expect_content_digest.as_deref(),
-    )
-    .await?;
-    let code = report.gate.decision.exit_code();
     if args.feedback {
         let max_bytes = args.feedback_max_bytes.unwrap_or(32768) as usize;
+        let (report, feedback) =
+            application::feedback::check(options, base, content, max_bytes, args.severity).await?;
+        let code = report.gate.decision.exit_code();
         if !envelope {
-            let feedback = application::feedback::render(report, max_bytes, args.severity).await?;
             return Ok((feedback, code));
         }
-        let (report, feedback) =
-            application::feedback::render_retaining(report, max_bytes, args.severity).await?;
         let output = tokio::task::spawn_blocking(move || -> Result<String> {
             let payload: serde_json::Value = serde_json::from_str(&feedback)?;
             config::decision_schema::validate_feedback(&payload)?;
@@ -104,21 +95,21 @@ pub(crate) async fn run(
                     payload,
                     args.delivery_eligibility,
                 )?;
-            let mut output = serde_json::to_string(&envelope)?;
-            if output.len() + 1 > max_bytes {
-                envelope.compact_feedback()?;
-                output = serde_json::to_string(&envelope)?;
-            }
+            let output = envelope.bounded_feedback_json(max_bytes)?;
             config::decision_schema::validate_feedback(&envelope.payload)?;
             config::decision_schema::validate_decision(&serde_json::to_value(&envelope)?)?;
-            if output.len() + 1 > max_bytes {
-                bail!("Feedback envelope exceeds byte limit; inspect the retained full report");
-            }
             Ok(output)
         })
         .await??;
         return Ok((output, code));
     }
+    let application::PersistedCheck { report, json } =
+        application::check_persisted(options, base, content).await?;
+    let code = report.gate.decision.exit_code();
+    if format == Format::Json && !envelope && args.severity.is_none() {
+        return Ok((json, code));
+    }
+    drop(json);
     if envelope {
         let output = tokio::task::spawn_blocking(move || {
             let envelope =

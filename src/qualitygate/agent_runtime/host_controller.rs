@@ -147,22 +147,34 @@ async fn check(
         || report.policy.resolved_commit.as_deref() != Some(&options.policy_ref)
         || report.policy.task_contract_source.as_deref() != Some(&options.task)
         || report.scope != "task"
+        || report.selection.as_ref().is_none_or(|selection| {
+            selection.mode != crate::domain::check_scope::CheckScope::Delivery
+        })
         || report.profile != "full"
         || !report.plan.pending_delivery_checks.is_empty()
     {
         bail!("CLI report does not match the fixed task, policy, base or full scope");
     }
+    report.validate_recorded_results()?;
     contract::unchanged(options, runtime).await?;
     // Authoritative evidence is the direct child stdout retained in memory, not
     // a file path or report submitted by the consuming agent.
     let bytes = serde_json::to_vec_pretty(&report)?;
-    let full_report = save(evidence, &format!("{label}-report.json"), &bytes)?;
-    let (report, feedback) = if matches!(options.feedback_mode, FeedbackMode::Compact) {
-        let (report, feedback) =
-            crate::application::feedback::render_retaining(report, 32768, None).await?;
-        (report, feedback.into_bytes())
+    let full_report = save_artifact(evidence, &format!("{label}-report.json"), &bytes)?;
+    let feedback = if matches!(options.feedback_mode, FeedbackMode::Compact) {
+        // Reuse the retained bytes' identity on this controller's blocking
+        // worker. Preserve the report's original embedded locator for replay.
+        let mut artifact = full_report.clone();
+        artifact.path.clone_from(
+            &report
+                .context
+                .as_ref()
+                .context("Feedback requires a persisted report context")?
+                .report_path,
+        );
+        crate::domain::feedback::render(&report, artifact, 32768, None)?.into_bytes()
     } else {
-        (report, bytes)
+        bytes
     };
     let reference = json!({"argv":argv,"stdout":stdout,"stderr":stderr,"full_report":full_report,"gate":report.gate,
         "snapshot":report.snapshot,"policy":report.policy,"duration_ms":output.duration_ms,"delivery":delivery});
@@ -284,18 +296,10 @@ async fn execute(
             &format!("attempt-{attempt}-agent-stderr.log"),
             &output.stderr,
         )?;
-        let events: Vec<Value> = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
-        let usage = events
-            .iter()
-            .rev()
-            .find(|event| event["type"] == "turn.completed")
-            .map(|event| event["usage"].clone());
+        let (usage, usage_status) = latest_usage(&output.stdout);
         let record = &mut ledger["attempts"][attempt as usize - 1];
         record["agent"] = json!({"stdout":stdout,"stderr":stderr,"exit_code":output.exit_code,"timed_out":output.timed_out,
-            "capture_error":output.capture_error,"duration_ms":output.duration_ms,"usage":usage,"cost":null,"actual_model":null});
+            "capture_error":output.capture_error,"duration_ms":output.duration_ms,"usage":usage,"usage_status":usage_status,"cost":null,"actual_model":null});
         record["status"] = json!("agent_finished");
         record["input_channel"] = json!(if output.capture_error.is_none() {
             "stdin_provided"
@@ -314,30 +318,10 @@ async fn execute(
             return Ok(());
         }
         if let (Some(relative), Some(original)) = (&options.replacement_file, replacement) {
-            let message = if let Ok(proposal) = serde_json::from_slice::<Value>(&output.stdout)
-                && proposal.get("path").is_some()
-                && proposal.get("content").is_some()
-            {
-                serde_json::to_string(&proposal)?
-            } else {
-                events
-                    .iter()
-                    .rev()
-                    .find(|event| {
-                        event["type"] == "item.completed"
-                            && event["item"]["type"] == "agent_message"
-                    })
-                    .and_then(|event| event["item"]["text"].as_str())
-                    .context("No final agent replacement message")?
-                    .to_owned()
-            };
-            let root = options.root.clone();
-            let relative = relative.clone();
+            let message = std::str::from_utf8(&output.stdout)
+                .context("Agent replacement must be valid UTF-8")?;
             ledger["attempts"][attempt as usize - 1]["replacement"] =
-                tokio::task::spawn_blocking(move || {
-                    apply_replacement(&root, &relative, &original, &message)
-                })
-                .await??;
+                apply_replacement(&options.root, relative, &original, message)?;
             ledger["attempts"][attempt as usize - 1]["changes"] =
                 changes(options, evidence, &format!("attempt-{attempt}")).await?;
         }

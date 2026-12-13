@@ -3,12 +3,52 @@ use super::{File, MAX_FILES};
 use anyhow::{Context, Result, bail};
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 pub async fn run_git(root: &Path, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
     run_git_timeout(root, args, input, Duration::from_secs(30)).await
+}
+
+/// Git prints one record terminator. Other trailing whitespace belongs to
+/// the directory name and removing it could select a different repository.
+pub(super) async fn repository_root(root: &Path) -> Result<PathBuf> {
+    let output = run_git(root, &["rev-parse", "--show-toplevel"], None).await?;
+    let path = std::str::from_utf8(&output)?
+        .strip_suffix('\n')
+        .context("Git did not terminate the repository root")?;
+    #[cfg(windows)]
+    let path = path.strip_suffix('\r').unwrap_or(path);
+    if !Path::new(path).is_absolute() || path.contains('\0') {
+        bail!("Git did not return an absolute repository root");
+    }
+    Ok(PathBuf::from(path))
+}
+
+/// Pin each selected name once inside a single acquisition. A new capture,
+/// including the final source recheck, always resolves the refs afresh.
+pub(super) struct Revisions<'a> {
+    root: &'a Path,
+    ids: BTreeMap<String, String>,
+}
+
+impl<'a> Revisions<'a> {
+    pub(super) fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            ids: BTreeMap::new(),
+        }
+    }
+
+    pub(super) async fn resolve(&mut self, reference: &str) -> Result<String> {
+        if let Some(id) = self.ids.get(reference) {
+            return Ok(id.clone());
+        }
+        let id = resolve_commit(self.root, reference).await?;
+        self.ids.insert(reference.into(), id.clone());
+        Ok(id)
+    }
 }
 
 pub(super) async fn run_git_before(
@@ -82,10 +122,14 @@ pub async fn resolve_commit(root: &Path, reference: &str) -> Result<String> {
     )
     .await?;
     let oid = std::str::from_utf8(&output)?.trim();
-    if ![40, 64].contains(&oid.len()) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !valid_oid(oid) {
         bail!("Invalid resolved commit");
     }
     Ok(oid.into())
+}
+
+fn valid_oid(oid: &str) -> bool {
+    [40, 64].contains(&oid.len()) && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub async fn read_commit(root: &Path, reference: &str) -> Result<BTreeMap<String, File>> {
@@ -98,18 +142,23 @@ pub async fn read_commit_with_options(
     options: &super::CaptureOptions,
 ) -> Result<BTreeMap<String, File>> {
     let acquisition = Acquisition::new(options)?;
-    tokio::time::timeout(options.timeout, commit(root, reference, &acquisition))
-        .await
-        .context("Snapshot acquisition timed out")?
+    tokio::time::timeout(options.timeout, async {
+        let id = resolve_commit(root, reference).await?;
+        resolved_tree(root, &id, &acquisition).await
+    })
+    .await
+    .context("Snapshot acquisition timed out")?
 }
 
-pub(super) async fn commit(
+pub(super) async fn resolved_tree(
     root: &Path,
-    reference: &str,
+    id: &str,
     acquisition: &Acquisition,
 ) -> Result<BTreeMap<String, File>> {
-    let reference = resolve_commit(root, reference).await?;
-    let listing = run_git(root, &["ls-tree", "-r", "-z", &reference], None).await?;
+    if !valid_oid(id) {
+        bail!("Expected a resolved Git commit ID");
+    }
+    let listing = run_git(root, &["ls-tree", "-r", "-z", id], None).await?;
     read_entries(root, listing, false, acquisition).await
 }
 

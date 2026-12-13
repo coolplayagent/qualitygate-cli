@@ -244,6 +244,53 @@ async fn failed_probe_and_missing_artifact_directory_preserve_execution_gap_reas
 
 #[cfg(unix)]
 #[tokio::test]
+async fn missing_case_keeps_other_findings_only_when_the_producer_exit_is_valid() {
+    let body = r#"<testsuite><testcase classname="Orders" name="unrelated"><failure message="bad order"/></testcase></testsuite>"#;
+    for (code, status, confirmed) in [
+        (0, ExecutionStatus::Blocked, true),
+        (1, ExecutionStatus::Blocked, true),
+        (3, ExecutionStatus::ToolError, false),
+    ] {
+        let script = format!("printf '%s' '{body}'; exit {code}");
+        let mut command = check(&["sh", "-c", &script]);
+        command.findings_exit_codes = vec![1];
+        command.tools =
+            serde_json::from_value(json!([{"id":"git","argv":["git","--version"]}])).unwrap();
+        command.reports = serde_json::from_value(json!([{
+            "path":"orders.xml", "format":"junit", "from_stdout":true,
+            "expected_cases":[{"classname":"Orders","name":"idempotent"}]
+        }]))
+        .unwrap();
+        let result = run(&command, None).await;
+        assert_eq!(
+            result.execution.status, status,
+            "{:?}",
+            result.execution.reason
+        );
+        assert_eq!(result.verdict, None);
+        assert_eq!(result.independent_findings, confirmed);
+        assert_eq!(result.has_confirmed_findings(), confirmed);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("bad order"))
+        );
+        assert_eq!(
+            result.metadata["orders.xml:expected_cases"][0]["outcome"],
+            "missing"
+        );
+        let reason = result.execution.reason.unwrap();
+        assert!(reason.contains(if confirmed {
+            "idempotent"
+        } else {
+            "unexpected"
+        }));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn test_discovery_is_required_even_when_runner_exits_successfully() {
     use std::os::unix::fs::PermissionsExt;
     let tools = tempfile::tempdir().unwrap();
@@ -257,6 +304,16 @@ async fn test_discovery_is_required_even_when_runner_exits_successfully() {
             "cargo",
             "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
             Some(Verdict::Fail),
+        ),
+        (
+            "cargo",
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+            Some(Verdict::Fail),
+        ),
+        (
+            "cargo",
+            "test result: ok. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+            None,
         ),
         ("cargo", "no discovery evidence", None),
         ("pytest", "2 tests passed", None),

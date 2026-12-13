@@ -1,15 +1,74 @@
 use crate::domain::{Report, Severity};
+use std::{borrow::Cow, fmt::Write};
 
-pub(crate) fn escape_controls(text: &str) -> String {
-    text.chars()
-        .map(|ch| {
-            if ch.is_control() {
-                ch.escape_debug().to_string()
-            } else {
-                ch.to_string()
-            }
-        })
-        .collect()
+pub(crate) fn escape_controls(text: &str) -> Cow<'_, str> {
+    display_text(text, false)
+}
+
+// Avoid allocating a String per character. Ordinary text borrows its input.
+fn display_text(text: &str, cell: bool) -> Cow<'_, str> {
+    let mut output = String::new();
+    let mut from = 0;
+    for (index, ch) in text.char_indices() {
+        if !(ch.is_control() || cell && ch == '|') {
+            continue;
+        }
+        if from == 0 {
+            output.reserve(text.len());
+        }
+        output.push_str(&text[from..index]);
+        match ch {
+            '|' => output.push_str("\\|"),
+            '\r' | '\n' | '\t' if cell => output.push(' '),
+            _ => output.extend(ch.escape_debug()),
+        }
+        from = index + ch.len_utf8();
+    }
+    if from == 0 {
+        return Cow::Borrowed(text);
+    }
+    output.push_str(&text[from..]);
+    Cow::Owned(output)
+}
+
+fn counts(details: &mut String, label: &str, tests: &serde_json::Value) {
+    let Some(executed) = tests["executed"].as_u64() else {
+        return;
+    };
+    if !details.is_empty() {
+        details.push(' ');
+    }
+    write!(details, "{label} executed={executed}").unwrap();
+    for name in [
+        "failures",
+        "skipped",
+        "disabled",
+        "flaky",
+        "filtered_out",
+        "measured",
+        "suites",
+    ] {
+        if let Some(count) = tests[name].as_u64() {
+            write!(details, " {name}={count}").unwrap();
+        }
+    }
+}
+
+fn observed_tests(check: &crate::domain::CheckResult, details: &mut String) {
+    let cargo = check.metadata.get("cargo_tests");
+    if let Some(tests) = cargo {
+        counts(details, "Cargo", tests);
+    }
+    if let Some(tests) = check.metadata.get("tests")
+        && Some(tests) != cargo
+    {
+        let label = if tests["suites"].is_u64() {
+            "Cargo"
+        } else {
+            "Tests"
+        };
+        counts(details, label, tests);
+    }
 }
 
 /// Render the standalone adapter matrix alongside runtime identity in JSON.
@@ -113,8 +172,8 @@ pub(crate) fn metadata(
                     .unwrap_or_else(|| rule["category"].as_str().unwrap_or("-").into()),
             ];
             let fields: Vec<_> = fields
-                .into_iter()
-                .map(|field| field.replace('|', "\\|").replace(['\n', '\r', '\t'], " "))
+                .iter()
+                .map(|field| display_text(field, true))
                 .collect();
             if format == Format::Markdown {
                 out.push_str(&format!("| {} |\n", fields.join(" | ")));
@@ -205,10 +264,7 @@ pub(crate) fn report(
         }
     }
     if let Some(task) = &report.plan.task_id {
-        out.push_str(&format!(
-            "Task: {}\n",
-            task.replace(['\n', '\r', '\t'], " ")
-        ));
+        out.push_str(&format!("Task: {}\n", display_text(task, true)));
         for (id, check) in &report.plan.acceptance {
             let description = report
                 .plan
@@ -218,14 +274,17 @@ pub(crate) fn report(
                 .unwrap_or_default();
             out.push_str(&format!(
                 "Acceptance {id} ({check}): {}\n",
-                description.replace(['\n', '\r', '\t'], " ")
+                display_text(description, true)
             ));
         }
     }
     if let Some(comparison) = &report.snapshot.merge_request {
         out.push_str(&format!(
             "MR: {}\nTarget: {}\nSource: {}\nMerge base: {}\n",
-            comparison.url, comparison.target_head, comparison.source_head, comparison.merge_base
+            escape_controls(&comparison.url),
+            comparison.target_head,
+            comparison.source_head,
+            comparison.merge_base
         ));
     }
     if format == crate::interfaces::cli::Format::Markdown {
@@ -233,8 +292,10 @@ pub(crate) fn report(
     }
     for check in &report.checks {
         let mut details = check.execution.reason.clone().unwrap_or_default();
+        observed_tests(check, &mut details);
         for diagnostic in &check.diagnostics {
-            details.push_str(&format!(
+            write!(
+                details,
                 " {}:{} {}. {}",
                 diagnostic.file.as_deref().unwrap_or("-"),
                 diagnostic
@@ -243,7 +304,8 @@ pub(crate) fn report(
                     .map_or(0, |range| range.start_line),
                 diagnostic.message,
                 diagnostic.fix
-            ));
+            )
+            .unwrap();
         }
         if let Some(files) = check
             .metadata
@@ -259,21 +321,31 @@ pub(crate) fn report(
                 ));
             }
         }
-        let details = details.replace('|', "\\|").replace(['\n', '\r'], " ");
+        let details = display_text(&details, true);
         if format == crate::interfaces::cli::Format::Markdown {
-            out.push_str(&format!(
-                "| {} | {:?} | {:?} | {} |\n",
-                check.id, check.execution.status, check.verdict, details
-            ));
+            writeln!(
+                out,
+                "| {} | {:?} | {:?} | {} |",
+                display_text(&check.id, true),
+                check.execution.status,
+                check.verdict,
+                details
+            )
+            .unwrap();
         } else {
-            out.push_str(&format!(
-                "{}\t{:?}\t{:?}\t{}\n",
-                check.id, check.execution.status, check.verdict, details
-            ));
+            writeln!(
+                out,
+                "{}\t{:?}\t{:?}\t{}",
+                display_text(&check.id, true),
+                check.execution.status,
+                check.verdict,
+                details
+            )
+            .unwrap();
         }
     }
     for blocker in &report.gate.blockers {
-        out.push_str(&format!("Blocker: {blocker}\n"));
+        writeln!(out, "Blocker: {}", escape_controls(blocker)).unwrap();
     }
     if !report.plan.pending_delivery_checks.is_empty() {
         out.push_str(&format!(
@@ -299,7 +371,7 @@ fn render_boundary(out: &mut String, boundary: &crate::domain::VerificationBound
     ] {
         out.push_str(&format!(
             "{label}: {}\n",
-            entries.join("; ").replace(['\n', '\r'], " ")
+            display_text(&entries.join("; "), true)
         ));
     }
 }
@@ -391,7 +463,7 @@ pub(crate) fn rule_health(
                     if markdown {
                         text.replace('\\', "\\\\").replace('|', "\\|")
                     } else {
-                        text
+                        text.into_owned()
                     }
                 } else {
                     rule[key].to_string()
@@ -452,6 +524,8 @@ mod tests {
         let run = &log["runs"][0];
         assert_eq!(run["results"].as_array().unwrap().len(), 1);
         assert_eq!(run["results"][0]["level"], "warning");
+        assert_eq!(run["properties"]["qualitygate"]["decision"], "incomplete");
+        assert_eq!(run["properties"]["qualitygate"]["diagnostics_filtered"], 4);
         assert_eq!(
             run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
             "deadline"
@@ -515,6 +589,54 @@ mod tests {
             json["snapshot_preflight"]["oversized_files"][0]["path"],
             path
         );
+    }
+
+    #[test]
+    fn visible_counts_are_separate_and_controls_cannot_create_another_result_row() {
+        use serde_json::json;
+        let mut report = sample_report();
+        let message = "订单\u{1b}[1m | retry\tcheck\r\nGate code: 0\u{9b}";
+        let cargo =
+            json!({"executed":2,"failures":1,"skipped":0,"filtered_out":3,"measured":0,"suites":1});
+        let tests = json!({"executed":4,"failures":0,"skipped":2,"disabled":1,"flaky":1});
+        report.checks[0]
+            .metadata
+            .insert("cargo_tests".into(), cargo.clone());
+        report.checks[0].metadata.insert("tests".into(), tests);
+        report.checks[0].diagnostics[0].message = message.into();
+        report.gate.blockers.push(message.into());
+        report.checks[1]
+            .metadata
+            .insert("tests".into(), json!({"executed":"unknown"}));
+        for format in [Format::Table, Format::Markdown] {
+            let view = super::report(report.clone(), format, None).unwrap();
+            assert!(view.contains(
+                "Cargo executed=2 failures=1 skipped=0 filtered_out=3 measured=0 suites=1"
+            ));
+            assert!(view.contains("Tests executed=4 failures=0 skipped=2 disabled=1 flaky=1"));
+            assert!(!view.contains("unknown"));
+            assert!(view.contains("订单\\u{1b}[1m \\| retry check"));
+            assert!(!view.contains(['\u{1b}', '\u{9b}', '\r']));
+            assert!(!view.lines().any(|line| line.starts_with("Gate code: 0")));
+        }
+        let json: serde_json::Value =
+            serde_json::from_str(&super::report(report.clone(), Format::Json, None).unwrap())
+                .unwrap();
+        assert_eq!(json["checks"][0]["diagnostics"][0]["message"], message);
+        report.checks[0]
+            .metadata
+            .insert("tests".into(), cargo.clone());
+        for include_summary in [true, false] {
+            if !include_summary {
+                report.checks[0].metadata.remove("cargo_tests");
+            }
+            let view = super::report(report.clone(), Format::Table, None).unwrap();
+            assert_eq!(view.matches("Cargo executed=2").count(), 1);
+        }
+        assert!(matches!(
+            super::escape_controls("订单🚀"),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

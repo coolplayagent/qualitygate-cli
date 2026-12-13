@@ -43,6 +43,56 @@ legacy inspection does not grant it.
 
 ## Capability history
 
+Check the selected executable for the following operation-specific IDs.
+Use these checks even when a published version has the same number as a
+development build. A missing capability never justifies dropping a task field.
+For rows listing several operations, check the ID for each selected operation.
+Combine the applicable rows for workflows that use several features.
+Earlier builds may expose `--expect-content-digest` only in `check --help`.
+An explicit entry there supports that option. A policy requiring the ID
+still needs a build that advertises it.
+
+| Operation | Required capability |
+| --- | --- |
+| Inspect the executable and its protocols | `runtime.capabilities.v1` |
+| Reject policy/runtime mismatches before selection | `config.requires.v1` |
+| Require named environment inputs | `command.required-env.v1` |
+| Run static preflight, add tool probes or read the summary | `doctor.static.v1`, `doctor.tool-probes.v1`, `doctor.summary.v1` respectively |
+| Inspect architecture inventory diagnostics in the full or summary preflight | `doctor.static.v2` or `doctor.summary.v2` respectively |
+| Select worktree, staged or diff inputs | `snapshot.worktree.v1`, `snapshot.staged.v1`, `snapshot.diff.v1` respectively |
+| Apply exclusions, default document filtering or per-file budgets | `snapshot.exclusions.v1`, `snapshot.unstructured-documents.v1`, `snapshot.file-budget.v1` respectively |
+| Retain task-declared tool inputs and trigger scoped commands on changes | `snapshot.task-tool-inputs.v1` |
+| Read packaged developer specifications with the effective rules | `rules.builtin-specs.v1` |
+| Check architecture inventory coverage or dependency relationships | `architecture.coverage.v1` or `architecture.dependency-graph.v1` respectively |
+| Read javac, PMD suppression or Pyright diagnostics | `reports.javac.v1`, `reports.pmd-suppressed.v1` or `reports.pyright.v1` respectively |
+| Check file contracts | `rules.file-contracts.v1` |
+| Compare analyzer findings against a fresh baseline | `reports.ratchet.v1` |
+| Keep project diagnostics on unchanged paths | `reports.project-diagnostics.v1` |
+| Match exact JUnit cases | `reports.junit.expected-cases.v1` |
+| Require a specific test to expose an old assertion failure | `reports.junit.required-counterexamples.v1` |
+| Check status and counts across Cargo test summaries | `reports.cargo-test.outcomes.v1` |
+| Recognize Cargo's test alias, Node tests, qualified Gradle tasks and direct Maven test goals | `reports.test-command-selection.v1` |
+| Require a test-count report for Python module invocations of pytest | `reports.pytest.module.v1` |
+| Distinguish disabled, skipped and retried cases, or enforce a retry limit | `reports.junit.execution-outcomes.v1` |
+| Validate suite counters that include merged retry attempts | `reports.junit.retry-counters.v1` |
+| Project agent obligations | `agent.contracts.v1` |
+| Read selected task acceptance from the prompt | `agent.task-acceptance.v1` |
+| Inspect task report modes, declared tool inputs and required environment names | `agent.task-evidence.v1` |
+| Run the agent host or export a verified delivery | `agent.host.v1` or `agent.delivery.v1` respectively |
+| Require unambiguous single-file proposals and current-turn checks | `agent.host.strict-replacement.v1` |
+| Interpret confirmed findings on a blocked check | `rules.independent-findings.v1` |
+| Request decision 1.2 export eligibility | `decision.delivery-eligibility.v1` |
+| Verify an archived feedback preview or envelope against an explicit full report | `feedback.verify.v1` |
+| Require the bytes of a selected candidate on replay or export | `snapshot.expect-content-digest.v1` |
+| Produce a SARIF check view | `reports.sarif-output.v1` |
+| Re-import a complete Qualitygate SARIF result with gate and count checks | `reports.sarif-reimport.v1` |
+| Verify declared constraint coverage | `constraints.coverage.v1` |
+| Use V2, V3 or V4 rule operators | `rules.operators.v2`, `rules.operators.v3`, `rules.operators.v4` respectively |
+| Consume tool facts | `tool-facts.v1` |
+| Use native crapper or dryer evidence | `tool-facts.crapper.v1` or `tool-facts.dryer.v1` respectively |
+
+### Published milestones
+
 | Capability | First published version | Verified history |
 | --- | --- | --- |
 | Declared bounded tool version probes | v0.3.0 | `a7f9550` belongs to v0.3.0 |
@@ -54,6 +104,7 @@ legacy inspection does not grant it.
 | Default document/media exclusions, retention and classified inventory evidence | v0.5.9 | `be889e9`; require `snapshot.unstructured-documents.v1` |
 | Named collections and lexical lambdas | v1.0.0 | `b8cb5c8`; require `rules.operators.v3` and export `schema operator-rule-v3`; v1/v2 remain supported. |
 | Named JUnit targets, delivery eligibility and independent findings | v1.8.0 | Check for `reports.junit.expected-cases.v1`, `decision.delivery-eligibility.v1` and `rules.independent-findings.v1` respectively. |
+| Retry outcomes, required counterexamples and offline feedback verification | v1.9.0 | Check for `reports.junit.execution-outcomes.v1`, `reports.junit.required-counterexamples.v1` and `feedback.verify.v1` respectively. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

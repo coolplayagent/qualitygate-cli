@@ -163,9 +163,9 @@ async fn capture_inner(
     acquisition: &limits::Acquisition,
     comparison: Option<crate::domain::MergeRequest>,
 ) -> Result<Snapshot> {
-    let root_text = run_git(root, &["rev-parse", "--show-toplevel"], None).await?;
-    let root = PathBuf::from(std::str::from_utf8(&root_text)?.trim());
-    let head = resolve_commit(&root, "HEAD").await?;
+    let root = git::repository_root(root).await?;
+    let mut revisions = git::Revisions::new(&root);
+    revisions.resolve("HEAD").await?;
     let merge_request = if let Selection::MergeRequest { url, api_base } = selection {
         Some(match comparison {
             Some(comparison) => comparison,
@@ -175,13 +175,13 @@ async fn capture_inner(
         None
     };
     let (mode, base, target, path_filter) = match selection {
-        Selection::Worktree { base } => ("worktree", base.as_str(), head.as_str(), None),
-        Selection::Staged => ("staged", head.as_str(), head.as_str(), None),
+        Selection::Worktree { base } => ("worktree", base.as_str(), "HEAD", None),
+        Selection::Staged => ("staged", "HEAD", "HEAD", None),
         Selection::Diff { base, head } => ("diff", base.as_str(), head.as_str(), None),
         Selection::Path { path, base } => (
             "path",
             base.as_str(),
-            head.as_str(),
+            "HEAD",
             Some(crate::paths::relative(Path::new(path))?),
         ),
         Selection::MergeRequest { .. } => {
@@ -194,8 +194,8 @@ async fn capture_inner(
             )
         }
     };
-    let base = resolve_commit(&root, base).await?;
-    let target = resolve_commit(&root, target).await?;
+    let base = revisions.resolve(base).await?;
+    let target = revisions.resolve(target).await?;
     let path_filter = acquisition
         .options
         .path_filter
@@ -206,14 +206,14 @@ async fn capture_inner(
     let read_target = async {
         match selection {
             Selection::Diff { .. } | Selection::MergeRequest { .. } => {
-                git::commit(&root, &target, acquisition).await
+                git::resolved_tree(&root, &target, acquisition).await
             }
             Selection::Staged => git::read_index(&root, acquisition).await,
             _ => worktree::read(&root, acquisition).await,
         }
     };
     let (base_files, files, commits) = tokio::try_join!(
-        git::commit(&root, &base, acquisition),
+        git::resolved_tree(&root, &base, acquisition),
         read_target,
         messages::capture(&root, &base, &target)
     )?;

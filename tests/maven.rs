@@ -80,6 +80,95 @@ fn run(root: &Path, code: i32) -> Value {
 
 #[test]
 #[ignore = "requires a real Maven installation, JDK, and artifact access; mandatory Maven CI job"]
+fn surefire_retries_keep_case_counts_distinct_from_attempt_counters() {
+    let maven = std::env::var("QUALITYGATE_TEST_MAVEN").unwrap_or_else(|_| "mvn".into());
+    let cache = tempfile::tempdir().unwrap();
+    let repository = fixture();
+    let root = repository.path();
+    std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    pom(
+        root,
+        &format!(
+            r#"
+        <properties><maven.compiler.release>17</maven.compiler.release></properties>
+        {DEPENDENCY}
+        <build><plugins>
+          <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+          <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version>
+            <configuration><rerunFailingTestsCount>2</rerunFailingTestsCount></configuration>
+          </plugin>
+        </plugins></build>"#
+        ),
+    );
+    std::fs::create_dir_all(root.join("src/test/java/demo")).unwrap();
+    std::fs::write(
+        root.join("src/test/java/demo/OrdersTest.java"),
+        r#"
+package demo;
+import org.junit.Test;
+import org.junit.Ignore;
+import static org.junit.Assert.fail;
+public class OrdersTest {
+    static int attempts;
+    @Test public void control() { }
+    @Ignore @Test public void ignored() { fail("unexpected invocation"); }
+    @Test public void duplicate() {
+        if (++attempts == 1) throw new IllegalStateException("transient");
+        if (attempts == 2 || Boolean.getBoolean("broken")) fail("expected one order");
+    }
+}
+"#,
+    )
+    .unwrap();
+    let path = "target/surefire-reports/TEST-demo.OrdersTest.xml";
+    for (broken, limit, code) in [(false, 1, 0), (false, 0, 1), (true, 1, 1)] {
+        let policy = json!({"schema_version":1,"checks":[{
+            "id":"orders","argv":[maven,"-B","-ntp",format!("-Dmaven.repo.local={}",cache.path().display()),
+            format!("-Dbroken={broken}"),"test"],
+            "timeout_seconds":300, "findings_exit_codes":[1],
+            "tools":[{"id":"maven","argv":[maven,"--version"]},{"id":"java","argv":["java","-version"]}],
+            "reports":[{"path":path,"format":"junit","minimum_tests":2,"maximum_flaky_tests":limit,
+            "expected_cases":[{"classname":"demo.OrdersTest","name":"duplicate"}]}]
+        }]});
+        std::fs::write(root.join("qualitygate.yaml"), policy.to_string()).unwrap();
+        let value = report(
+            &cli(root, &["check", "--worktree", "--format", "json"]),
+            code,
+        );
+        let check = &value["checks"][0];
+        assert_eq!(value["gate"]["complete"], true);
+        assert_eq!(check["execution"]["exit_code"], i32::from(broken));
+        let metadata = &check["metadata"];
+        let tests = &metadata["tests"];
+        assert_eq!(tests["executed"], 2);
+        assert_eq!(tests["skipped"], 1);
+        assert_eq!(tests["failures"], usize::from(broken));
+        assert_eq!(
+            tests["flaky"].as_u64().unwrap_or_default(),
+            u64::from(!broken)
+        );
+        let outcome = if broken { "failed" } else { "flaky" };
+        assert_eq!(
+            metadata[format!("{path}:expected_cases")][0]["outcome"],
+            outcome
+        );
+        let extra = if broken { (2, 0) } else { (1, 1) };
+        assert_eq!(
+            metadata[format!("{path}:junit_retries")],
+            json!({"extra_failures":extra.0,"extra_errors":extra.1,"attempt_counter_sets":1})
+        );
+        assert_artifact_contains(&check["execution"], "report-0", "tests=\"5\"");
+        let marker = if broken {
+            "<rerunFailure"
+        } else {
+            "<flakyError"
+        };
+        assert_artifact_contains(&check["execution"], "report-0", marker);
+    }
+}
+
+#[test]
+#[ignore = "requires a real Maven installation, JDK, and artifact access; mandatory Maven CI job"]
 fn real_maven_dependency_pairing_repair_and_retention() {
     let maven = std::env::var("QUALITYGATE_TEST_MAVEN").unwrap_or_else(|_| "mvn".into());
     let cache = tempfile::tempdir().unwrap();

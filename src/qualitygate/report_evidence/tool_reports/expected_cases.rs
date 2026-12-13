@@ -1,4 +1,5 @@
 //! Index only the JUnit identities that the report contract requires.
+use super::junit_validation::Status;
 use crate::config::ExpectedJUnitCase;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -10,6 +11,8 @@ enum Outcome {
     Passed,
     Failed,
     Skipped,
+    Disabled,
+    Flaky,
     Ambiguous,
 }
 
@@ -32,7 +35,7 @@ impl<'a> ExpectedCases<'a> {
         }
     }
 
-    pub(super) fn observe(&mut self, case: roxmltree::Node<'_, '_>, outcome: Option<&str>) {
+    pub(super) fn observe(&mut self, case: roxmltree::Node<'_, '_>, outcome: Status) {
         if self.outcomes.is_empty() {
             return;
         }
@@ -43,9 +46,11 @@ impl<'a> ExpectedCases<'a> {
         if let Some(&position) = self.positions.get(&(classname, name)) {
             let state = &mut self.outcomes[position];
             *state = match (*state, outcome) {
-                (Outcome::Missing, None) => Outcome::Passed,
-                (Outcome::Missing, Some("skipped")) => Outcome::Skipped,
-                (Outcome::Missing, Some(_)) => Outcome::Failed,
+                (Outcome::Missing, Status::Passed) => Outcome::Passed,
+                (Outcome::Missing, Status::Skipped) => Outcome::Skipped,
+                (Outcome::Missing, Status::Disabled) => Outcome::Disabled,
+                (Outcome::Missing, Status::Flaky) => Outcome::Flaky,
+                (Outcome::Missing, Status::Failed | Status::Error) => Outcome::Failed,
                 _ => Outcome::Ambiguous,
             };
         }
@@ -63,6 +68,7 @@ impl<'a> ExpectedCases<'a> {
                     Outcome::Missing => Some("missing"),
                     Outcome::Ambiguous => Some("ambiguous"),
                     Outcome::Skipped => Some("skipped"),
+                    Outcome::Disabled => Some("disabled"),
                     _ => None,
                 };
                 if let Some(reason) = reason {

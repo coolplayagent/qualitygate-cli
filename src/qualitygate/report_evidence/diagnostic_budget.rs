@@ -74,6 +74,38 @@ impl Budget {
     }
 }
 
+/// One meter per command, shared across the reports it produces. Charge only
+/// fresh diagnostics here. Replay arguments are checked again at binding time.
+#[derive(Default)]
+pub struct ReportBudget(Budget);
+
+impl ReportBudget {
+    /// Account for a small batch of command or threshold diagnostics once.
+    pub fn charge_batch(&mut self, batch: &mut CheckResult) -> Result<()> {
+        for index in 0..batch.diagnostics.len() {
+            if let Err(error) = self.0.charge(&batch.diagnostics[index]) {
+                batch.diagnostics.truncate(index);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn push(&mut self, batch: &mut CheckResult, diagnostic: Diagnostic) -> Result<()> {
+        self.0.charge(&diagnostic)?;
+        batch.diagnostics.push(diagnostic);
+        Ok(())
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.0.exhausted
+    }
+
+    pub fn mark_incomplete(&self, result: &mut CheckResult) {
+        self.0.incomplete(result, "report_collection");
+    }
+}
+
 /// All built-ins share one output budget and analysis deadline. Workers reserve
 /// before retaining a finding, so parallel batches cannot each consume the cap.
 pub(crate) struct BuiltinResult {

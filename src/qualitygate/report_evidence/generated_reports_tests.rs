@@ -169,6 +169,177 @@ async fn current_file_and_stdout_reports_produce_findings_without_overwriting_ga
     }
 }
 
+#[tokio::test]
+async fn normalized_diagnostics_share_one_limit_and_keep_the_bounded_prefix() {
+    use crate::domain::{MAX_DIAGNOSTIC_BYTES, MAX_DIAGNOSTICS};
+    let workspace = tempfile::tempdir().unwrap();
+    let snapshot = Arc::new(crate::application::test_support::snapshot(workspace.path()));
+    // Each report fits alone. Never open the third after exhausting either limit.
+    for (count, detail, reason) in [
+        (5500, "x".to_owned(), "10000 records"),
+        (2700, "x".repeat(680), "serialized JSON bytes"),
+    ] {
+        let artifacts = tempfile::tempdir().unwrap();
+        let mut check = check(false);
+        check.reports = serde_json::from_value(json!([
+            {"path":"first.json","format":"diagnostics"},
+            {"path":"second.json","format":"diagnostics"},
+            {"path":"absent.json","format":"diagnostics"}
+        ]))
+        .unwrap();
+        for name in ["first", "second"] {
+            let issue = json!({"rule":"lint","message":format!("{name}-{detail}")});
+            let body = serde_json::to_vec(&json!({
+                "issues":vec![issue;count], "tests":{"executed":2,"failures":0,"skipped":0}
+            }))
+            .unwrap();
+            assert!(body.len() < snapshot::MAX_FILE_BYTES);
+            std::fs::write(workspace.path().join(format!("{name}.json")), body).unwrap();
+        }
+        let mut result = CheckResult::pending("analysis", true, Severity::Error);
+        let error = collect(
+            &check,
+            workspace.path(),
+            artifacts.path(),
+            &snapshot,
+            &mut result,
+            &[],
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(result.execution.artifacts.len(), 2);
+        assert_eq!(result.metadata["tests"]["executed"], 2);
+        assert!(result.metadata.contains_key("first.json:tests"));
+        assert!(!result.metadata.contains_key("second.json:tests"));
+        assert_eq!(result.verdict, None);
+        let retained = result.diagnostics.len();
+        assert!(retained > count && retained <= MAX_DIAGNOSTICS);
+        assert!(result.diagnostics[count - 1].message.starts_with("first-"));
+        assert!(result.diagnostics[count].message.starts_with("second-"));
+        assert!(serde_json::to_vec(&result.diagnostics).unwrap().len() <= MAX_DIAGNOSTIC_BYTES);
+        let budget = &result.metadata["diagnostic_output"];
+        assert_eq!(budget["complete"], false);
+        assert_eq!(budget["retained"], retained);
+        assert_eq!(budget["phase"], "report_collection");
+        assert_eq!(budget["omitted_count_known"], false);
+    }
+}
+
+#[tokio::test]
+async fn named_reports_keep_distinct_flake_thresholds_gaps_and_accumulated_counts() {
+    let workspace = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let snapshot = Arc::new(crate::application::test_support::snapshot(workspace.path()));
+    let mut check = check(false);
+    let selector = json!({"classname":"Cases","name":"order"});
+    check.reports = serde_json::from_value(json!([
+        {"path":"a.xml","format":"junit","maximum_flaky_tests":0,"expected_cases":[selector]},
+        {"path":"b.xml","format":"junit","from_stdout":true,"expected_cases":[selector]},
+    ]))
+    .unwrap();
+    let first =
+        b"<testsuite><testcase classname='Cases' name='order'><flakyError/></testcase></testsuite>";
+    let second = b"<testsuite><testcase name='other'/><testcase classname='Cases' name='order' status='notrun'/></testsuite>";
+    std::fs::write(workspace.path().join("a.xml"), first).unwrap();
+    let mut result = CheckResult::pending("analysis", true, Severity::Error);
+    let collected = collect_with_evidence(
+        &check,
+        workspace.path(),
+        artifacts.path(),
+        &snapshot,
+        &mut result,
+        second,
+    )
+    .await
+    .unwrap();
+    assert!(collected.findings);
+    assert!(
+        collected
+            .expected_case_gap
+            .unwrap()
+            .contains("disabled in b.xml")
+    );
+    assert_eq!(result.matched_entities, 2);
+    assert_eq!(
+        result.metadata["tests"],
+        json!({"executed":2,"skipped":1,"disabled":1,"flaky":1,"failures":0})
+    );
+    assert_eq!(
+        result.metadata["a.xml:expected_cases"][0]["outcome"],
+        "flaky"
+    );
+    assert_eq!(
+        result.metadata["b.xml:expected_cases"][0]["outcome"],
+        "disabled"
+    );
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].evidence["maximum_flaky_tests"], 0);
+    assert_eq!(result.diagnostics[0].evidence["report"], "a.xml");
+    assert_eq!(
+        result.execution.artifacts[0].digest,
+        snapshot::digest(first)
+    );
+    assert_eq!(
+        result.execution.artifacts[1].digest,
+        snapshot::digest(second)
+    );
+    assert!(result.verdict.is_none());
+}
+
+#[tokio::test]
+async fn overlapping_coverage_cannot_feed_typed_facts_or_erase_later_reports() {
+    let workspace = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let mut snapshot = crate::application::test_support::snapshot(workspace.path());
+    snapshot.files.insert(
+        "lib.rs".into(),
+        snapshot::File {
+            bytes: b"fn a() {}\n".to_vec(),
+            executable: false,
+        },
+    );
+    let mut check = check(false);
+    check.reports.clear();
+    for path in ["first.info", "overlap.info", "later.info"] {
+        check.reports.push(
+            serde_json::from_value(json!({
+                "path":path,"format":"lcov","coverage_paths":["*.rs"],
+                "require_branch_coverage":false,"minimum_coverage":100
+            }))
+            .unwrap(),
+        );
+        let hits = usize::from(path != "later.info");
+        std::fs::write(
+            workspace.path().join(path),
+            format!("SF:lib.rs\nDA:1,{hits}\nend_of_record\n"),
+        )
+        .unwrap();
+    }
+    let mut result = CheckResult::pending("analysis", true, Severity::Error);
+    let collected = collect_with_evidence(
+        &check,
+        workspace.path(),
+        artifacts.path(),
+        &Arc::new(snapshot),
+        &mut result,
+        b"",
+    )
+    .await
+    .unwrap();
+    assert!(collected.findings);
+    assert!(collected.coverage.is_none());
+    assert!(
+        result.metadata["fact_coverage_unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("repeat a line")
+    );
+    assert_eq!(result.execution.artifacts.len(), 3);
+    assert_eq!(result.matched_entities, 3);
+    assert!(!result.diagnostics.is_empty());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn independent_baseline_retains_version_identity_and_rejects_unexpected_exit_or_missing_findings()

@@ -96,9 +96,9 @@ retain a bounded real child test for inheritance and credential non-disclosure.
 
 All authored source, tests, documentation, and workflow files must be at most
 1,000 lines and 2 MiB; generated lockfiles are exempt where documented.
-In a Git checkout the authored inventory includes tracked files and visible new
-files under `.ai/`. Per-run ignore rules can exclude generated evidence. A
-materialized source tree without Git metadata checks the files it contains.
+In a Git checkout, the `.ai/` inventory includes tracked files and visible new
+files. A run's ignore rules can exclude untracked generated receipts. A
+materialized source tree without Git metadata checks all files in that directory.
 Markdown links, anchors, references, HTML links, and fenced blocks are parsed by
 the Rust documentation gate. The bilingual book also enforces path parity,
 language switches, complete indexes, and a clean `docs/` root.
@@ -106,6 +106,55 @@ language switches, complete indexes, and a clean `docs/` root.
 Run the architecture test after owner or import changes. Run package and site
 tests after Skill, release, version, or documentation-entry changes. Bazel is a
 separate supported build surface; it does not replace the Cargo commands above.
+
+## Reproduce guardrail measurements
+
+Run `cargo run --locked --release --example guardrail_benchmark` in each
+comparison tree using the same source for the example, pinned Rust toolchain,
+CPU affinity and build flags. Build separately and alternate execution order.
+Each workload warms up three times and reports the median and nearest-rank
+p95 of 31 samples in microseconds. The assertions check counts, decisions,
+nonempty repair previews and artifact sizes. Compare equivalent successful
+work before interpreting latency changes.
+
+- Two JUnit inputs contain 30,000 successful cases in one or 30,000 suites.
+- `paired-20k` compares two inventories of 20,000 cases in opposite orders.
+  Each of the 200 changed files has 100 cases, ten exposing a failure of
+  the last permitted assertion type out of 256. This measures the pure
+  file-level comparison, excluding XML decoding and the two executions.
+- Two inventories contain 10,000 completed checks, with and without a separate
+  required plan. The plan supplies requiredness independently of the results.
+- For 2,000 diagnostics, measure the 32 KiB feedback projection separately
+  from constructing the check and feedback envelopes. The feedback envelope
+  timing includes cloning the already projected payload. These CPU measurements
+  exclude persistence, final envelope rendering, Git, startup and tools.
+
+For a complete CLI comparison, build the two trusted binaries separately
+with `cargo build --release --locked --bin qualitygate`. Record the build
+inputs, executable digests and host load. Run the same harness against both.
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  "$CONTROL_CLI" "$CANDIDATE_CLI"
+```
+
+The harness alternates the first binary in each pair, verifies the same Git
+snapshot, policy, gate and test counts, and emits each sample in
+microseconds as JSON Lines. Compare each workload separately. The first checks
+5,000 passes in full JSON. The second includes 1,000 failures among 5,000 cases
+and a 32 KiB feedback envelope. Timing covers process launch through bounded
+output capture, including Git, the fixture producer and report writes. After
+timing, each sample must match the CLI and producer digests, pre- and post-run
+inputs, exact raw XML and diagnostic count. Compare full JSON to the saved bytes
+and verify the report size and digest referenced by feedback. A mismatch
+invalidates the measurement. The CLI has
+a 60-second deadline per sample. Three warm-up pairs precede 31 measured pairs.
+Report the median and nearest-rank p95 with host conditions. These synthetic
+checks do not establish performance on the user's projects. Keep
+`cargo test --locked --test benchmarks` and the full correctness gates.
+For a real execution of the Skill task, put pytest 8.4.2 on PATH and run
+`cargo test --locked --test junit_live -- --ignored`. The CI producer job
+checks the same task against a SQLite-backed duplicate-order fixture.
 
 ## Independent tool bridge
 

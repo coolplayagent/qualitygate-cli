@@ -175,6 +175,80 @@ fn content_pinned_delivery_recheck_refuses_changed_bytes_while_default_follows_w
 }
 
 #[test]
+fn pinned_feedback_and_envelopes_refuse_stale_inputs_before_producers_run() {
+    let repo = fixture();
+    let root = repo.path();
+    let outside = tempfile::tempdir().unwrap();
+    let marker = outside.path().join("producer-ran.git");
+    let configuration = json!({
+        "schema_version":1, "rules":{"line-ending":{}},
+        "checks":[{"id":"producer","argv":["git","init","--quiet","--bare",marker],
+            "tools":[{"id":"git","argv":["git","--version"]}]}],
+        "profiles":{"quick":{"include":["line-ending"]},"full":{"include":["line-ending","producer"]}}
+    });
+    write(root, "qualitygate.yaml", configuration.to_string());
+    commit(root);
+    write(root, "hello.txt", "candidate A\n");
+    let initial = report(
+        &cli(root, &["check", "--profile", "quick", "--format", "json"]),
+        0,
+    );
+    let expected = initial["snapshot"]["content_digest"].as_str().unwrap();
+    assert!(!marker.exists());
+    let args = [
+        "check",
+        "--worktree",
+        "--format",
+        "json",
+        "--expect-content-digest",
+        expected,
+    ];
+    write(root, "hello.txt", "candidate B\n");
+    for extra in [
+        vec!["--feedback"],
+        vec!["--envelope", "--delivery-eligibility"],
+        vec!["--feedback", "--envelope", "--delivery-eligibility"],
+    ] {
+        let refused = report(&cli(root, &[args.as_slice(), &extra].concat()), 2);
+        assert_eq!(refused["gate"]["decision"], "incomplete");
+        assert!(refused["gate"]["blockers"].to_string().contains(expected));
+        assert!(refused["run_id"].is_null());
+        assert!(!marker.exists());
+    }
+    // Restoring the actual bytes permits a new full run. Both suggested argv
+    // arrays preserve the caller's explicit selection.
+    write(root, "hello.txt", "candidate A\n");
+    let complete = report(
+        &cli(
+            root,
+            &[
+                args.as_slice(),
+                &["--feedback", "--envelope", "--delivery-eligibility"],
+            ]
+            .concat(),
+        ),
+        0,
+    );
+    assert!(marker.join("HEAD").is_file());
+    assert_eq!(complete["delivery_eligibility"]["eligible"], true);
+    for kind in ["recheck", "delivery_recheck"] {
+        let replay = complete["payload"][kind]["argv"].as_array().unwrap();
+        assert_eq!(
+            replay
+                .iter()
+                .filter(|arg| **arg == "--expect-content-digest")
+                .count(),
+            1
+        );
+        assert!(
+            replay
+                .windows(2)
+                .any(|pair| pair[0] == "--expect-content-digest" && pair[1] == expected)
+        );
+    }
+}
+
+#[test]
 fn expected_content_digest_requires_the_canonical_sha256_spelling() {
     let repo = fixture();
     let root = repo.path();

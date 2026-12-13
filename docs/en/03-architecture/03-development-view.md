@@ -259,9 +259,14 @@ orchestration dependencies.
 
 Miri selects the pure modules from a reviewed inventory in the workflow. The
 architecture gate requires that inventory to match every pure module in the
-ownership table. Each of the five Miri shards lists its selected tests, rejects
-an empty selection, then runs the same selection; uploaded inventories make the
-executed scope reviewable. Miri and ASan remain separate from stable checks.
+ownership table. Each of the five jobs discovers the full Miri test list once.
+A Rust helper on the host selects by module prefix and rejects empty groups.
+The feedback job runs the projection tests. It shares the same strategy as
+pilot-versions and other-domain. Each assigns sorted names alternately to at
+most two processes within the existing 40-minute limit. Exact selectors avoid
+repeated substring searches inside the interpreter. The upload separates
+discovery, selection and actual libtest output. Both the commands and the
+per-name checks must pass. Miri and ASan remain separate from stable checks.
 
 
 The reviewed production entry inventory also includes `qualitygate-tool-bridge`.

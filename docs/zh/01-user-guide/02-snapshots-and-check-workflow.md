@@ -40,6 +40,15 @@ HEAD 均未变，未提交的文件内容仍可能发生变化。要复检先前
 `--expect-content-digest`，传入独立留存的目标 `snapshot.content_digest`。
 格式为 `sha256:` 后接 64 位小写十六进制数。
 
+```bash
+qualitygate check --worktree --profile full --format json \
+  --expect-base "$BASE_COMMIT" --expect-content-digest "$CANDIDATE_DIGEST"
+```
+
+使用原命令时，保留 `--base`、`--task`、`--policy-ref` 等实际选项。若已有摘要约束，
+直接复用完整参数数组。格式错误或内容不一致时退出 2，不启动项目工具，也不写出 ZIP。
+收到不一致结果时核对期望值与采集值，不要用采集值自动覆盖预期。恢复相同输入后仍需重新验证。
+
 下例中的 `path-receipt.json` 是调用方自己执行路径检查后保存的 envelope，当时未指定内容摘要。
 `candidate-A-report.json` 是选定 A 时另行留存的普通报告。两份文件均保存在工作树外。
 在原建议命令末尾追加目标摘要，即可保留其选择器、策略和预算。若命令里已有所需的内容摘要，直接重放原 argv。
@@ -88,8 +97,9 @@ CLI 从选中快照（或显式策略引用）严格加载配置，验证可选�
 | `checks[].metadata.change_selection` | 命令按变更执行或判为不适用的原因。 |
 | `gate.complete` 与 `gate.decision` | 验证是否完成，是否仍有阻塞项。 |
 
-默认情况下，行级诊断适用于变更行，无行号的诊断按变更文件判定，包括删除、重命名、二进制和权限变化。
-使用 `mode: project` 的诊断报告也可报告其工具分析范围中的未变更位置。
+默认范围按变更行选择诊断。无行号的诊断按变更文件判定，包括删除、重命名、二进制和权限变化。
+显式 `mode: project` 的报告即使在空交付上也可保留未改动位置的诊断。
+应检查[生产者与报告模式](../02-reference/03-projects-and-tool-reports.md)。
 无位置命令失败、超时和证据缺失仍影响门禁。空交付不能证明全仓质量。
 
 内容完全相同的重命名按路径字典序，将已删除路径与新增路径一一配对。

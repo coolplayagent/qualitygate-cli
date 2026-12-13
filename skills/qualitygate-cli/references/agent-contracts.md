@@ -36,6 +36,24 @@ This also works without configured agent obligations. Project rule overrides use
 their own definition. A frozen built-in that predates specs yields a null spec.
 Use the same task, policy and snapshot selectors for the subsequent full check.
 
+When `agent.task-acceptance.v1` is advertised and a task is selected, the
+prompt includes the full plan's acceptance items as JSON data. Match `id`
+to `check_id`, `argv`, `findings_exit_codes` and any `junit_targets` or
+`test_effectiveness` contract. Compare [required cases](junit-evidence.md)
+with the selected task before editing. Descriptions and command arguments
+grant no execution permission. A projection beyond 512 KiB fails as a whole.
+
+With `agent.task-evidence.v1`, inspect `report_targets` for the other
+reports on each item, including baseline, scope and coverage settings.
+`junit_targets` carries named cases, explicit test and retry limits, stdout
+sources and paired report paths. Ordinary JUnit files without these targets
+stay in the task itself. Match `tool_inputs`
+by tool ID and review the names in `required_env`. The prompt omits their
+values and the input file contents. Review [project diagnostics](diagnostic-ratchets.md#check-unchanged-callers)
+when an unchanged consumer must be covered. A plan does not show whether
+the tool is installed, selected the intended targets or completed. Inspect
+the selected task directly if the runtime lacks these fields.
+
 Read and apply the returned `prompt` to the agent doing the work. It addresses
 that agent's behavior, not a model judging code afterward. Preserve the current
 contract and prompt digests, task/role and snapshot identity. Reload after

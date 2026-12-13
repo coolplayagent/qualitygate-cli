@@ -683,6 +683,14 @@ rules:
     );
     let sarif = report(&cli(root, &["check", "--format", "sarif"]), 1);
     assert_eq!(
+        sarif["runs"][0]["properties"]["qualitygate"]["decision"],
+        "fail"
+    );
+    assert_eq!(
+        sarif["runs"][0]["properties"]["qualitygate"]["complete"],
+        true
+    );
+    assert_eq!(
         sarif["runs"][0]["results"][0]["partialFingerprints"]["qualitygate/v1"],
         diagnostics[0]["fingerprint"]
     );

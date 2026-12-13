@@ -3,6 +3,21 @@ use crate::domain::{CheckResult, Diagnostic, Report, Severity};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 
+// Message text comes from diagnostics, not SARIF templates. Double literal
+// braces so a consumer never interprets part of the text as an argument.
+fn message(text: &str) -> Value {
+    let mut value = json!({});
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '{' | '}') {
+            escaped.push(ch);
+        }
+        escaped.push(ch);
+    }
+    value["text"] = Value::String(escaped);
+    value
+}
+
 fn result(check: &CheckResult, diagnostic: &Diagnostic) -> Value {
     let level = match check.finding_severity(diagnostic) {
         Severity::Error => "error",
@@ -10,9 +25,10 @@ fn result(check: &CheckResult, diagnostic: &Diagnostic) -> Value {
         Severity::Info => "note",
     };
     let mut result = json!({
-        "ruleId":check.id,"level":level,"message":{"text":diagnostic.message},
+        "ruleId":check.id,"level":level,
         "partialFingerprints":{"qualitygate/v1":diagnostic.fingerprint}
     });
+    result["message"] = message(&diagnostic.message);
     if let Some(file) = &diagnostic.file {
         const URI_ENCODE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
             .remove(b'/')
@@ -21,7 +37,7 @@ fn result(check: &CheckResult, diagnostic: &Diagnostic) -> Value {
             .remove(b'_')
             .remove(b'~');
         let uri = utf8_percent_encode(file, URI_ENCODE).to_string();
-        let mut physical = json!({"artifactLocation":{"uri":uri}});
+        let mut physical = json!({"artifactLocation":{"uri":uri,"uriBaseId":"%SRCROOT%"}});
         if let Some(range) = &diagnostic.range {
             physical["region"] = json!({"startLine":range.start_line,"endLine":range.end_line});
         }
@@ -31,22 +47,27 @@ fn result(check: &CheckResult, diagnostic: &Diagnostic) -> Value {
 }
 
 fn document(rules: Vec<Value>, results: Vec<Value>, notifications: Vec<Value>) -> Value {
-    json!({
+    let mut document = json!({
         "$schema":"https://json.schemastore.org/sarif-2.1.0.json","version":"2.1.0",
         "runs":[{
-            "tool":{"driver":{"name":"qualitygate","version":env!("CARGO_PKG_VERSION"),"rules":rules}},
-            "results":results,"invocations":[{
-                "executionSuccessful":notifications.is_empty(),"toolExecutionNotifications":notifications
-            }]
+            "tool":{"driver":{"name":"qualitygate","version":env!("CARGO_PKG_VERSION")}},
+            "originalUriBaseIds":{"%SRCROOT%":{"description":{"text":"Checked repository root"}}},
+            "invocations":[{"executionSuccessful":notifications.is_empty()}]
         }]
-    })
+    });
+    // Move the large arrays into the document without serializing them twice.
+    let run = &mut document["runs"][0];
+    run["tool"]["driver"]["rules"] = Value::Array(rules);
+    run["results"] = Value::Array(results);
+    run["invocations"][0]["toolExecutionNotifications"] = Value::Array(notifications);
+    document
 }
 
-pub(crate) fn incomplete(message: &str) -> String {
+pub(crate) fn incomplete(reason: &str) -> String {
     document(
         vec![],
         vec![],
-        vec![json!({"level":"error","message":{"text":message}})],
+        vec![json!({"level":"error","message":message(reason)})],
     )
     .to_string()
 }
@@ -62,22 +83,40 @@ pub(crate) fn render(report: &Report) -> anyhow::Result<String> {
         }
         if check.verdict.is_none() {
             notifications.push(json!({"level":"error","descriptor":{"id":check.id},
-                "message":{"text":check.execution.reason.as_deref().unwrap_or("Incomplete check")}}));
+                "message":message(check.execution.reason.as_deref().unwrap_or("Incomplete check"))}));
         }
     }
     if !report.gate.complete && notifications.is_empty() {
-        notifications.push(json!({"level":"error","message":{"text":format!("Incomplete gate: {}",report.gate.blockers.join(", "))}}));
+        notifications.push(json!({"level":"error","message":message(&format!("Incomplete gate: {}",report.gate.blockers.join(", ")))}));
     }
-    Ok(serde_json::to_string_pretty(&document(
-        rules,
-        results,
-        notifications,
-    ))?)
+    let mut log = document(rules, results, notifications);
+    // A filtered or location-free result set alone cannot convey the gate.
+    log["runs"][0]["properties"] = json!({"qualitygate":{
+        "run_id":report.run_id, "decision":report.gate.decision, "complete":report.gate.complete,
+        "profile":report.profile, "scope":report.scope,
+        "diagnostics_total":report.summary.diagnostics_total,
+        "diagnostics_filtered":report.summary.diagnostics_filtered,
+        "delivery_eligibility":report.delivery_eligibility()
+    }});
+    Ok(serde_json::to_string_pretty(&log)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sarif_escapes_literal_braces_in_findings_and_execution_errors() {
+        let text = "use {key} and {0} with }{";
+        let expected = "use {{key}} and {{0}} with }}{{";
+        assert_eq!(message(text)["text"], expected);
+        let value: Value = serde_json::from_str(&incomplete(text)).unwrap();
+        let run = &value["runs"][0];
+        assert!(run["originalUriBaseIds"]["%SRCROOT%"].get("uri").is_none());
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+            expected
+        );
+    }
     #[test]
     fn levels_ranges_and_unlocated_findings_follow_diagnostic_evidence() {
         for (severity, level) in [
@@ -96,13 +135,17 @@ mod tests {
                 "identity",
             );
             assert!(result(&check, &d).get("locations").is_none());
-            d.file = Some("src/main.rs".into());
+            d.file = Some("src/订单 #%?.rs".into());
             d.range = Some(crate::domain::Range {
                 start_line: 2,
                 end_line: 4,
             });
             let rendered = result(&check, &d);
             assert_eq!(rendered["level"], level);
+            assert_eq!(
+                rendered["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+                "src/%E8%AE%A2%E5%8D%95%20%23%25%3F.rs"
+            );
             assert_eq!(
                 rendered["locations"][0]["physicalLocation"]["region"],
                 json!({"startLine":2,"endLine":4})

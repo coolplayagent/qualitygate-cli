@@ -82,11 +82,9 @@ pub fn authorize(
         gaps.push("Prompt receipt does not match the current consuming-agent contract".into());
     }
     if report.schema_version != 1
-        || !report.gate.complete
-        || report.gate.decision != crate::domain::Decision::Pass
-        || report.profile != "full"
-        || !["delivery", "task"].contains(&report.scope.as_str())
-        || !report.plan.pending_delivery_checks.is_empty()
+        || !report.delivery_eligibility().eligible
+        || report.plan.task_id.is_some() != (report.scope == "task")
+        || report.plan.task_id.is_some() != report.policy.task_contract_digest.is_some()
         || report.plan.task_id != current.task_id
         || !report.policy.changes.is_empty()
         || !current.policy.changes.is_empty()
@@ -100,8 +98,7 @@ pub fn authorize(
             "Delivery needs complete passing full evidence for the current policy/task".into(),
         );
     }
-    let recomputed = crate::domain::evaluate(&report.checks, &report.plan.required_checks, &[]);
-    if !recomputed.complete || recomputed.decision != crate::domain::Decision::Pass {
+    if report.validate_recorded_results().is_err() {
         gaps.push("Report checks do not establish a complete passing gate".into());
     }
     for identity in [&current.snapshot, &delivery.snapshot] {

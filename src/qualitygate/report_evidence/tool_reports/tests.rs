@@ -18,6 +18,32 @@ fn junit_counts_executed_tests_instead_of_skipped_and_surfaces_assertions() {
 }
 
 #[test]
+fn junit_empty_failure_messages_keep_the_case_identity_or_assertion_text() {
+    let xml = br#"<testsuite>
+      <testcase classname="Orders" name="dedup"><failure type="assert"/><failure/></testcase>
+      <testcase name="retry"><error message="   " /></testcase>
+      <testcase classname="Storage"><failure>  </failure></testcase>
+      <testcase><failure message="">expected one commit</failure></testcase>
+      <testcase><error/></testcase>
+    </testsuite>"#;
+    let data = parse(ReportFormat::Junit, xml).unwrap();
+    assert_eq!(data.tests.unwrap().failures, 5);
+    assert_eq!(
+        data.issues
+            .iter()
+            .map(|issue| issue.message.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Test Orders#dedup failed",
+            "Test retry failed",
+            "Test in Storage failed",
+            "expected one commit",
+            "Test failed",
+        ]
+    );
+}
+
+#[test]
 fn named_junit_evidence_keeps_selector_order_and_exact_decoded_identities() {
     let selectors: Vec<ExpectedJUnitCase> = ["err", "absent", "A&B", "retry", "skip", "pass"]
         .map(|name| ExpectedJUnitCase {
@@ -33,6 +59,19 @@ fn named_junit_evidence_keeps_selector_order_and_exact_decoded_identities() {
         <testcase classname="group" name="err"><error/></testcase>
         <testcase name="absent"/>
         </testsuite><testsuite><testcase classname="group" name="retry"/></testsuite></testsuites>"#;
+    assert!(parse_with_expected_cases(ReportFormat::Diagnostics, b"{}", &selectors).is_err());
+    assert!(
+        parse_with_expected_cases(ReportFormat::Junit, xml, &vec![selectors[0].clone(); 257])
+            .is_err()
+    );
+    assert!(
+        parse_with_expected_cases(
+            ReportFormat::Junit,
+            xml,
+            &[selectors[0].clone(), selectors[0].clone()]
+        )
+        .is_err()
+    );
     let (data, matches) = parse_with_expected_cases(ReportFormat::Junit, xml, &selectors).unwrap();
     assert_eq!(data.tests.unwrap().failures, 2);
     let (evidence, gap) = matches.evidence("report.xml");
@@ -48,6 +87,175 @@ fn named_junit_evidence_keeps_selector_order_and_exact_decoded_identities() {
         assert_eq!(row["name"], selector.name);
         assert_eq!(row["outcome"], outcome);
     }
+}
+
+#[test]
+fn junit_separates_non_execution_from_completed_and_retried_cases() {
+    let xml = br#"<testsuites tests="6" skipped="1" disabled="1" failures="1" errors="0">
+        <testsuite tests="2" disabled="1" skipped="0">
+            <testcase classname="T" name="disabled" status="notrun" result="suppressed"/>
+            <testcase classname="T" name="ordinary" status="run" result="completed"/>
+        </testsuite>
+        <testsuite tests="4" skipped="1" disabled="0">
+            <testcase classname="T" name="skip" status="run" result="skipped"><skipped/></testcase>
+            <testcase classname="T" name="retry"><flakyFailure/><flakyError/></testcase>
+            <testcase classname="T" name="flaky"><flakyError><system-err>trace</system-err></flakyError></testcase>
+            <testcase classname="T" name="failed"><failure message="bad"/><rerunError/></testcase>
+        </testsuite>
+    </testsuites>"#;
+    let selectors = ["disabled", "skip", "ordinary", "flaky", "retry", "failed"].map(|name| {
+        ExpectedJUnitCase {
+            classname: "T".into(),
+            name: name.into(),
+        }
+    });
+    let (data, observed) = parse_with_expected_cases(ReportFormat::Junit, xml, &selectors).unwrap();
+    let t = data.tests.unwrap();
+    assert_eq!(
+        (t.executed, t.failures, t.skipped, t.disabled, t.flaky),
+        (4, 1, 2, 1, 2)
+    );
+    assert_eq!(data.issues.len(), 1);
+    let (cases, gap) = observed.evidence("case.xml");
+    assert!(gap.unwrap().contains("T#disabled is disabled"));
+    assert_eq!(
+        cases
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["outcome"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["disabled", "skipped", "passed", "flaky", "flaky", "failed"]
+    );
+    // A disabled-by-default GoogleTest may actually be run by explicit request.
+    let xml = b"<testsuite disabled='1'><testcase name='DISABLED_case' status='run' result='completed'/></testsuite>";
+    assert_eq!(
+        parse(ReportFormat::Junit, xml)
+            .unwrap()
+            .tests
+            .unwrap()
+            .executed,
+        1
+    );
+    for attr in [
+        "status='notrun'",
+        "result='suppressed'",
+        "result='skipped'",
+        "status='ignored'",
+    ] {
+        let xml = format!("<testsuite><testcase {attr}/></testsuite>");
+        let t = parse(ReportFormat::Junit, xml.as_bytes())
+            .unwrap()
+            .tests
+            .unwrap();
+        assert_eq!((t.executed, t.skipped), (0, 1));
+    }
+}
+
+#[test]
+fn junit_rejects_unresolved_attempts_and_conflicting_execution_records() {
+    for records in [
+        "<testcase status='notrun' result='completed'/>",
+        "<testcase status='run' result='suppressed'/>",
+        "<testcase status='skipped'><failure/></testcase>",
+        "<testcase status='failed'/>",
+        "<testcase result='unknown'/>",
+        "<testcase result='passed'><error/></testcase>",
+        "<testcase result='completed'><skipped/></testcase>",
+        "<testcase><rerunFailure/></testcase>",
+        "<testcase><rerunError/><skipped/></testcase>",
+        "<testcase><flakyError/><failure/></testcase>",
+        "<testcase><flakyFailure/><skipped/></testcase>",
+        "<flakyFailure/>",
+        "<testcase><system-out><rerunError/></system-out></testcase>",
+        "<testsuite disabled='1'><testcase/></testsuite>",
+        "<testsuite disabled='0'><testcase status='notrun'/></testsuite>",
+        "<testsuite disabled='1'><testsuite disabled='0'><testcase status='run'/></testsuite></testsuite>",
+    ] {
+        let xml = format!("<testsuite>{records}</testsuite>");
+        assert!(
+            parse(ReportFormat::Junit, xml.as_bytes()).is_err(),
+            "{records}"
+        );
+    }
+    for counts in [
+        r#"{"executed":3,"skipped":0,"failures":2,"flaky":2}"#,
+        r#"{"executed":3,"skipped":0,"failures":0,"disabled":1}"#,
+    ] {
+        let data = format!(r#"{{"issues":[],"tests":{counts}}}"#);
+        assert!(parse(ReportFormat::Diagnostics, data.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn junit_retry_headers_reconcile_cases_and_attempts_per_suite() {
+    for (outcomes, failed, errors, extra_failures, extra_errors) in [
+        ("<flakyFailure/><flakyFailure/>", 0, 0, 2, 0),
+        ("<flakyError/>", 0, 0, 0, 1),
+        ("<flakyFailure/><flakyError/>", 0, 0, 1, 1),
+        ("<failure/><rerunFailure/><rerunFailure/>", 1, 0, 2, 0),
+        ("<error/><rerunFailure/><rerunFailure/>", 0, 1, 2, 0),
+        ("<error/><rerunError/><rerunError/>", 0, 1, 0, 2),
+    ] {
+        let cases = format!("tests='3' failures='{failed}' errors='{errors}' skipped='1'");
+        let attempts = format!(
+            "tests='{}' failures='{}' errors='{}' skipped='1'",
+            3 + extra_failures + extra_errors,
+            failed + extra_failures,
+            errors + extra_errors
+        );
+        for (outer, inner, sets) in [
+            (&cases, &cases, 0),
+            (&cases, &attempts, 1),
+            (&attempts, &cases, 1),
+            (&attempts, &attempts, 2),
+        ] {
+            let xml = format!(
+                "<testsuites {outer}><testsuite {inner}><testcase/><testcase><skipped/></testcase><testcase>{outcomes}</testcase></testsuite></testsuites>"
+            );
+            let data = parse(ReportFormat::Junit, xml.as_bytes()).unwrap();
+            let tests = data.tests.unwrap();
+            assert_eq!((tests.executed, tests.skipped), (2, 1));
+            assert_eq!(tests.failures, failed + errors);
+            assert_eq!(tests.flaky, 1 - tests.failures);
+            assert_eq!(data.issues.len(), tests.failures);
+            let retries = data.junit_retries.unwrap();
+            assert_eq!(retries.extra_failures, extra_failures);
+            assert_eq!(retries.extra_errors, extra_errors);
+            assert_eq!(retries.attempt_counter_sets, sets);
+        }
+    }
+}
+
+#[test]
+fn junit_rejects_partial_or_mixed_attempt_headers_and_forged_retry_metadata() {
+    for attrs in [
+        "tests='5' failures='1'",
+        "tests='5' errors='1'",
+        "tests='5' failures='0' errors='0'",
+        "tests='5' failures='2' errors='0'",
+        "tests='5' failures='1' errors='1' skipped='0'",
+        "tests='4' failures='1' errors='0'",
+        "tests='3' failures='1' errors='1'",
+        "failures='1' errors='1'",
+    ] {
+        let xml = format!(
+            "<testsuite {attrs}><testcase/><testcase><skipped/></testcase><testcase><flakyFailure/><flakyError/></testcase></testsuite>"
+        );
+        assert!(
+            parse(ReportFormat::Junit, xml.as_bytes()).is_err(),
+            "{attrs}"
+        );
+    }
+    let ordinary = parse(ReportFormat::Junit, b"<testsuite><testcase/></testsuite>").unwrap();
+    assert!(ordinary.junit_retries.is_none());
+    assert!(
+        parse(
+            ReportFormat::Diagnostics,
+            br#"{"issues":[],"junit_retries":{}}"#
+        )
+        .is_err()
+    );
 }
 
 #[test]

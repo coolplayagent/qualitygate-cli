@@ -322,13 +322,12 @@ async fn run_case(
     };
     // Equal acquisition policies can share both immutable trees. Different
     // exclusions run sequentially so each case still reserves only two trees.
-    let baseline_capture = policy_capture(&capture, &prepared.baseline);
-    let candidate_capture = policy_capture(&capture, &prepared.candidate);
+    let baseline_capture = policy_capture(&capture, &prepared.baseline, &case.task);
+    let candidate_capture = policy_capture(&capture, &prepared.candidate, &case.task);
     let shared = if baseline_capture.exclude == candidate_capture.exclude
         && baseline_capture.unstructured_documents == candidate_capture.unstructured_documents
         && baseline_capture.protected_paths == candidate_capture.protected_paths
     {
-        let shared_capture = baseline_capture;
         Some(Arc::new(
             snapshot::capture_with_options(
                 &options.root,
@@ -336,84 +335,89 @@ async fn run_case(
                     base: case.base.clone(),
                     head: case.head.clone(),
                 },
-                &shared_capture,
+                &baseline_capture,
             )
             .await?,
         ))
     } else {
         None
     };
-    let run = |policy: Arc<PreparedPolicy>, policy_digest: String| {
-        let capture = policy_capture(&capture, &policy);
-        let shared = shared.clone();
-        async move {
-            let _permit = semaphore
-                .acquire()
-                .await
-                .context("Evaluation scheduler closed")?;
-            let start = Instant::now();
-            let task = case.task.clone();
-            let digest = policy_digest.clone();
-            let prepared =
-                tokio::task::spawn_blocking(move || prepare_check(&policy, &task, &digest))
-                    .await??;
-            let snapshot = if let Some(shared) = shared {
-                shared
-            } else {
-                Arc::new(
-                    snapshot::capture_with_options(
-                        &options.root,
-                        &snapshot::Selection::Diff {
-                            base: case.base.clone(),
-                            head: case.head.clone(),
-                        },
-                        &capture,
+    let run =
+        |policy: Arc<PreparedPolicy>, policy_digest: String, capture: snapshot::CaptureOptions| {
+            let shared = shared.clone();
+            async move {
+                let _permit = semaphore
+                    .acquire()
+                    .await
+                    .context("Evaluation scheduler closed")?;
+                let start = Instant::now();
+                let task = case.task.clone();
+                let digest = policy_digest.clone();
+                let prepared =
+                    tokio::task::spawn_blocking(move || prepare_check(&policy, &task, &digest))
+                        .await??;
+                let snapshot = if let Some(shared) = shared {
+                    shared
+                } else {
+                    Arc::new(
+                        snapshot::capture_with_options(
+                            &options.root,
+                            &snapshot::Selection::Diff {
+                                base: case.base.clone(),
+                                head: case.head.clone(),
+                            },
+                            &capture,
+                        )
+                        .await?,
                     )
-                    .await?,
+                };
+                crate::snapshot_scope::exclusions::validate_excluded(
+                    &snapshot.scope_evidence.excluded_paths,
+                    &prepared.protected_paths,
+                )?;
+                let recheck = validation_recheck(options);
+                let options = crate::application::CheckOptions {
+                    root: options.root.clone(),
+                    config: prepared.evidence.source.clone(),
+                    selection: snapshot::Selection::Diff {
+                        base: case.base.clone(),
+                        head: case.head.clone(),
+                    },
+                    snapshot_options: capture,
+                    profile: "full".into(),
+                    task: Some(case.task.task_id.clone()),
+                    policy_ref: None,
+                    output_dir: Some(directory.into()),
+                    trust_store: None,
+                    evidence_dir: None,
+                };
+                let report = crate::application::check_prepared(
+                    options,
+                    snapshot,
+                    prepared,
+                    Vec::new(),
+                    false,
+                    None,
+                    Some(crate::application::Replay::Command(recheck)),
                 )
-            };
-            crate::snapshot_scope::exclusions::validate_excluded(
-                &snapshot.scope_evidence.excluded_paths,
-                &prepared.protected_paths,
-            )?;
-            let recheck = validation_recheck(options);
-            let options = crate::application::CheckOptions {
-                root: options.root.clone(),
-                config: prepared.evidence.source.clone(),
-                selection: snapshot::Selection::Diff {
-                    base: case.base.clone(),
-                    head: case.head.clone(),
-                },
-                snapshot_options: capture,
-                profile: "full".into(),
-                task: Some(case.task.task_id.clone()),
-                policy_ref: None,
-                output_dir: Some(directory.into()),
-                trust_store: None,
-                evidence_dir: None,
-            };
-            let report = crate::application::check_prepared(
-                options,
-                snapshot,
-                prepared,
-                Vec::new(),
-                false,
-                None,
-                Some(crate::application::Replay::Command(recheck)),
-            )
-            .await?;
-            let observation = Observation::from_report(
-                &report,
-                &case.expectations,
-                start.elapsed().as_millis().try_into()?,
-            );
-            Ok::<_, anyhow::Error>((observation, report))
-        }
-    };
-    let baseline = run(Arc::clone(&prepared.baseline), options.baseline.clone());
+                .await?;
+                let observation = Observation::from_report(
+                    &report,
+                    &case.expectations,
+                    start.elapsed().as_millis().try_into()?,
+                );
+                Ok::<_, anyhow::Error>((observation, report))
+            }
+        };
+    let baseline = run(
+        Arc::clone(&prepared.baseline),
+        options.baseline.clone(),
+        baseline_capture,
+    );
     let candidate = run(
         Arc::clone(&prepared.candidate),
         prepared.revision.policy_digest.clone(),
+        candidate_capture,
     );
     let (baseline, candidate) = if shared.is_some() {
         tokio::join!(baseline, candidate)
@@ -464,15 +468,17 @@ async fn run_case(
 fn policy_capture(
     budget: &snapshot::CaptureOptions,
     policy: &PreparedPolicy,
+    task: &config::TaskContract,
 ) -> snapshot::CaptureOptions {
     snapshot::CaptureOptions {
         exclude: policy.config.exclude.clone(),
         unstructured_documents: policy.config.unstructured_documents.clone(),
-        protected_paths: crate::check_planning::snapshot_inputs::resolved(
+        protected_paths: crate::check_planning::snapshot_inputs::resolved_with_task(
             &policy.config,
             &policy.catalog,
             &policy.version.config_path,
             None,
+            Some(task),
         ),
         ..budget.clone()
     }
@@ -511,11 +517,12 @@ fn prepare_check(
             &policy.config,
             &policy.catalog,
         )?,
-        protected_paths: crate::check_planning::snapshot_inputs::resolved(
+        protected_paths: crate::check_planning::snapshot_inputs::resolved_with_task(
             &policy.config,
             &policy.catalog,
             &policy.version.config_path,
             None,
+            Some(task),
         ),
         catalog: policy.catalog.clone(),
         evidence,

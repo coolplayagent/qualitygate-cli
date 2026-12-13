@@ -47,35 +47,135 @@ effective model、依赖使用分析，以及 japicmp 比较和 API 清单。递
 保留，依赖检查保持阻塞，直到生产者提供可表示的证据。debug 与 release 构建采用相同判定。
 
 JUnit 会逐层核对每个套件声明的 `tests`、`failures`、`errors` 和 `skipped` 与用例明细，
-包括嵌套套件；这些计数属性仍可省略。用例必须直接属于 testsuite，结果类型必须唯一；同一
+包括嵌套套件。按用例统计时这些属性可省略。用例必须直接属于 testsuite，结果类型必须唯一。同一
 用例的多个 failure 记录只计为一个失败用例。计数或结果矛盾、重复 error/skipped、游离结果
 记录均使验证未完成（退出码 2），保留原始报告并阻塞依赖检查。明细一致的失败用例仍属于
 违规（全部必需检查完成时退出码 1；必需依赖被阻塞时仍为 2）。普通 JUnit 仍允许缺少
 file、classname、name 和 failure type 元数据；
 配对测试有效性证据继续保留额外的用例身份与源码要求。
+失败消息为空时，反馈优先使用断言正文，其次使用可用的类名与用例名。只有失败标记仍算失败。
 
-仓库命令和任务验收命令都可以在普通 full 模式 JUnit 报告中指定必跑用例。填写 XML 中的
-`classname` 和 `name` 原值，包含参数化用例的后缀。例如，验收“拒绝重复订单”时，可在验收命令中声明以下报告。
+### 指定用例与重试
+
+仓库命令或任务可在普通 full 模式的 JUnit 报告中指定必跑用例。照抄 XML 解码后的两个属性，
+包含参数化后缀。参见[完整任务示例](../../../skills/qualitygate-cli/references/junit-evidence.md)
+和 [pytest 退出码](https://docs.pytest.org/en/stable/reference/exit-codes.html)。
 
 ```yaml
 reports:
   - path: target/orders.xml
     format: junit
+    mode: full
     minimum_tests: 1
     expected_cases:
-      - classname: test_orders
-        name: test_duplicate_request
+      - {classname: tests.test_orders, name: test_duplicate_request}
+    maximum_flaky_tests: 0
 ```
 
-在该报告的所有套件中，每个指定组合都必须恰好出现一次。已执行用例的 failure 或 error
-计为违规。目标缺席、跳过或重复均使检查未完成。未完成的必需检查会阻止交付。如果一份有效报告同时记录了
-其他断言失败，检查会保留其诊断和原始 XML。检查按声明顺序把每个目标的结果写入
-`metadata["target/orders.xml:expected_cases"]`。`minimum_tests` 仍然生效。省略
-`expected_cases` 可继续使用计数验收。任务描述供人阅读。
+`expected_cases` 依赖 `reports.junit.expected-cases.v1`。可省略该字段继续按计数验收，
+或列出 1 至 256 个互不重复的组合。每个字段区分大小写，非空，最多 1024 个 UTF-8 字节，
+不允许控制字符及首尾空白。每个组合在该报告全部套件中必须恰好出现一次，结果按声明顺序写入
+`metadata["target/orders.xml:expected_cases"]`。重复、缺失、跳过或禁用目标都会使必需检查
+未完成，即使执行总数达标。已执行的断言失败属于违规，同一份有效报告中的独立失败仍然保留。
 
-显式列表允许 1 至 256 个互异组合。两个字段均区分大小写，必须为非空字符串，
-各自最多 1024 个 UTF-8 字节，且不得含有控制字符或首尾空白。配对 `test_effectiveness`
-证据可由单独的验收命令产生。
+具备 `reports.junit.execution-outcomes.v1` 的运行时按以下口径处理记录。
+
+- [GoogleTest](https://github.com/google/googletest/blob/main/googletest/src/gtest.cc)
+  可用 `status="notrun" result="suppressed"` 或 `result="skipped"` 表达未执行或跳过。
+  两者均不计入执行数。套件的可选 `disabled` 计数允许包含显式启用运行的禁用用例。
+  无法识别或互相矛盾的状态、结果、计数会使证据未完成。
+- [Surefire](https://maven.apache.org/surefire/maven-surefire-plugin/examples/rerun-failing-tests.html)
+  与 [Gradle](https://docs.gradle.org/current/userguide/java_testing.html#sec:java_test_reporting)
+  可合并失败尝试。最终通过且含 `flakyFailure` 或 `flakyError` 的用例只计一次执行和一次
+  重试后通过。`maximum_flaky_tests` 是逐份报告的非负整数上限，省略时只记录。
+  最终 failure 或 error 仍为失败。游离记录、只有重跑失败且无最终结果时证据未完成。
+- 有 `reports.junit.retry-counters.v1` 时，每层套件可独立按**尝试次数**报告。
+  此时 `tests`、`failures`、`errors` 三项须同时与用例统计加上对应的 `flakyFailure`、
+  `flakyError`、`rerunFailure` 和 `rerunError` 明细相符。本项目的 Surefire 3.5.4
+  夹具里，一个通过、一个跳过、一个失败两次后通过，头部 `tests="5"`，实际执行两个用例。
+  若最低要求为三个，仍属违规。有合并的重试时，`metadata["target/orders.xml:junit_retries"]`
+  给出额外失败数 `extra_failures`、额外错误数 `extra_errors` 和按尝试统计的套件头数
+  `attempt_counter_sets`。这三项均不增加执行数。
+- `metadata["target/orders.xml:tests"]` 保留单份统计。`metadata.tests` 汇总已采纳报告，
+  不跨报告去重。`disabled` 已含在 `skipped` 中，`flaky` 已含在执行成功数中。
+  两个子项为零时省略。文件和标准输出各自独立执行门槛。
+
+表格和 Markdown 行会列出观测到的执行数与失败数。`disabled` 已包含在 `skipped` 内，
+`flaky` 表示重试后通过的用例。阻塞行可能保留此前有效报告的计数，解释之前先核对执行状态。
+单元格内诊断的控制字符会转义或转为空格，JSON 保留原始字符串。
+
+### 要求指定断言能发现旧缺陷
+
+[配对检查](../../../skills/qualitygate-cli/references/test-effectiveness.md)要求两侧均为可比的单次执行，
+用例能映射到采集的测试文件，断言失败类型明确。不允许同时使用 `expected_cases` 或
+`maximum_flaky_tests`。运行器的通用失败、编译失败和缺失类型都无法证明回归。
+
+具备 `reports.junit.required-counterexamples.v1` 时，可在命令或任务验证的
+`test_effectiveness` 下增加以下字段。
+
+```yaml
+required_counterexamples:
+  - {file: tests/orders.case, classname: Orders, name: duplicate}
+```
+
+列出 1 至 256 个互不重复的三元组。各字段沿用 `expected_cases` 的长度和字符约束。
+`file` 使用符合 `test_paths` 的规范仓库相对路径。每个新增或内容修改的测试文件仍需
+各自提供反例。省略该字段时沿用逐文件检查，生产代码未改变时跳过。
+
+选择输入后，在 `metadata.test_effectiveness.required_counterexamples` 核对目标。
+显式要求反例时若没有生产代码变更、目标测试文件未新增或未改动内容，运行前就会阻塞。
+当前侧缺少用例身份时不会启动基线。选中的用例跳过、合并重试或两侧清单不符也会让
+必需检查未完成（2）。当前侧确认的断言失败属于违规（1）。只有可比的两侧结果齐备后，
+才会在 `metadata.test_effectiveness_files` 之外按声明顺序给出 `metadata.required_counterexamples`。
+若指定用例在旧代码也通过，`counterexample: false` 使默认必需检查失败（1），
+即使同文件的另一个用例发现了旧缺陷。归因前仍需复核具体断言和两份原始报告。
+
+### 从 Python 模块执行测试
+
+具备 `reports.pytest.module.v1` 的运行时，对 `pytest` 和 `python -m pytest` 都要求配置
+JUnit 或带 `minimum_tests` 的报告。自动发现建议的 `python -E -P -m pytest`
+及 `python3.12` 等带版本的解释器也在范围内。识别止于
+[解释器入口](https://docs.python.org/3/using/cmdline.html#interface-options)。
+脚本、Shell 或其他模块的测试须显式配置报告。即使命令写出了 XML，缺少报告配置时
+必需检查仍为未完成。有效报告确认执行数为零时，即使 pytest 退出成功也违反默认下限。
+
+### 可识别的测试命令
+
+具备 `reports.test-command-selection.v1` 时，下列命令须配置 JUnit 或带 `minimum_tests`
+的报告。既有命令若仅检查退出码，请先映射本次新生成的结果，再用于验收。
+
+| 命令 | 证据边界 |
+| --- | --- |
+| `node --test`、`npm test`、`npm t` 和 npm、pnpm、Yarn、Bun 的 `run test` | 明确映射测试报告。`npm run build -- test` 只向构建脚本传参。参见 [npm test](https://docs.npmjs.com/cli/v11/commands/npm-test/) 与 [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/)。 |
+| `gradle test`、`./gradlew :orders:test` 和 `verify` 任务 | 识别带项目路径的 [Gradle 任务](https://docs.gradle.org/current/userguide/command_line_interface.html)。`build -x test` 显式排除该任务。 |
+| `mvn test`、`mvn verify`、直接选取 `surefire:test`、`failsafe:integration-test` 与 `failsafe:verify` | 映射验收所需的全部套件。Maven 包装器遵循同一要求。`mvn -pl test compile` 中的 `test` 是模块名，这条命令只选择了编译目标。 |
+| `go test`、`go -C app test` | `go run . test` 向程序传参。[go mod verify](https://go.dev/ref/mod#go-mod-verify) 校验依赖。 |
+
+务必核对实际 XML。用 [Node 24 的 JUnit 报告器](https://nodejs.org/docs/latest-v24.x/api/test.html#test-reporters)
+筛掉全部用例后，仍可能得到一条通过的文件级记录。本项目夹具使用 `suite('Orders', ...)`，
+让用例直接归属 `testsuite`。`testsuites` 直属的 `testcase` 不受支持，包括普通未分组用例。
+保留此缺口并使用符合约定结构和身份的报告器。命令识别不推断任意脚本、任务或包装器的执行内容，
+需为它们显式配置报告。
+
+### Cargo 测试摘要
+
+具备 `reports.cargo-test.outcomes.v1` 的运行时，识别到 `cargo test` 且未配置 JUnit 或带
+`minimum_tests` 的报告时，要求标准输出包含完整的 libtest 纯文本摘要。
+同时具备 `reports.test-command-selection.v1` 时，内置的
+[`cargo t` 别名](https://doc.rust-lang.org/cargo/reference/config.html#alias) 使用同一判据。
+`cargo run -- test` 和 `cargo build --bin test` 按普通命令处理。
+参见 [Cargo 的目标与过滤选项](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
+和 [libtest 输出](https://doc.rust-lang.org/rustc/tests/index.html)。每一行以
+`test result:` 开头的摘要都须包含一致的状态、五项计数与耗时秒数。跨套件合计时，
+只有通过和失败计入执行数。`metadata.tests` 记录执行数 `executed`、失败数 `failures`、
+忽略数 `skipped`、测量数 `measured`、过滤数 `filtered_out` 和套件数 `suites`。
+进程退出码为零时，明确失败或零执行仍属违规。无摘要、格式残缺、状态与计数矛盾或
+计数溢出使检查未完成。原始输出保留供复核。
+若附加诊断报告也提供了测试计数，`metadata.cargo_tests` 保留 libtest 摘要，
+`metadata.tests` 记录结构化报告的计数。二者可能覆盖同一批测试，禁止相加。
+
+这些计数只覆盖实际看到的摘要，不能证明缺席的套件或特定用例已执行。
+自定义输出或要求精确匹配用例时，配置明确的结构化报告。
 
 ## 覆盖率与静态分析
 
@@ -199,14 +299,20 @@ lockfile 行为、平台和选中 target 都属于证据。
 
 `new_diagnostics` 先用当前保留的未改动诊断消耗基线同标识计数，再筛选交付诊断。
 保留历史诊断并在变更行新增相同诊断时，新增实例仍会被报告；单纯移动已有诊断不会被当成新增。
+没有工具名和额外位置的诊断按规则、路径、符号与消息生成指纹。即使 JSON 字段内含空字符，
+也要保留各字段的边界。普通字段沿用既有指纹。
 
-检查可使用 `new_diagnostics`、`changed_lines`、`affected_scope`、`ratchet`、`full` 或 `project`。文件发生变更
+按证据需求选择 `new_diagnostics`、`changed_lines`、`affected_scope`、`ratchet`、`project` 或 `full`。文件发生变更
 不代表其历史诊断全部变成新增问题。缺少可比基线时，必需 ratchet 保持未完成，除非受信策略事先
 允许且明确披露 full 回退。
 
-诊断报告可选用 `mode: project`，让配置的工具分析范围内的任何诊断都可阻断交付，包括依赖升级后
-指向未修改调用处的诊断。该模式没有基线，也会保留历史诊断。位置仍必须映射至快照采集的源码，
-路径反馈仍只选择对应位置。由命令配置确定分析目标与输入。策略可要求 `reports.project-diagnostics.v1`。
+诊断报告可用 `mode: project`（`reports.project-diagnostics.v1`）保留未改动调用方和历史行上的诊断。
+`mode: full` 仍按交付行筛选。`--profile full` 负责选择检查，不能扩大报告范围。
+`project` 只接受诊断，不接收基线、测试计数和覆盖率。所有位置须先通过来源和行号校验。
+显式 `--path` 限制有位置的诊断，任一位置匹配即可保留，未定位诊断仍可见。
+核对 `<报告路径>:mode` 和 `<报告路径>:filtered`。
+[Clippy 示例](../../../skills/qualitygate-cli/references/rust-deprecation.yaml)覆盖实际编译目标中的弃用调用。
+示例使用 Rust 编译器的[强制警告级别](https://doc.rust-lang.org/rustc/lints/levels.html)。
 
 ---
 

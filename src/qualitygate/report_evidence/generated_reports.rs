@@ -96,6 +96,17 @@ pub(crate) struct CollectedReports {
     pub coverage: Option<crate::tool_evidence::contracts::CoverageEvidence>,
 }
 
+// One blocking worker owns one report and returns only its additions. Coverage
+// availability is independent of the ordinary report gate's verdict.
+struct ReportDelta {
+    result: CheckResult,
+    findings: bool,
+    coverage: Result<Option<crate::tool_evidence::contracts::CoverageEvidence>>,
+    gap: Option<String>,
+    tests: Option<reports::Tests>,
+    output_error: Option<anyhow::Error>,
+}
+
 pub(crate) async fn collect_with_evidence(
     check: &CommandCheck,
     workspace: &Path,
@@ -142,6 +153,14 @@ async fn collect_current(
     baseline: &mut Result<BTreeMap<usize, Data>>,
 ) -> Result<CollectedReports> {
     let mut collected = CollectedReports::default();
+    let mut totals = reports::Tests::default();
+    let mut budget = crate::adapters::diagnostic_budget::ReportBudget::default();
+    if !check.reports.is_empty()
+        && let Err(error) = budget.charge_batch(result)
+    {
+        budget.mark_incomplete(result);
+        return Err(error);
+    }
     let mut coverage_ambiguous = false;
     let mut coverage_bytes = 0usize;
     for (index, spec) in check.reports.iter().enumerate() {
@@ -160,10 +179,14 @@ async fn collect_current(
         let effectiveness = check.test_effectiveness.is_some();
         let configured_severity = check.severity;
         let spec = spec.clone();
-        let mut next = result.clone();
+        // Commit this report's additions only after validation succeeds. Keep
+        // already retained artifacts and diagnostics out of the blocking task.
+        let mut next = CheckResult::pending(&result.id, result.required, result.severity);
+        next.matched_entities = result.matched_entities;
+        next.execution.cwd.clone_from(&result.execution.cwd);
         let snapshot = Arc::clone(snapshot);
         let workspace = workspace.to_owned();
-        let (next, found, coverage, gap) = tokio::task::spawn_blocking(move || {
+        let (delta, updated_budget) = tokio::task::spawn_blocking(move || -> Result<_> {
             if effectiveness {
                 let cases = reports::test_cases::parse(&bytes, &snapshot, &workspace)?;
                 let executed = cases
@@ -188,7 +211,17 @@ async fn collect_current(
                 next.matched_entities = executed;
                 next.metadata
                     .insert("test_cases".into(), serde_json::to_value(&cases)?);
-                return Ok((next, found, Ok(None), None));
+                return Ok((
+                    ReportDelta {
+                        result: next,
+                        findings: found,
+                        coverage: Ok(None),
+                        gap: None,
+                        tests: None,
+                        output_error: None,
+                    },
+                    budget,
+                ));
             }
             let (data, cases) =
                 reports::parse_with_expected_cases(spec.format, &bytes, &spec.expected_cases)?;
@@ -200,7 +233,7 @@ async fn collect_current(
                 gap = unresolved;
             }
             let found = data.has_findings();
-            let before = next.diagnostics.len();
+            let observed = data.tests.clone();
             let coverage = if coverage_ambiguous {
                 Ok(None)
             } else {
@@ -208,25 +241,68 @@ async fn collect_current(
                     &data, &spec, &snapshot, &workspace, &next.id, &bytes,
                 )
             };
-            crate::report_evidence::report_gate::apply(
-                &mut next, &spec, data, previous, &snapshot, &workspace,
-            )?;
+            let output_error = match crate::report_evidence::report_gate::apply_with_budget(
+                &mut next,
+                &spec,
+                data,
+                previous,
+                &snapshot,
+                &workspace,
+                &mut budget,
+            ) {
+                Err(error) if budget.exhausted() => Some(error),
+                Err(error) => return Err(error),
+                Ok(()) => None,
+            };
             if let Some(configured) = configured_severity {
-                for diagnostic in &mut next.diagnostics[before..] {
+                for diagnostic in &mut next.diagnostics {
                     if diagnostic.severity == Some(crate::domain::Severity::Warning) {
                         diagnostic.severity = Some(configured);
                     }
                 }
             }
-            let found = found || next.diagnostics.len() > before;
-            Ok::<_, anyhow::Error>((next, found, coverage, gap))
+            Ok((
+                ReportDelta {
+                    findings: found || !next.diagnostics.is_empty(),
+                    result: next,
+                    coverage,
+                    gap,
+                    tests: observed,
+                    output_error,
+                },
+                budget,
+            ))
         })
         .await??;
-        *result = next;
+        budget = updated_budget;
+        let ReportDelta {
+            result: next,
+            findings,
+            coverage,
+            gap,
+            tests,
+            output_error,
+        } = delta;
+        if let Some(error) = output_error {
+            // Preserve the bounded prefix and the raw artifact. Never commit
+            // counters or a verdict for the unfinished report.
+            result.diagnostics.extend(next.diagnostics);
+            budget.mark_incomplete(result);
+            return Err(error);
+        }
+        if let Some(observed) = tests {
+            totals = sum_tests(totals, observed)?;
+            result
+                .metadata
+                .insert("tests".into(), serde_json::to_value(&totals)?);
+        }
+        result.matched_entities = next.matched_entities;
+        result.diagnostics.extend(next.diagnostics);
+        result.metadata.extend(next.metadata);
         if collected.expected_case_gap.is_none() {
             collected.expected_case_gap = gap;
         }
-        collected.findings |= found;
+        collected.findings |= findings;
         let coverage = coverage.and_then(|coverage| {
             if let Some(coverage) = coverage {
                 coverage_bytes = coverage_bytes
@@ -255,6 +331,22 @@ async fn collect_current(
         }
     }
     Ok(collected)
+}
+
+// Counts describe report records, not distinct identities across producers.
+// Keep thresholds report-local and never partially commit an overflowing sum.
+fn sum_tests(a: reports::Tests, b: reports::Tests) -> Result<reports::Tests> {
+    let add = |x: usize, y| {
+        x.checked_add(y)
+            .context("Test counter overflow across reports")
+    };
+    Ok(reports::Tests {
+        executed: add(a.executed, b.executed)?,
+        skipped: add(a.skipped, b.skipped)?,
+        failures: add(a.failures, b.failures)?,
+        disabled: add(a.disabled, b.disabled)?,
+        flaky: add(a.flaky, b.flaky)?,
+    })
 }
 
 async fn baseline(

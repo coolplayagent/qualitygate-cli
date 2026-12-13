@@ -2,7 +2,6 @@
 use crate::domain::Artifact;
 use crate::domain::CheckResult;
 use crate::domain::Diagnostic;
-use crate::domain::ExecutionStatus;
 use crate::domain::Range;
 use crate::domain::Report;
 use crate::domain::Severity;
@@ -32,24 +31,178 @@ fn text(value: &str) -> Text<'_> {
     }
 }
 
+pub(crate) fn task_reference(report: &Report) -> Value {
+    json!({"id":report.plan.task_id.as_deref().map(text),"report_pointer":"/plan"})
+}
+
+/// Compare retained argv without copying the potentially much larger source
+/// strings. Whether an omission was necessary is checked by exact replay.
+pub(crate) fn matches_context(report: &Report, payload: &Value) -> bool {
+    let context = report.context.as_ref();
+    payload["task"] == task_reference(report)
+        && payload["delivery_ready"] == report.task_delivery_ready()
+        && [
+            ("recheck", context.map(|c| &c.recheck)),
+            ("delivery_recheck", context.map(|c| &c.delivery_recheck)),
+        ]
+        .into_iter()
+        .all(|(key, command)| {
+            let argv = &payload[key]["argv"];
+            argv.is_null()
+                || argv
+                    .as_array()
+                    .zip(command)
+                    .is_some_and(|(provided, source)| {
+                        provided.len() == source.argv.len()
+                            && provided
+                                .iter()
+                                .zip(&source.argv)
+                                .all(|(left, right)| left == right)
+                    })
+        })
+}
+
 fn section(total: usize, filtered: usize, reference: &str) -> Value {
     json!({"total":total,"filtered":filtered,"omitted":total-filtered,
         "report_pointer":reference,"items":[]})
 }
 
-fn append(section: &mut Value, item: impl Serialize, remaining: &mut usize) -> Result<()> {
+// Reuse the encoding buffer while scanning a section. Count the exact escaped
+// wire bytes before spending the budget or building a finding's JSON tree.
+fn encoded_len(value: &impl Serialize, buffer: &mut Vec<u8>) -> Result<usize> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, value)?;
+    Ok(buffer.len())
+}
+
+fn append(
+    section: &mut Value,
+    bytes: usize,
+    remaining: &mut usize,
+    item: impl FnOnce() -> serde_json::Result<Value>,
+) -> Result<()> {
     let omitted = section["omitted"].as_u64().unwrap();
     let comma = usize::from(!section["items"].as_array().unwrap().is_empty());
     // Crossing 10 -> 9 (and other decimal boundaries) frees one visible byte.
     let shrinks = omitted > 1 && omitted.ilog10() > (omitted - 1).ilog10();
-    let cost = serde_json::to_vec(&item)?.len() + comma - usize::from(shrinks);
+    let cost = bytes + comma - usize::from(shrinks);
     if cost <= *remaining {
         *remaining -= cost;
-        section["items"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::to_value(item)?);
+        section["items"].as_array_mut().unwrap().push(item()?);
         section["omitted"] = json!(omitted - 1);
+    }
+    Ok(())
+}
+
+fn inventory(
+    section: &mut Value,
+    mut rows: impl Iterator<Item = Value>,
+    allowance: usize,
+    remaining: &mut usize,
+) -> Result<()> {
+    // The shortest inventory row is a blocker. The pending-check pointer
+    // is longer, and gaps and acceptance entries include additional fields.
+    // Allow a byte for an omitted count crossing a decimal boundary.
+    const MIN_ROW: usize =
+        br#"{"message":{"text":"","truncated":true},"report_pointer":"/gate/blockers/0"}"#.len()
+            - 1;
+    let mut buffer = Vec::new();
+    let mut available = allowance;
+    while available >= MIN_ROW {
+        let Some(row) = rows.next() else { break };
+        let bytes = encoded_len(&row, &mut buffer)?;
+        append(section, bytes, &mut available, || Ok(row))?;
+    }
+    *remaining -= allowance - available;
+    Ok(())
+}
+
+fn is_gap(check: &CheckResult) -> bool {
+    !check.is_completed() && check.verdict != Some(Verdict::Skipped)
+}
+
+fn gap(index: usize, check: &CheckResult) -> Value {
+    let reference = format!("/checks/{index}");
+    let unverified = if check.has_confirmed_findings() {
+        0
+    } else {
+        check.diagnostics.len()
+    };
+    json!({"check_id":text(&check.id),
+        "status":check.execution.status,"required":check.required,"severity":check.severity,
+        "reason":check.execution.reason.as_deref().map(text),"report_pointer":reference,
+        "unverified_diagnostics":unverified,
+        "artifacts":{"count":check.execution.artifacts.len(),"report_pointer":format!("{reference}/execution/artifacts")}})
+}
+
+fn inventories(
+    report: &Report,
+    result: &mut Value,
+    has_gaps: bool,
+    has_findings: bool,
+    remaining: &mut usize,
+) -> Result<()> {
+    let reserved = *remaining / 5;
+    let share = |bytes: usize, other_sections: usize| {
+        if has_gaps || has_findings {
+            reserved
+        } else {
+            bytes / (1 + other_sections)
+        }
+    };
+    let blockers = &report.gate.blockers;
+    let acceptance = &report.plan.acceptance;
+    let later = usize::from(!acceptance.is_empty());
+    inventory(
+        &mut result["pending_delivery_checks"],
+        report
+            .plan
+            .pending_delivery_checks
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                json!({"check_id":text(value),
+                "report_pointer":format!("/plan/pending_delivery_checks/{index}")})
+            }),
+        share(*remaining, later + usize::from(!blockers.is_empty())),
+        remaining,
+    )?;
+    inventory(
+        &mut result["blockers"],
+        blockers.iter().enumerate().map(|(index, value)| {
+            json!({"message":text(value),"report_pointer":format!("/gate/blockers/{index}")})
+        }),
+        share(*remaining, later),
+        remaining,
+    )?;
+    inventory(
+        &mut result["acceptance"],
+        acceptance.iter().enumerate().map(|(index, (id, check))| {
+            json!({"id":text(id),"check_id":text(check),
+                "description":report.plan.acceptance_descriptions.get(id).map(|value|text(value)),
+                "ordinal":index,"report_pointer":"/plan/acceptance"})
+        }),
+        share(*remaining, 0),
+        remaining,
+    )?;
+    // Reclaim unused inventory space for execution reasons. When both are
+    // present, keep at least half of the balance for confirmed diagnostics.
+    if has_gaps {
+        inventory(
+            &mut result["execution_gaps"],
+            report
+                .checks
+                .iter()
+                .enumerate()
+                .filter(|(_, check)| is_gap(check))
+                .map(|(index, check)| gap(index, check)),
+            if has_findings {
+                *remaining / 2
+            } else {
+                *remaining
+            },
+            remaining,
+        )?;
     }
     Ok(())
 }
@@ -83,7 +236,8 @@ struct Finding<'a> {
 // Missing diagnostic content gives the smallest member for this check. Real
 // text, optional locations and larger indices can only increase its byte cost.
 fn finding<'a>(
-    check: &'a CheckResult,
+    check_id: &'a str,
+    severity: Severity,
     reference: &str,
     index: usize,
     diagnostic: Option<&'a Diagnostic>,
@@ -91,8 +245,8 @@ fn finding<'a>(
 ) -> Finding<'a> {
     let pointer = format!("{reference}/diagnostics/{index}");
     Finding {
-        check_id: text(&check.id),
-        severity: diagnostic.map_or(Severity::Info, |d| check.finding_severity(d)),
+        check_id: text(check_id),
+        severity,
         id: text(diagnostic.map_or("", |value| value.id.as_str())),
         fingerprint: text(diagnostic.map_or("", |value| value.fingerprint.as_str())),
         file: diagnostic.and_then(|value| value.file.as_deref()).map(text),
@@ -117,28 +271,16 @@ pub fn render(
     if !(MIN_BYTES..=MAX_BYTES).contains(&max_bytes) {
         bail!("Feedback byte limit must be 4096..=262144");
     }
-    let completed = |check: &crate::domain::CheckResult| {
-        check.execution.status == ExecutionStatus::Completed
-            && check.applicability == crate::domain::Applicability::Applicable
-            && matches!(check.verdict, Some(Verdict::Pass | Verdict::Fail))
-    };
-    let findings = report
-        .checks
-        .iter()
-        .filter(|c| c.has_confirmed_findings())
-        .map(|c| c.diagnostics.len())
-        .sum();
-    let filtered = report
-        .checks
-        .iter()
-        .filter(|c| c.has_confirmed_findings())
-        .map(|c| severity.map_or(0, |s| c.diagnostics.len() - c.finding_count(s)))
-        .sum();
-    let gaps = report
-        .checks
-        .iter()
-        .filter(|c| !completed(c) && c.verdict != Some(Verdict::Skipped))
-        .count();
+    let (mut findings, mut filtered, mut gaps) = (0, 0, 0);
+    for check in &report.checks {
+        gaps += usize::from(is_gap(check));
+        if check.has_confirmed_findings() {
+            findings += check.diagnostics.len();
+            if let Some(level) = severity {
+                filtered += check.diagnostics.len() - check.finding_count(level);
+            }
+        }
+    }
     let pending = &report.plan.pending_delivery_checks;
     let mut result = json!({
         "schema_version":1,"kind":"agent_feedback","run_id":report.run_id,
@@ -151,9 +293,8 @@ pub fn render(
             "config_digest":report.policy.config_digest,"rules_digest":report.policy.rules_digest,
             "task_contract_digest":report.policy.task_contract_digest,"changes":report.policy.changes.len(),
             "report_pointer":"/policy"},
-        "task":{"id":report.plan.task_id.as_deref().map(text),"report_pointer":"/plan"},
-        "delivery_ready":report.gate.decision == crate::domain::Decision::Pass && report.gate.complete
-            && report.profile == "full" && report.scope == "task" && pending.is_empty(),
+        "task":task_reference(report),
+        "delivery_ready":report.task_delivery_ready(),
         "findings":section(findings,filtered,"/checks"),
         "execution_gaps":section(gaps,0,"/checks"),
         "blockers":section(report.gate.blockers.len(),0,"/gate/blockers"),
@@ -162,11 +303,15 @@ pub fn render(
         "recheck":{"argv":null,"report_pointer":"/context/recheck","omitted":true},
         "delivery_recheck":{"argv":null,"report_pointer":"/context/delivery_recheck","omitted":true},
         "verification":{"conclusion":text(&report.verification.conclusion),"report_pointer":"/verification"},
-        "evidence_availability":"not_rechecked; resolve original artifact paths and verify digests",
-        "diagnostic_evidence":"referenced in the full report; not replaced by this view"
+        "evidence_availability":"not_rechecked. Verify artifact digests.",
+        "diagnostic_evidence":"See full_report"
     });
     let initial = serde_json::to_vec(&result)?.len();
     // The CLI appends a newline. The final truncated flag can only shrink.
+    if initial == max_bytes {
+        result["truncated"] = json!(true);
+        return Ok(serde_json::to_string(&result)?);
+    }
     let Some(mut remaining) = max_bytes.checked_sub(initial + 1) else {
         bail!(
             "Feedback identity and full report location exceed byte limit; full report: {}",
@@ -175,116 +320,49 @@ pub fn render(
     };
     // Preserve small, executable commands in full. Missing context on imported
     // legacy reports is visible through null argv and explicit references.
+    let mut deferred = Vec::new();
     if let Some(context) = &report.context {
         for (key, command) in [
             ("recheck", &context.recheck),
             ("delivery_recheck", &context.delivery_recheck),
         ] {
-            let bytes = serde_json::to_vec(&command.argv)?.len();
             if command
                 .argv
                 .first()
                 .is_some_and(|executable| !executable.is_empty())
-                && bytes <= remaining / 4
             {
-                result[key]["argv"] = json!(command.argv);
-                result[key]["omitted"] = json!(false);
                 // Replace null with argv and true with false.
-                remaining -= bytes - 3;
+                let cost = serde_json::to_vec(&command.argv)?.len() - 3;
+                if cost <= remaining / 4 {
+                    result[key]["argv"] = json!(command.argv);
+                    result[key]["omitted"] = json!(false);
+                    remaining -= cost;
+                } else {
+                    deferred.push((key, &command.argv, cost));
+                }
             }
         }
     }
-    // Reserve space for each non-finding inventory before offering its unused
-    // bytes to actionable diagnostics. No prefix of the view needs re-encoding.
-    let reserved = remaining / 5;
-    let mut share = reserved;
-    for (index, value) in pending.iter().enumerate() {
-        append(
-            &mut result["pending_delivery_checks"],
-            json!({"check_id":text(value),
-            "report_pointer":format!("/plan/pending_delivery_checks/{index}")}),
-            &mut share,
-        )?;
-    }
-    remaining -= reserved - share;
-    let mut share = reserved;
-    for (index, value) in report.gate.blockers.iter().enumerate() {
-        append(
-            &mut result["blockers"],
-            json!({"message":text(value),
-            "report_pointer":format!("/gate/blockers/{index}")}),
-            &mut share,
-        )?;
-    }
-    remaining -= reserved - share;
-    let mut share = reserved;
-    for (index, (id, check)) in report.plan.acceptance.iter().enumerate() {
-        append(
-            &mut result["acceptance"],
-            json!({"id":text(id),"check_id":text(check),
-            "description":report.plan.acceptance_descriptions.get(id).map(|value|text(value)),
-            "ordinal":index,"report_pointer":"/plan/acceptance"}),
-            &mut share,
-        )?;
-    }
-    remaining -= reserved - share;
-    let mut gap_budget = reserved;
-    for (index, check) in report.checks.iter().enumerate() {
-        if !completed(check) && check.verdict != Some(Verdict::Skipped) {
-            let reference = format!("/checks/{index}");
-            let unverified = if check.has_confirmed_findings() {
-                0
-            } else {
-                check.diagnostics.len()
-            };
-            append(
-                &mut result["execution_gaps"],
-                json!({"check_id":text(&check.id),
-                "status":check.execution.status,"required":check.required,"severity":check.severity,
-                "reason":check.execution.reason.as_deref().map(text),"report_pointer":reference,
-                "unverified_diagnostics":unverified,
-                "artifacts":{"count":check.execution.artifacts.len(),"report_pointer":format!("{reference}/execution/artifacts")}}),
-                &mut gap_budget,
-            )?;
-        }
-    }
-    remaining -= reserved - gap_budget;
+    let eligible_findings = findings > filtered;
+    inventories(
+        report,
+        &mut result,
+        gaps != 0,
+        eligible_findings,
+        &mut remaining,
+    )?;
     // "true" occupies one byte less than the initial "false". Allow that byte
     // while selecting findings; restore it below if every item is complete.
-    let eligible_findings = findings > filtered;
-    remaining += usize::from(eligible_findings);
-    let linked_checks: HashSet<&str> = report
-        .plan
-        .acceptance
-        .values()
-        .map(String::as_str)
-        .collect();
-    for (index, check) in report.checks.iter().enumerate() {
-        if !check.has_confirmed_findings() || check.diagnostics.is_empty() {
-            continue;
-        }
-        let reference = format!("/checks/{index}");
-        let linked = linked_checks.contains(check.id.as_str());
-        // append can reclaim one byte from the omitted count.
-        let minimum = serde_json::to_vec(&finding(check, &reference, 0, None, linked))?.len() - 1;
-        for (diagnostic_index, diagnostic) in check.diagnostics.iter().enumerate() {
-            if remaining < minimum {
-                break;
-            }
-            if severity.is_some_and(|s| check.finding_severity(diagnostic) != s) {
-                continue;
-            }
-            append(
-                &mut result["findings"],
-                finding(
-                    check,
-                    &reference,
-                    diagnostic_index,
-                    Some(diagnostic),
-                    linked,
-                ),
-                &mut remaining,
-            )?;
+    if eligible_findings {
+        remaining += 1;
+        add_findings(report, severity, &mut result["findings"], &mut remaining)?;
+    }
+    for (key, argv, cost) in deferred {
+        // Do not spend the byte borrowed for a potentially truncated finding.
+        if cost + usize::from(eligible_findings) <= remaining {
+            result[key]["argv"] = json!(argv);
+            result[key]["omitted"] = json!(false);
+            remaining -= cost;
         }
     }
     let mut truncated = has_truncated_text(&result)
@@ -310,6 +388,67 @@ pub fn render(
         bail!("Feedback exceeded its serialization budget");
     }
     Ok(output)
+}
+
+fn add_findings(
+    report: &Report,
+    severity: Option<Severity>,
+    section: &mut Value,
+    remaining: &mut usize,
+) -> Result<()> {
+    // Global lower bound. An info finding with empty fields, a known link
+    // and the shortest pointers is no larger than any actual item. Allow
+    // for one byte reclaimed by a shrinking omitted count.
+    let smallest = finding("", Severity::Info, "/checks/0", 0, None, true);
+    let mut buffer = Vec::new();
+    let lower_bound = encoded_len(&smallest, &mut buffer)? - 1;
+    if *remaining < lower_bound {
+        return Ok(());
+    }
+    let linked_checks: HashSet<&str> = report
+        .plan
+        .acceptance
+        .values()
+        .map(String::as_str)
+        .collect();
+    for (index, check) in report.checks.iter().enumerate() {
+        if *remaining < lower_bound {
+            break;
+        }
+        if !check.has_confirmed_findings() || check.diagnostics.is_empty() {
+            continue;
+        }
+        let reference = format!("/checks/{index}");
+        let linked = linked_checks.contains(check.id.as_str());
+        // A per-check bound can skip a long tail, but computing one for
+        // a single finding costs as much as measuring that finding directly.
+        let minimum = if check.diagnostics.len() == 1 {
+            lower_bound
+        } else {
+            let smallest = finding(&check.id, Severity::Info, &reference, 0, None, linked);
+            encoded_len(&smallest, &mut buffer)? - 1
+        };
+        for (diagnostic_index, diagnostic) in check.diagnostics.iter().enumerate() {
+            if *remaining < minimum {
+                break;
+            }
+            let level = check.finding_severity(diagnostic);
+            if severity.is_some_and(|s| s != level) {
+                continue;
+            }
+            let item = finding(
+                &check.id,
+                level,
+                &reference,
+                diagnostic_index,
+                Some(diagnostic),
+                linked,
+            );
+            let bytes = encoded_len(&item, &mut buffer)?;
+            append(section, bytes, remaining, || serde_json::to_value(item))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

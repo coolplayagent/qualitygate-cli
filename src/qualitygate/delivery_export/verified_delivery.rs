@@ -12,7 +12,7 @@ pub async fn check(
     check_with_expected_content(options, expected_base, None, destination).await
 }
 
-/// Export only after checking the captured snapshot against any supplied content expectation.
+/// Verify a selected candidate before running producers or writing a package.
 pub async fn check_with_expected_content(
     options: CheckOptions,
     expected_base: Option<&str>,
@@ -26,7 +26,7 @@ pub async fn check_with_expected_content(
             && !matches!(options.selection, crate::snapshot::Selection::Path { .. }),
         "Delivery export requires a full unfiltered check"
     );
-    let (report, snapshot) =
+    let (crate::application::PersistedCheck { report, .. }, snapshot) =
         crate::application::check_and_snapshot(options, expected_base, expected_content_digest)
             .await?;
     let delivery = if report.delivery_eligibility().eligible {

@@ -49,15 +49,28 @@ fn main() {
         let file = if mode == "absolute" { std::env::current_dir().unwrap().join(&path).to_string_lossy().to_string() }
             else { path.to_string_lossy().replace('\\', "/") };
         let mut case = format!("<testcase file='{file}' classname='Suite' name='{name}'>");
-        if mode == "skip" { case.push_str("<skipped/>"); }
+        if mode == "disabled" { case = case.replace(">", " status='notrun' result='suppressed'>"); }
+        else if mode == "flaky" && !base { case.push_str("<flakyFailure/>"); }
+        else if mode == "skip" { case.push_str("<skipped/>"); }
         else if base && mode == "error" { case.push_str("<error type='MissingSymbol'/>"); failed = true; }
         else if result.is_err() {
             failed = true;
             let kind = if mode == "unknown" { "MissingSymbol" } else { "AssertionError" };
             case.push_str(&format!("<failure type='{kind}' message='actual assertion failed'/>"));
+            if mode == "retried-baseline" { case.push_str("<rerunError/>"); }
         }
         case.push_str("</testcase>");
         xml.push_str(&case);
+        if mode=="same-file" {
+            // A different assertion fails on the old code in this very file.
+            let invoice = std::panic::catch_unwind(|| assert_eq!(value * 40, 80));
+            xml.push_str(&format!("<testcase file='{file}' classname='Suite' name='invoice'>"));
+            if invoice.is_err() {
+                failed = true;
+                xml.push_str("<failure type='AssertionError' message='invoice differs'/>");
+            }
+            xml.push_str("</testcase>");
+        }
         if mode == "duplicate" { xml.push_str(&case); }
     }
     xml.push_str("</testsuite>");
@@ -142,6 +155,104 @@ impl Fixture {
         self.policy["checks"][0]["argv"][1] = json!(mode);
         self.configure();
     }
+}
+
+#[test]
+fn an_unrelated_counterexample_cannot_qualify_the_required_case_for_delivery() {
+    let mut fixture = Fixture::new();
+    fixture.mode("same-file");
+    // This changed test file runs two cases. A weak assertion passes on both
+    // versions, while the other assertion distinguishes them.
+    fixture.write("tests/a.case", "positive\n");
+    let unbound = fixture.run(0, &[]);
+    let metadata = &unbound["checks"][0]["metadata"];
+    assert_eq!(
+        metadata["test_effectiveness_files"][0]["counterexamples"],
+        1
+    );
+    assert!(metadata.get("required_counterexamples").is_none());
+    let required = |name: &str| json!({"file":"tests/a.case","classname":"Suite","name":name});
+    let spec = json!([required("behavior"), required("invoice")]);
+    fixture.policy["checks"][0]["test_effectiveness"]["required_counterexamples"] = spec.clone();
+    fixture.configure();
+    let packages = tempfile::tempdir().unwrap();
+    let args = ["--export-delivery", packages.path().to_str().unwrap()];
+    let failed = fixture.run(1, &args);
+    let check = &failed["report"]["checks"][0];
+    assert_eq!(
+        check["metadata"]["test_effectiveness"]["required_counterexamples"],
+        spec
+    );
+    assert_eq!(
+        check["metadata"]["required_counterexamples"],
+        json!([
+            {"file":"tests/a.case","classname":"Suite","name":"behavior","counterexample":false},
+            {"file":"tests/a.case","classname":"Suite","name":"invoice","counterexample":true}
+        ])
+    );
+    assert_eq!(check["diagnostics"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        check["diagnostics"][0]["evidence"]["case"]["name"],
+        "behavior"
+    );
+    assert_eq!(check["diagnostics"][0]["file"], "tests/a.case");
+    assert!(failed["delivery"].is_null());
+    assert_eq!(std::fs::read_dir(packages.path()).unwrap().count(), 0);
+    let envelope = fixture.run(1, &["--feedback", "--envelope", "--delivery-eligibility"]);
+    assert_eq!(envelope["delivery_eligibility"]["eligible"], false);
+    assert!(
+        envelope["payload"]["findings"]["items"]
+            .to_string()
+            .contains("Suite#behavior")
+    );
+
+    // Move the same command to task acceptance. An absent identity blocks
+    // before the old-code command, even when other tests fully execute.
+    let mut verification = fixture.policy["checks"][0].clone();
+    verification.as_object_mut().unwrap().remove("id");
+    verification["check_id"] = json!("acceptance");
+    fixture.write("qualitygate.yaml", "schema_version: 1\n");
+    let task = |cases: Value| {
+        let mut verification = verification.clone();
+        verification["test_effectiveness"]["required_counterexamples"] = cases;
+        json!({"schema_version":1,"task_id":"orders","acceptance":[{
+            "id":"behavior","description":"Check duplicate orders and invoice amount",
+            "verification":verification
+        }]})
+        .to_string()
+    };
+    let delivery = ["--task", "task.yaml", args[0], args[1]];
+    fixture.write("task.yaml", &task(json!([required("absent")])));
+    let gap = fixture.run(2, &delivery);
+    let check = &gap["report"]["checks"][0];
+    assert!(
+        check["execution"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Suite#absent")
+    );
+    assert!(check["metadata"]["current_test_execution"].is_object());
+    assert!(check["metadata"].get("baseline_test_execution").is_none());
+    assert!(gap["delivery"].is_null());
+
+    fixture.write("task.yaml", &task(spec));
+    fixture.write("tests/a.case", "2\n");
+    let repaired = fixture.run(0, &delivery);
+    assert_eq!(repaired["report"]["scope"], "task");
+    assert!(repaired["delivery"]["artifact"]["path"].is_string());
+    let check = &repaired["report"]["checks"][0];
+    assert_eq!(check["matched_entities"], 2);
+    assert!(
+        check["metadata"]["required_counterexamples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["counterexample"] == true)
+    );
+    assert_eq!(
+        check["metadata"]["test_effectiveness_files"][0]["counterexamples"],
+        2
+    );
 }
 
 #[test]
@@ -256,6 +367,9 @@ fn execution_gaps_and_non_assertion_failures_never_establish_effectiveness() {
         ("duplicate", "duplicate"),
         ("zero", "insufficient"),
         ("skip", "insufficient"),
+        ("disabled", "insufficient"),
+        ("flaky", "single attempt"),
+        ("retried-baseline", "single attempt"),
         ("omit", "insufficient"),
         ("identity", "identities differ"),
         ("crash", "unexpected analyzer"),

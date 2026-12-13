@@ -482,10 +482,28 @@ async fn execute_checked(
             }
             match test_counts {
                 Ok(Some(tests)) => {
-                    result
-                        .metadata
-                        .insert("tests".into(), serde_json::json!({"executed":tests}));
-                    if tests == 0 {
+                    let counts = serde_json::json!(tests);
+                    // A diagnostics report can also supply test counts. Keep
+                    // libtest evidence separate if another producer can replace
+                    // the aggregate below. The two populations may overlap.
+                    if !check.reports.is_empty() {
+                        result.metadata.insert("cargo_tests".into(), counts.clone());
+                    }
+                    result.metadata.insert("tests".into(), counts);
+                    if tests.failures > 0 {
+                        result.diagnostics.push(diagnostic(
+                            &check.id,
+                            None,
+                            None,
+                            format!(
+                                "Cargo tests failed ({} of {} executed)",
+                                tests.failures, tests.executed
+                            ),
+                            serde_json::json!(tests),
+                            "Inspect the failing suite in stdout and rerun the selected tests",
+                            "cargo-test-failures",
+                        ));
+                    } else if tests.executed == 0 {
                         result.diagnostics.push(diagnostic(
                             &check.id,
                             None,
@@ -585,8 +603,7 @@ async fn execute_checked(
                 }
             }
             if let Some(reason) = reports.expected_case_gap {
-                result.block(ExecutionStatus::Blocked, reason);
-                result.independent_findings = !result.diagnostics.is_empty();
+                result.block_with_findings(reason);
                 return result;
             }
             result.complete();

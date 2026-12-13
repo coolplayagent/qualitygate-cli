@@ -1,9 +1,45 @@
 //! Present already-persisted, unfiltered reports without changing gate decisions.
 use crate::{
-    domain::{Report, Severity},
-    snapshot,
+    domain::{Report, Severity, feedback, feedback_verification},
+    paths, snapshot,
 };
 use anyhow::{Context, Result};
+use std::path::PathBuf;
+
+/// Verify only the two caller-selected files without consulting project state.
+pub async fn verify(
+    saved: PathBuf,
+    report: PathBuf,
+    expected_digest: Option<String>,
+    severity: Option<Severity>,
+) -> Result<feedback_verification::Receipt> {
+    tokio::task::spawn_blocking(move || {
+        let saved = paths::read_evidence(&saved, feedback::MAX_BYTES)
+            .context("Cannot read saved feedback")?;
+        let report = paths::read_evidence(&report, feedback_verification::MAX_REPORT_BYTES)
+            .context("Cannot read full report")?;
+        feedback_verification::verify(&saved, &report, expected_digest.as_deref(), severity)
+    })
+    .await?
+}
+
+/// Project the same bytes written by the check, without re-encoding the report.
+pub async fn check(
+    options: crate::application::CheckOptions,
+    expected_base: Option<&str>,
+    expected_content_digest: Option<&str>,
+    max_bytes: usize,
+    severity: Option<Severity>,
+) -> Result<(Report, String)> {
+    let crate::application::PersistedCheck { report, json } =
+        crate::application::check_persisted(options, expected_base, expected_content_digest)
+            .await?;
+    tokio::task::spawn_blocking(move || {
+        let feedback = render_persisted(&report, json.as_bytes(), max_bytes, severity)?;
+        Ok((report, feedback))
+    })
+    .await?
+}
 
 pub async fn render(
     report: Report,
@@ -27,16 +63,29 @@ pub async fn render_retaining(
 }
 
 fn render_report(report: &Report, max_bytes: usize, severity: Option<Severity>) -> Result<String> {
+    render_persisted(
+        report,
+        &serde_json::to_vec_pretty(report)?,
+        max_bytes,
+        severity,
+    )
+}
+
+fn render_persisted(
+    report: &Report,
+    bytes: &[u8],
+    max_bytes: usize,
+    severity: Option<Severity>,
+) -> Result<String> {
     let path = report
         .context
         .as_ref()
         .context("Feedback requires a persisted report context")?
         .report_path
         .clone();
-    let bytes = serde_json::to_vec_pretty(report)?;
     let artifact = crate::domain::Artifact {
         path,
-        digest: snapshot::digest(&bytes),
+        digest: snapshot::digest(bytes),
         bytes: bytes.len() as u64,
     };
     crate::domain::feedback::render(report, artifact, max_bytes, severity)

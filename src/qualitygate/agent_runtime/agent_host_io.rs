@@ -1,6 +1,6 @@
 //! Bounded host I/O; called from the controller blocking worker.
 use crate::agent_runtime::host_controller::Options;
-use crate::{runner, snapshot};
+use crate::{domain::Artifact, runner, snapshot};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -40,11 +40,19 @@ pub(crate) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn save(root: &Path, name: &str, bytes: &[u8]) -> Result<Value> {
+    Ok(serde_json::to_value(save_artifact(root, name, bytes)?)?)
+}
+
+pub(crate) fn save_artifact(root: &Path, name: &str, bytes: &[u8]) -> Result<Artifact> {
     use std::io::Write;
     let mut temporary = tempfile::NamedTempFile::new_in(root)?;
     temporary.write_all(bytes)?;
     temporary.persist(root.join(name))?;
-    Ok(json!({"path":name,"bytes":bytes.len(),"digest":snapshot::digest(bytes)}))
+    Ok(Artifact {
+        path: name.into(),
+        bytes: bytes.len() as u64,
+        digest: snapshot::digest(bytes),
+    })
 }
 
 pub(crate) async fn command(
@@ -206,6 +214,156 @@ pub(crate) fn replacement_target(root: &Path, relative: &Path) -> Result<PathBuf
     Ok(path)
 }
 
+/// Usage is a preview of externally reported telemetry. The original output
+/// remains available even if a very large event must stay out of the ledger.
+pub(crate) fn latest_usage(bytes: &[u8]) -> (Option<Value>, &'static str) {
+    #[derive(serde::Deserialize)]
+    struct Header<'a> {
+        #[serde(borrow, rename = "type")]
+        kind: std::borrow::Cow<'a, str>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Usage {
+        usage: Option<Value>,
+    }
+    for line in bytes.rsplit(|byte| *byte == b'\n') {
+        if !line.trim_ascii_start().starts_with(b"{") {
+            continue;
+        }
+        let Ok(header) = serde_json::from_slice::<Header<'_>>(line) else {
+            continue;
+        };
+        match header.kind.as_ref() {
+            "turn.started" | "turn.failed" => return (None, "not_completed"),
+            "turn.completed" => {
+                if line.len() > 64 * 1024 {
+                    return (None, "event_too_large");
+                }
+                return match serde_json::from_slice::<Usage>(line) {
+                    Ok(Usage { usage: Some(value) }) if value.is_object() => {
+                        (Some(value), "reported")
+                    }
+                    Ok(Usage { usage: None }) => (None, "not_reported"),
+                    _ => (None, "invalid"),
+                };
+            }
+            _ => {}
+        }
+    }
+    (None, "not_reported")
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    path: String,
+    content: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Item {
+    #[serde(rename = "type")]
+    kind: String,
+    text: Option<String>,
+}
+
+// Derived structs also accept positional arrays. Require the named fields
+// even inside an event, without materializing a second copy of its payload.
+fn event_item<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Item>, D::Error> {
+    use serde::de::{Deserialize, MapAccess, Visitor, value::MapAccessDeserializer};
+    struct Object;
+    impl<'de> Visitor<'de> for Object {
+        type Value = Item;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an agent item object")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Item, M::Error> {
+            Item::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    input.deserialize_map(Object).map(Some)
+}
+
+fn reject_mixed<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom("Ambiguous replacement event"))
+}
+
+/// Deserialize directly to the closed proposal contract. A generic JSON map
+/// would silently replace duplicate path or content fields before validation.
+fn replacement(message: &str) -> Result<Replacement> {
+    if message.trim_start().starts_with('{')
+        && let Ok(proposal) = serde_json::from_str::<Replacement>(message)
+    {
+        return Ok(proposal);
+    }
+    #[derive(serde::Deserialize)]
+    struct Event {
+        #[serde(rename = "type")]
+        kind: String,
+        #[serde(default, deserialize_with = "event_item")]
+        item: Option<Item>,
+        #[serde(
+            default,
+            rename = "content",
+            alias = "path",
+            deserialize_with = "reject_mixed"
+        )]
+        _mixed: (),
+    }
+    // A stream may omit turn markers entirely. Once a turn closes, only
+    // another start can authorize a new replacement message.
+    enum Turn {
+        Implicit,
+        Open,
+        Closed,
+    }
+    let mut last = None;
+    let mut turn = Turn::Implicit;
+    for line in message.lines().filter(|line| !line.trim().is_empty()) {
+        if !line.trim_start().starts_with('{') {
+            bail!("Expected a replacement object or a complete agent event stream");
+        }
+        let event: Event = serde_json::from_str(line)
+            .context("Expected a replacement object or a complete agent event stream")?;
+        if event.kind.trim().is_empty() {
+            bail!("Missing replacement event type");
+        }
+        match event.kind.as_str() {
+            "turn.started" if matches!(turn, Turn::Open) => bail!("Overlapping agent turns"),
+            "turn.started" => {
+                turn = Turn::Open;
+                last = None;
+            }
+            "turn.completed" if matches!(turn, Turn::Closed) => {
+                bail!("Duplicate agent turn completion");
+            }
+            "turn.completed" => turn = Turn::Closed,
+            "turn.failed" => bail!("Agent turn failed before replacement"),
+            "item.completed" => {
+                let item = event.item.context("Incomplete replacement event")?;
+                if item.kind.trim().is_empty() {
+                    bail!("Missing replacement item type");
+                }
+                if item.kind == "agent_message" {
+                    if matches!(turn, Turn::Closed) {
+                        bail!("Agent replacement message after turn completion");
+                    }
+                    last = item.text;
+                }
+            }
+            _ => {}
+        }
+    }
+    if matches!(turn, Turn::Open) {
+        bail!("Agent turn did not complete");
+    }
+    let text = last.context("No final agent replacement message")?;
+    if !text.trim_start().starts_with('{') {
+        bail!("Agent did not return a replacement object");
+    }
+    serde_json::from_str(&text).context("Agent did not return a replacement object")
+}
+
 pub(crate) fn apply_replacement(
     root: &Path,
     relative: &Path,
@@ -213,14 +371,7 @@ pub(crate) fn apply_replacement(
     message: &str,
 ) -> Result<Value> {
     use std::io::Write;
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Replacement {
-        path: String,
-        content: String,
-    }
-    let proposal: Replacement =
-        serde_json::from_str(message).context("Agent did not return a replacement object")?;
+    let proposal = replacement(message)?;
     if Path::new(&proposal.path) != relative || proposal.content.len() > 1024 * 1024 {
         bail!("Agent replacement violates the fixed path or 1 MiB limit");
     }

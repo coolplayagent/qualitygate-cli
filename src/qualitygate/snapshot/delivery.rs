@@ -1,7 +1,7 @@
 //! Export the already checked in-memory snapshot, never reopen the live worktree.
 use super::Snapshot;
 use crate::domain::{Artifact, delivery::Delivery};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
@@ -54,7 +54,17 @@ pub fn export(snapshot: &Snapshot, destination: &Path) -> Result<Delivery> {
     );
     // Compare filesystem identities in the same canonical path representation.
     let root = snapshot.root.canonicalize()?;
-    let destination = destination.canonicalize()?;
+    let destination = destination.canonicalize().with_context(|| {
+        format!(
+            "Delivery destination must be an existing accessible directory outside checked inputs: {}",
+            crate::paths::display(destination)
+        )
+    })?;
+    ensure!(
+        destination.is_dir(),
+        "Delivery destination must be an existing directory: {}",
+        crate::paths::display(&destination)
+    );
     ensure!(
         !destination.starts_with(&root),
         "Delivery destination must be outside checked inputs"

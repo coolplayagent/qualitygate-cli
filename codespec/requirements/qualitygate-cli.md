@@ -141,11 +141,12 @@ COVERAGE-THRESHOLD-01：覆盖率阈值按配置值的规范化十进制表示�
 舍入而误放行；小数阈值相等时通过，可选分支与空测量集合语义保持一致。
 证据见 `report_evidence::coverage::tests` 与 `tests/coverage.rs::coverage_thresholds_use_exact_counts_before_rounding_percentages`。
 
-JUNIT-EVIDENCE-01：普通与配对 JUnit 共用套件计数和结果结构校验。每层可选 tests/failures/errors/
-skipped 必须与后代用例一致；结果种类冲突、重复 error/skipped、游离结果或非法父节点使验证
-未完成，保留原报告并阻塞依赖。同一用例可包含多个 failure，但只计为一个失败用例；一致的失败
-明细属于违规。普通报告不新增文件、类名、用例名或失败类型要求，配对证据继续保留独立身份要求。
+JUNIT-EVIDENCE-01：普通与配对 JUnit 共用套件计数和结果结构校验。每层可选 `tests/failures/errors/skipped` 必须与后代用例一致。冲突结果、重复 error/skipped、游离结果或非法父节点使检查未完成，保留原报告并阻塞依赖。
+同一用例可包含多个 failure，只计为一个失败用例。一致的失败明细属于违规。普通计数报告无需文件、类名、用例名或失败类型，配对证据继续要求独立身份。
 回归必须覆盖嵌套计数、深层套件、退出码 2/1/0、原始字节与摘要及修复后依赖恢复。
+
+JUNIT-EVIDENCE-02：逐份报告核验指定身份与重试约束。未执行的用例不计入执行数。识别合并重试，拒绝冲突或孤立的尝试记录。配对比较只接受可比的单次执行。
+详见[任务证据与交付判据](agent-acceptance-evolution.md#8-任务证据与交付判据)与[执行证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 XML-DEPTH-01：六种归一化 XML 工具报告（含配对 JUnit）在递归树解析前用迭代 token 检查
 限制元素深度为 32，根元素计入；超限返回未完成并保留报告，不能导致栈溢出或进程中止。注释、
@@ -310,6 +311,7 @@ acceptance:
 | `new_diagnostics` | 对比基准与当前诊断，按规则和稳定指纹匹配，报告新出现的问题 | 用于支持基准对比的静态工具；位置移动不应自动算新增 |
 | `changed_lines` | 将诊断位置映射到变更行，仅保留匹配问题 | 适用于局部规则；报告注明无法覆盖变更行外的影响 |
 | `affected_scope` | 分析变更影响的符号、模块或测试范围，检查范围可包含未修改文件 | 由生态工具提供影响信息；是否阻塞依据规则与基准策略 |
+| `project` | 保留分析器报告的未改动调用方和历史行诊断。显式路径过滤按任一位置匹配，无位置诊断保留 | 仅诊断，先核验全部位置。禁止基线、测试与覆盖率。选择范围仍受输入、命令和构建目标约束。见 HAR-26 |
 | `full` | 完整执行指定检查并使用其验收结果 | 适用于构建、必需测试等；不承诺排除历史失败 |
 | `project` | 使用配置的工具分析范围中的诊断，交付过滤不要求诊断位置发生变更 | 仅适用于无基线的诊断报告；位置仍须绑定快照源码，路径反馈仍按路径筛选 |
 
@@ -578,6 +580,7 @@ qualitygate check --staged                         # 检查暂存区相对 HEAD 
 qualitygate check --mr <url>                       # MR 模式，后续阶段接入
 qualitygate check --worktree --profile quick       # agent 修改后的快速反馈
 qualitygate check --worktree --profile full --task qualitygate-task.yaml
+qualitygate verify-feedback --feedback saved.json --report report.json --format json
 qualitygate rules list                            # 列出规则、来源、能力与启用状态
 qualitygate rules enable <rule-id>                 # 修改本地候选配置
 qualitygate config --show                         # 展示生效配置与来源
@@ -727,21 +730,18 @@ M1 优先交付 fixture 全谱系证伪门禁和实际验证命令；真实仓�
 ## 11. 规则契约与测试有效性增量
 
 - 有限 DSL 支持必需文本 `require_pattern`；`min_count` 适用于所有合法实体/变更组合，只计触发实体。空扫描违规与能力/解析不完整必须分离。
-- 命令及任务可显式配置 `test_effectiveness`，对每个新增或内容修改的独立测试文件要求同一用例新代码通过、旧代码出现结构化断言失败。
+- 命令及任务可配置 `test_effectiveness`，要求每个新增或内容修改的独立测试文件至少有一个用例在新代码通过、旧代码出现结构化断言失败。还可用 `required_counterexamples` 指定文件、类名和用例名，同文件其他失败不能替代。见 [HAR-21](agent-acceptance-evolution.md)。
 - 基线采用本次比较的已解析 base；组合快照只移植声明的测试/辅助文件，保留删除和模式，拒绝生产路径重叠及受保护策略/构建输入替换。
 - 两次执行共用截止时间并保留各自输入、工具、日志和逐用例证据。缺失报告、未知失败类型、编译错误、跳过、超时及快照不一致不能成为有效反例。
 - 不自动推断规则、测试命令或豁免；首版不抽取内嵌测试。沿用原有架构、规则驱动、策略审查与 0/1/2 结果语义。
 
-配置和需求到测试映射见 [测试有效性](../../docs/en/02-reference/02-rules.md) 与 [规则 DSL](../../docs/en/02-reference/02-rules.md)。
+配置和需求到测试映射见 [测试有效性](../../docs/zh/02-reference/03-projects-and-tool-reports.md)、[规则 DSL](../../docs/zh/02-reference/02-rules.md) 与 [测试证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 ## 12. 跨 Agent 验收能力演进
 
-依据 2026-09-15 的模型能力与 Agent 工程研究，后续演进聚焦跨模型、跨 Agent 的任务验收。
-Agent 负责生成规则、测试与修复提案；CLI 保持无需模型调用的验收核心，沿用快照、受信策略、
-任务契约及 0/1/2 门禁语义。模型版本和公开评测不成为兼容性要求或真实收益证据。
-
-完整需求、研究来源、适用边界、阶段与需求到测试映射见
-[跨 Agent 验收能力演进需求 SPEC](agent-acceptance-evolution.md)。
+依据 2026-09-15 的模型能力与 Agent 工程研究，后续演进聚焦跨模型、跨 Agent 的任务验收。Agent 负责生成规则、测试与修复提案。
+CLI 保持无需模型调用的验收核心，沿用快照、受信策略、任务契约及 0/1/2 门禁语义。模型版本和公开评测不作为兼容性要求或真实收益证据。
+完整需求、研究来源、适用边界、阶段与测试映射见[跨 Agent 验收能力演进需求 SPEC](agent-acceptance-evolution.md)。
 
 | 编号 | 演进方向 | 目标验收 |
 |---|---|---|
@@ -995,6 +995,5 @@ CI 保留独立 UT LCOV 与原有 all-target 90% 门禁，Miri/ASan 和集成门
 PMD 抑制记录在严格注解策略下仍属违规。两项检查独立配置与裁决，验证范围由实际编译输入及符号解析能力决定。
 见[需求到测试证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md#java-废弃用法与禁用注解)。
 
-`PROJECT-DEPRECATION-01` 要求可运行的语言策略保留所选工具的范围和完整性证据。
-Rust、C/C++、Go、TypeScript/JavaScript、Python 和 Bash 必须有真实工具验收。
+`PROJECT-DEPRECATION-01` 要求语言策略保留所选工具的范围和完整性证据。Rust、C/C++、Go、TypeScript/JavaScript、Python 和 Bash 必须有真实工具验收。
 Java 验收覆盖 JDK 8、17 和 21，并保留 JDK 8 的普通废弃与新版本 removal 的区别。

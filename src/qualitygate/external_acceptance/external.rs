@@ -3,12 +3,11 @@
 use crate::{
     adapters::{attestation, provenance},
     config::{self, CheckKind, Plan, attestation::TrustStore},
-    paths,
+    paths::{self, read_evidence as read},
 };
 use anyhow::{Result, bail};
 use std::{
     collections::BTreeMap,
-    io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -55,25 +54,6 @@ pub(crate) fn requests(plan: &Plan) -> BTreeMap<String, usize> {
             .or_insert(provenance::MAX_ENVELOPE_BYTES);
     }
     requests
-}
-
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        bail!(
-            "External evidence must be a regular non-symlink file: {}",
-            path.display()
-        );
-    }
-    let file = std::fs::File::open(path)?;
-    if !file.metadata()?.is_file() {
-        bail!("External evidence is not a regular file");
-    }
-    let mut bytes = Vec::new();
-    file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        bail!("External evidence exceeds its byte budget");
-    }
-    Ok(bytes)
 }
 
 pub(crate) fn load(

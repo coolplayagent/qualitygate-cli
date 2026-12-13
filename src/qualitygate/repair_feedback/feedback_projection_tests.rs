@@ -242,6 +242,116 @@ fn unavailable_rechecks_remain_omitted_without_hiding_delivery_commands() {
 }
 
 #[test]
+fn unused_bytes_keep_incomplete_reasons_acceptance_and_deferred_replays() {
+    let mut report = report();
+    report.plan.acceptance.clear();
+    let mut gap = CheckResult::pending("orders", true, Severity::Error);
+    gap.block(ExecutionStatus::Blocked, "缺少报表🚀".repeat(40));
+    report.checks.push(gap);
+    report.gate = evaluate(&report.checks, &[], &[]);
+    let context = report.context.as_mut().unwrap();
+    context.delivery_recheck.argv.push("z".repeat(540));
+    let replay = json!(context.delivery_recheck.argv);
+    let output = decode(&report, MIN_BYTES, None);
+    let reason = &output["execution_gaps"]["items"][0]["reason"];
+    assert_eq!(reason["truncated"], true);
+    assert!(reason["text"].as_str().unwrap().starts_with("缺少报表🚀"));
+    assert_eq!(output["execution_gaps"]["omitted"], 0);
+    assert_eq!(output["delivery_recheck"]["argv"], replay);
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["gate"]["decision"], "incomplete");
+
+    report.context = None;
+    report.checks.clear();
+    report.gate = Gate {
+        complete: true,
+        decision: Decision::Pass,
+        blockers: vec![],
+    };
+    for index in 0..5 {
+        let id = format!("criterion-{index}");
+        report.plan.acceptance.insert(id.clone(), "tests".into());
+        report
+            .plan
+            .acceptance_descriptions
+            .insert(id, "业务".repeat(10));
+    }
+    let output = decode(&report, MIN_BYTES, None);
+    assert_eq!(output["acceptance"]["items"].as_array().unwrap().len(), 5);
+    assert_eq!(output["acceptance"]["omitted"], 0);
+}
+
+#[test]
+fn delivery_replay_is_reinstated_only_when_escaped_bytes_fit() {
+    let mut report = report();
+    let mut failed = CheckResult::pending("tests", true, Severity::Error);
+    failed.diagnostics.push(diagnostic(0));
+    failed.complete();
+    report.checks.push(failed);
+    report.gate = evaluate(&report.checks, &[], &[]);
+    let context = report.context.as_mut().unwrap();
+    context.delivery_recheck.argv.push("单\"".repeat(130));
+
+    // JSON quoting, multibyte characters, the complete finding and the CLI's
+    // newline all count. Grow an argument without changing its escaping cost.
+    let original = render(&report, artifact(), MIN_BYTES, None).unwrap();
+    let context = report.context.as_mut().unwrap();
+    context
+        .delivery_recheck
+        .argv
+        .last_mut()
+        .unwrap()
+        .push_str(&"x".repeat(MIN_BYTES - original.len() - 1));
+    let expected = json!(context.delivery_recheck.argv);
+    let exact = render(&report, artifact(), MIN_BYTES, None).unwrap();
+    assert_eq!(exact.len() + 1, MIN_BYTES);
+    let full: Value = serde_json::from_str(&exact).unwrap();
+    assert_eq!(full["delivery_recheck"]["argv"], expected);
+    assert_eq!(full["truncated"], false);
+    assert_eq!(full["findings"]["omitted"], 0);
+
+    report
+        .context
+        .as_mut()
+        .unwrap()
+        .delivery_recheck
+        .argv
+        .last_mut()
+        .unwrap()
+        .push('x');
+    let over = decode(&report, MIN_BYTES, None);
+    assert_eq!(over["truncated"], true);
+    assert_eq!(over["delivery_recheck"]["omitted"], true);
+    assert!(over["delivery_recheck"]["argv"].is_null());
+    assert_eq!(
+        over["delivery_recheck"]["report_pointer"],
+        "/context/delivery_recheck"
+    );
+    for key in ["gate", "findings", "recheck", "full_report"] {
+        assert_eq!(over[key], full[key]);
+    }
+}
+
+#[test]
+fn exactly_fitting_identity_uses_the_shorter_truncated_flag() {
+    let mut report = report();
+    report.plan.acceptance.clear();
+    report.context = None;
+    let minimal = render(&report, artifact(), MIN_BYTES, None).unwrap();
+    report
+        .run_id
+        .push_str(&"x".repeat(MIN_BYTES - minimal.len() - 1));
+    let exact = render(&report, artifact(), MIN_BYTES, None).unwrap();
+    assert_eq!(exact.len() + 1, MIN_BYTES);
+    let value: Value = serde_json::from_str(&exact).unwrap();
+    assert_eq!(value["truncated"], true);
+    assert_eq!(value["run_id"], report.run_id);
+    assert_eq!(value["full_report"]["path"], artifact().path);
+    report.run_id.push('x');
+    assert!(render(&report, artifact(), MIN_BYTES, None).is_err());
+}
+
+#[test]
 fn legacy_reports_invalid_states_limits_and_delivery_boundaries_remain_explicit() {
     let mut report = report();
     let output = decode(&report, 32768, None);

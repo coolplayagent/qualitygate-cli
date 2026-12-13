@@ -1,8 +1,8 @@
 ---
 name: qualitygate-cli
-description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
+description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to bind task acceptance to named tests, verify delivery evidence, author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
 ---
 
@@ -29,6 +29,7 @@ trust, host and delivery artifacts follow their respective CLI contracts.
 | Task | Read when applicable | Boundary |
 | --- | --- | --- |
 | Implement, fix or refactor code | [Development workflow](#development-workflow) | Require the coding LLM to use this Skill before editing, during implementation and at final verification. |
+| Confirm a required test ran or investigate a retry | [JUnit evidence](references/junit-evidence.md) | Match the exact reported case, check execution and inspect the assertion separately. |
 | Inspect help, capabilities or schemas; verify the runtime | [Runtime startup](references/runtime-startup.md), [compatibility](references/runtime-compatibility.md), [selfcheck](references/selfcheck.md) | These operations need no repository policy; do not initialize one for them. |
 | Discover or configure rules | [Rule management](references/rule-management.md), [bundled rules](references/builtin-rules.md) | Read-only discovery can precede initialization; policy context requires the selected existing policy. Candidate edits need authorization within the current task. |
 | Translate explicit repository constraints into rules | [Rule authoring](references/rule-authoring.md) | Select V1/V2/V3/V4 by supported evidence and runtime capabilities, export the matching Schema, bind sources and validate before generation. Generation is not adoption. |
@@ -122,6 +123,10 @@ fabricate approvals, invent a trusted ref or suppress gaps to obtain a pass.
 Review guidance and prompt delivery supply context. Enforcement comes from the
 checks selected and executed under the effective policy.
 
+When consuming JSON envelopes, check [delivery eligibility](references/decision-protocol.md)
+before exporting. A clean route can describe a quick or filtered check. Keep an
+independently confirmed violation visible even when another input is missing.
+
 When reporting `check` or `selfcheck`, preserve `verification.conclusion`,
 `verified_shapes`, `known_limits` and `unverified_assumptions`. A pass concerns
 the verified shapes and scope; it is not proof of a defect-free deployment.
@@ -176,15 +181,16 @@ command adoption, rule enabling or policy adoption.
 | --- | --- |
 | Select snapshots, trim acquisition inputs or preserve trust evidence | [Operations](references/operations.md); snapshot selectors, reviewed exclusions and external evidence |
 | Bound instruction size or retain required paths | [File contracts](references/file-contracts.md); `file` with `change: all` |
-| Require assertion counterexamples against old code | [Test effectiveness](references/test-effectiveness.md); explicit command/task `test_effectiveness` |
+| Require assertion counterexamples against old code | [Test effectiveness](references/test-effectiveness.md) covers `test_effectiveness` per changed file and optional `required_counterexamples` per exact case. |
 | Prevent analyzer debt growth | [Diagnostic ratchets](references/diagnostic-ratchets.md); report `mode: ratchet` with a fresh base run |
 | Block project deprecation findings | [Language policies](references/deprecation-policies.md) with project diagnostic scope |
+| Check unchanged callers after API or policy changes | [Project diagnostics](references/diagnostic-ratchets.md#check-unchanged-callers) covers `mode: project`, partial paths and a Rust example |
 | Compose typed predicates and bounded counts | [V2 operators](references/operators.md); `rules.operators.v2` |
 | Relate collections with lexical lambdas and projections | [V3 operators](references/operators-v3.md); `rules.operators.v3` |
 | Assert typed external metrics and clone relations | [V4 operators](references/operators-v4.md); `rules.operators.v4`, explicit producer dependencies and complete tool-facts v1 evidence |
 | Track declared clauses, adoption, unsupported gaps and snapshot execution | [Constraint coverage](references/constraint-coverage.md); `schema constraint`, automatic `constraint-coverage` check |
 | Run the selected Rust Agent host with guarded delivery | [Agent host](references/agent-host.md); `agent-run`, injection receipts, fresh full checks and immutable export |
-| Supply bounded repair context | [Agent feedback](references/agent-feedback.md); `check --feedback` and full rechecks |
+| Supply or verify bounded repair context | [Agent feedback](references/agent-feedback.md) covers `check --feedback`, offline `verify-feedback` and full rechecks |
 | Consume versioned decisions or assess warnings | [Decision protocol](references/decision-protocol.md); schemas, optional `--envelope` and advisory judgment |
 | Seal or independently accept a declared pilot inventory | [Pilot evidence](references/pilot-evidence.md); signed owner/reviewer records and full-report bindings |
 

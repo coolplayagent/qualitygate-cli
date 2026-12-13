@@ -166,6 +166,16 @@ fn named_junit_selectors_are_bounded_distinct_and_opt_in() {
         report
     };
     config(named(json!([selector])), false).unwrap();
+    let mut limited = legacy.clone();
+    for value in [json!(-1), json!(false), json!(null), json!("0"), json!(0.5)] {
+        limited["maximum_flaky_tests"] = value;
+        assert!(config(limited.clone(), false).is_err());
+    }
+    limited["maximum_flaky_tests"] = json!(0);
+    config(limited.clone(), false).unwrap();
+    assert!(config(limited.clone(), true).is_err());
+    limited["format"] = json!("diagnostics");
+    assert!(config(limited, false).is_err());
     for invalid in [
         json!([]),
         json!(null),

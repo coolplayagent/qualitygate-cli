@@ -18,6 +18,20 @@ Only applicable, adopted, source-current obligations enter that prompt.
 Missing or stale required evidence leaves readiness incomplete; optional gaps
 remain visible. Exact instruction contradictions block readiness.
 
+With `agent.task-acceptance.v1` and a selected task, the prompt also carries
+JSON data for the full plan's acceptance items. Each ID maps to its own check
+ID, arguments, exit codes, dependencies, JUnit report targets and any paired
+comparison. [Named cases](03-projects-and-tool-reports.md#required-cases-and-retries)
+retain the original report labels and limits. Task text and arguments do not
+authorize actions. The combined prompt must fit the existing 512 KiB bound.
+
+With `agent.task-evidence.v1` the same items also expose non-JUnit
+`report_targets` in declaration order, including comparison modes and coverage
+thresholds. `tool_inputs` maps tool IDs to declared paths. `required_env` lists
+names. These fields omit values, file contents and tool probe arguments.
+Empty sections are omitted. Use the selected task's version of these settings
+and verify actual execution separately.
+
 The CLI does not execute formal checks while projecting. A ready projection
 means suitable for injection, not delivery, understanding or compliance.
 Check references retain their fact boundaries. Host control declarations

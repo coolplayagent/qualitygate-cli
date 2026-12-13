@@ -276,8 +276,7 @@ fn imports(
         reasons.push(error.to_string());
         bail!("{}", reasons.join(", "));
     }
-    result.block(crate::domain::ExecutionStatus::Blocked, reasons.join(", "));
-    result.independent_findings = !result.diagnostics.is_empty();
+    result.block_with_findings(reasons.join(", "));
     Ok(())
 }
 

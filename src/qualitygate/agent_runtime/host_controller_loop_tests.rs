@@ -75,11 +75,26 @@ exit BEFORE_EXIT
     if scenario == "incomplete" {
         failing.block(crate::domain::ExecutionStatus::Blocked, "missing input");
     }
-    let initial: Report = serde_json::from_value(json!({"schema_version":1,"run_id":"before","scope":"task","profile":"full",
+    let mut initial: Report = serde_json::from_value(json!({"schema_version":1,"run_id":"before","scope":"task","profile":"full",
+        "selection":crate::domain::check_scope::ScopeEvidence {
+            mode:crate::domain::check_scope::CheckScope::Delivery,
+            changed_files:vec!["src/lib.rs".into()], changed_lines:1,
+            execution_context_digest:before.content_digest.clone(), ..Default::default()
+        },
         "evaluator_digest":identity.digest,"snapshot":before,"policy":policy,
         "context":{"report_path":external.path().join("before-report.json"),"recheck":{"argv":["qualitygate","check"]},"delivery_recheck":{"argv":["qualitygate","check","--profile","full"]}},
-        "plan":{"task_id":"task","required_checks":["behavior"],"pending_delivery_checks":[],"acceptance":{}},
-        "gate":evaluate(&[failing.clone()], &["behavior".into()], &[]),"checks":[failing],"summary":Summary::default()})).unwrap();
+        "plan":{"task_id":"task","execution_order":["behavior"],"required_checks":["behavior"],"pending_delivery_checks":[],"acceptance":{"behavior":"behavior"}},
+        "gate":evaluate(&[failing.clone()], &["behavior".into()], &[]),"checks":[failing],
+        "summary":Summary::from_checks(std::slice::from_ref(&failing))})).unwrap();
+    initial.verification = crate::domain::VerificationBoundary::for_check(
+        &initial.gate,
+        &initial.checks,
+        "full",
+        false,
+    );
+    initial
+        .verification
+        .record_selection(initial.selection.as_ref().unwrap(), false);
     std::fs::write(
         external.path().join("before-report.json"),
         serde_json::to_vec(&initial).unwrap(),
@@ -88,9 +103,24 @@ exit BEFORE_EXIT
     let mut final_report = initial.clone();
     if !["no_progress", "attempt_budget"].contains(&scenario) {
         final_report.snapshot = current.identity.clone();
+        final_report
+            .selection
+            .as_mut()
+            .unwrap()
+            .execution_context_digest = current.identity.content_digest.clone();
         final_report.checks[0].diagnostics.clear();
         final_report.checks[0].complete();
         final_report.gate = evaluate(&final_report.checks, &["behavior".into()], &[]);
+        final_report.summary = Summary::from_checks(&final_report.checks);
+        final_report.verification = crate::domain::VerificationBoundary::for_check(
+            &final_report.gate,
+            &final_report.checks,
+            "full",
+            false,
+        );
+        final_report
+            .verification
+            .record_selection(final_report.selection.as_ref().unwrap(), false);
     }
     std::fs::write(external.path().join("after-report.json"), serde_json::to_vec(&json!({"schema_version":1,"kind":"delivery_check","report":final_report,"delivery":delivered})).unwrap()).unwrap();
     let projection = json!({"schema_version":1,"kind":"agent_contract_projection","repository":options.root,"role":"implementer","task_id":"task",
@@ -165,9 +195,20 @@ async fn accepted_delivery_binds_current_projection_receipt_and_immutable_archiv
     assert_eq!(result["termination"], "accepted", "{ledger:#}");
     assert_eq!(result["complete"], true);
     assert_eq!(ledger["attempts"][0]["agent"]["usage"]["input_tokens"], 7);
+    assert_eq!(ledger["attempts"][0]["agent"]["usage_status"], "reported");
     assert_eq!(ledger["attempts"][0]["injection"]["event"], "start");
     assert_eq!(ledger["attempts"][0]["status"], "checked");
     let prompt = std::fs::read(evidence.join("attempt-1-prompt.txt")).unwrap();
+    let compact = prompt.rsplit(|byte| *byte == b'\n').next().unwrap();
+    let retained = std::fs::read(evidence.join("initial-report.json")).unwrap();
+    let verified = crate::domain::feedback_verification::verify(
+        compact,
+        &retained,
+        ledger["initial"]["full_report"]["digest"].as_str(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(verified.gate.decision, crate::domain::Decision::Fail);
     assert_eq!(
         ledger["attempts"][0]["injection"]["input_digest"],
         snapshot::digest(&prompt)
@@ -194,6 +235,24 @@ async fn controller_rejects_protocol_substitution_before_authorizing_delivery() 
             "/profile",
             json!("quick"),
             "fixed task, policy, base or full scope",
+        ),
+        (
+            "before-report.json",
+            "/selection/mode",
+            json!("repository"),
+            "fixed task, policy, base or full scope",
+        ),
+        (
+            "after-report.json",
+            "/report/summary/diagnostics_filtered",
+            json!(1),
+            "Report summary or planned check inventory",
+        ),
+        (
+            "after-report.json",
+            "/report/gate/blockers",
+            json!(["unexplained"]),
+            "Report gate contradicts",
         ),
         (
             "before-contract.json",

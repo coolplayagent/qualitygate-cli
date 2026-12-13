@@ -62,6 +62,20 @@ fn delivery_eligibility_is_opt_in_and_matches_the_exporter() {
                     "eligible": reason == "eligible", "reason": reason, "selection_mode":"delivery"
                 })
             );
+            if reason == "eligible" {
+                for (pointer, value) in [
+                    ("/delivery_eligibility/selection_mode", json!("repository")),
+                    ("/payload/profile", json!("quick")),
+                    ("/payload/scope", json!("path")),
+                    ("/payload/gate/decision", json!("fail")),
+                    ("/gate/outcome", json!("fail")),
+                    ("/gate/pending_check_count", json!(1)),
+                ] {
+                    let mut conflict = envelope.clone();
+                    *conflict.pointer_mut(pointer).unwrap() = value;
+                    assert!(!validator.is_valid(&conflict), "{pointer}");
+                }
+            }
             let mut downgraded = envelope;
             downgraded["protocol_version"] = json!("1.1.0");
             assert!(!validator.is_valid(&downgraded));
@@ -422,6 +436,29 @@ fn exported_feedback_schema_accepts_bounded_existing_feedback() {
     .unwrap();
     let feedback = report(&cli(root, &["check", "--feedback", "--format", "json"]), 0);
     assert!(validator.is_valid(&feedback));
+    for (pointer, value) in [
+        ("/delivery_ready", json!(true)),
+        ("/task/report_pointer", json!("/other")),
+        ("/recheck/omitted", json!(true)),
+        ("/recheck/argv", json!([])),
+        ("/recheck/argv", json!(["", "check"])),
+        ("/recheck/argv", json!(["qualitygate", 5])),
+        (
+            "/delivery_recheck/report_pointer",
+            json!("/context/recheck"),
+        ),
+    ] {
+        let mut altered = feedback.clone();
+        *altered.pointer_mut(pointer).unwrap() = value;
+        assert!(!validator.is_valid(&altered), "{pointer}");
+    }
+    let mut omitted = feedback.clone();
+    omitted["delivery_recheck"]["argv"] = Value::Null;
+    omitted["delivery_recheck"]["omitted"] = json!(true);
+    omitted["truncated"] = json!(false);
+    assert!(!validator.is_valid(&omitted));
+    omitted["truncated"] = json!(true);
+    assert!(validator.is_valid(&omitted));
     let mut unknown = feedback.clone();
     unknown["unknown_required_feature"] = json!(true);
     assert!(!validator.is_valid(&unknown));

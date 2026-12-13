@@ -161,16 +161,7 @@ async fn run_inner(options: &mut CheckOptions, report: &mut Report) -> Result<()
             });
         }
     }
-    let mut protected = initial.protected_paths;
-    protected.extend(
-        initial
-            .plan
-            .commands
-            .iter()
-            .flat_map(|command| &command.tools)
-            .flat_map(|tool| &tool.inputs)
-            .map(|path| globset::escape(path)),
-    );
+    let protected = initial.protected_paths;
     report.budgets = snapshot::selected_preflight::inspect(
         &options.root,
         &options.selection,

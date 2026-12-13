@@ -93,6 +93,129 @@ fn projection_includes_only_adopted_applicable_instructions_and_binds_prompt_byt
 }
 
 #[test]
+fn projection_maps_task_items_to_their_own_commands_without_executing_them() {
+    let snapshot = test_support::snapshot(std::path::Path::new("/unit"));
+    let task = serde_json::json!({
+        "schema_version":1, "task_id":"orders", "acceptance":[
+            {"id":"z-paired","description":"Test old and new storage",
+             "verification":{"check_id":"paired","argv":["unavailable-runner","--compare"],
+                "findings_exit_codes":[1],"tools":[{"id":"orders","argv":["unavailable-runner","--version"]}],
+                "reports":[{"path":"paired.xml","format":"junit"}],
+                "test_effectiveness":{"source_paths":["src/**"],"test_paths":["tests/**"],
+                    "assertion_failure_types":["AssertionError"],
+                    "required_counterexamples":[{"file":"tests/storage.rs","classname":"Orders","name":"retry"}]}}},
+            {"id":"a-named","description":"Quotes \" and newlines\nremain data",
+             "verification":{"check_id":"single","argv":["unavailable-runner","--fresh"],
+                "required_env":["ORDERS_ENV"],
+                "tools":[{"id":"orders","argv":["unavailable-runner","--version"],"inputs":["data/orders[1].pdf"]},
+                    {"id":"runtime","argv":["version-only"]}],
+                "reports":[{"path":"stdout.xml","from_stdout":true,"format":"junit",
+                    "expected_cases":[{"classname":"Orders","name":"retry"}],
+                    "minimum_tests":2,"maximum_flaky_tests":0},
+                    {"path":"calls.json","format":"diagnostics","mode":"project"},
+                    {"path":"coverage.info","format":"lcov","minimum_coverage":92.5,"coverage_paths":["src/**"]}]}}
+        ]
+    });
+    let bytes = serde_json::to_vec(&task).unwrap();
+    let mut selected = loaded(vec![]);
+    let task = config::parse_task(&bytes).unwrap();
+    selected.plan = config::Plan::build(
+        &config::parse(b"schema_version: 1\n").unwrap(),
+        Some(&task),
+        "full",
+    )
+    .unwrap();
+    selected.evidence.task_contract_digest = Some(snapshot::digest(&bytes));
+    let projection = build(&snapshot, selected, "implementer".into(), vec![]).unwrap();
+    assert!(projection.ready);
+    assert_eq!(projection.task_id.as_deref(), Some("orders"));
+    let items: serde_json::Value =
+        serde_json::from_str(projection.prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(items[0]["id"], "a-named");
+    assert_eq!(items[0]["description"], task.acceptance[1].description);
+    assert_eq!(items[0]["check_id"], "single");
+    assert_eq!(items[0]["argv"][1], "--fresh");
+    let target = &items[0]["junit_targets"][0];
+    assert_eq!(target["path"], "stdout.xml");
+    assert_eq!(target["from_stdout"], true);
+    assert_eq!(target["minimum_tests"], 2);
+    assert_eq!(target["maximum_flaky_tests"], 0);
+    assert_eq!(target["expected_cases"][0]["name"], "retry");
+    assert_eq!(items[0]["junit_targets"].as_array().unwrap().len(), 1);
+    let reports = items[0]["report_targets"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["mode"], "project");
+    assert_eq!(reports[0]["path"], "calls.json");
+    assert_eq!(reports[1]["minimum_coverage"], 92.5);
+    assert_eq!(reports[1]["coverage_paths"][0], "src/**");
+    assert_eq!(items[0]["required_env"][0], "ORDERS_ENV");
+    assert_eq!(
+        items[0]["tool_inputs"],
+        serde_json::json!({"orders":["data/orders[1].pdf"]})
+    );
+    for key in ["tool_inputs", "required_env", "report_targets"] {
+        assert!(items[1].get(key).is_none());
+    }
+    assert!(!projection.prompt.contains("version-only"));
+    assert!(items[0].get("test_effectiveness").is_none());
+    assert_eq!(items[0]["severity"], "error");
+    assert_eq!(items[1]["check_id"], "paired");
+    assert_eq!(
+        items[1]["junit_targets"],
+        serde_json::json!([{"path":"paired.xml"}])
+    );
+    assert_eq!(
+        items[1]["test_effectiveness"]["assertion_failure_types"][0],
+        "AssertionError"
+    );
+    assert_eq!(items[1]["findings_exit_codes"][0], 1);
+    assert_eq!(
+        items[1]["test_effectiveness"]["required_counterexamples"][0],
+        serde_json::json!({"file":"tests/storage.rs","classname":"Orders","name":"retry"})
+    );
+    assert_eq!(
+        projection.prompt_digest,
+        snapshot::digest(projection.prompt.as_bytes())
+    );
+}
+
+#[test]
+fn projection_rejects_inconsistent_or_oversized_task_evidence() {
+    let snapshot = test_support::snapshot(std::path::Path::new("/unit"));
+    for (case, error) in [
+        ("check", "check missing"),
+        ("description", "description missing"),
+        ("limit", "512 KiB"),
+    ] {
+        let mut selected = loaded(vec![]);
+        selected
+            .plan
+            .acceptance
+            .insert("target".into(), "unit".into());
+        if case != "check" {
+            selected.plan.commands.push(
+                serde_json::from_value(serde_json::json!({
+                    "id":"unit","argv":["git","--version"]
+                }))
+                .unwrap(),
+            );
+        }
+        if case == "limit" {
+            selected
+                .plan
+                .acceptance_descriptions
+                .insert("target".into(), "x".repeat(512 * 1024));
+        }
+        assert!(
+            build(&snapshot, selected, "implementer".into(), vec![])
+                .unwrap_err()
+                .to_string()
+                .contains(error)
+        );
+    }
+}
+
+#[test]
 fn missing_adoption_changed_source_and_unavailable_checks_block_required_obligations() {
     let mut snapshot = test_support::snapshot(std::path::Path::new("/unit"));
     let base = obligation(&mut snapshot);

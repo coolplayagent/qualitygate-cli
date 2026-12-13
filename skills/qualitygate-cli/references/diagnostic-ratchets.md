@@ -7,6 +7,35 @@ replacement with different issues must also fail: equal ratchet counts may
 contain different findings. Preserve an existing stricter policy unless the
 user has authorized changing it.
 
+## Check unchanged callers
+
+An API edit can cause a warning in an unchanged consumer. For a policy that
+must block every emitted violation of the selected rule, require
+`reports.project-diagnostics.v1` and set `reports[].mode: project`. A
+`full` profile chooses checks. A `full` diagnostic report still intersects
+delivery lines and may filter that consumer. Project mode retains diagnostics
+on unchanged files and lines, including historical debt. Review this scope
+before adopting it. Avoid `when_changed` selectors that omit relevant inputs.
+
+Use the [Rust example](rust-deprecation.yaml) as a dedicated check alongside
+the project's existing gates. Keep its compiler and Clippy versions pinned.
+It needs locally available locked dependencies. Confirm the selected targets
+and features build together. The `--force-warn deprecated` flag surfaces
+deprecated uses in this focused invocation. Preserve broader warnings checks.
+
+1. Deprecate an API without editing its caller. Compare the original Clippy
+   JSON Lines, `<report>:mode`, `<report>:filtered` and the retained file and
+   line. A clean compiler exit can still yield a violation.
+2. Check the caller uses the supported API after the repair. Rerun full
+   delivery verification without `--path`. A path filter can hide other
+   files, and unlocated findings remain visible.
+3. Require diagnostic-only input. A baseline, test counts and coverage need
+   separate report contracts. Compilation failure, missing reports and
+   unmappable paths leave the required check incomplete.
+
+The analyzer controls which targets and rules actually ran. An empty result
+cannot establish compatibility for unbuilt consumers or hidden features.
+
 ## Configure a comparable analyzer
 
 Read the effective configuration and the project's actual analyzer invocation.
@@ -91,7 +120,7 @@ An unknown mode or incompatible configuration is a validation gap. Do not
 delete `ratchet` or fall back to exit-code-only checks to make it accepted.
 Configuration success does not approve policy adoption or prove execution.
 
-## Execute and interpret the comparison
+## Execute and interpret the ratchet comparison
 
 Run the caller-selected snapshot and policy via [operations](operations.md).
 The CLI runs the same analyzer on the selected comparison base and current
@@ -99,7 +128,7 @@ snapshot in separate materializations. Keep this base distinct from
 `--policy-ref`, which selects policy. Do not invent a new base or replace a
 baseline artifact to reset observed debt.
 
-Each report counts diagnostic multiplicity by `(tool, rule)`. Formats without
+Each ratchet report counts diagnostic multiplicity by `(tool, rule)`. Formats without
 a tool name use `null`; missing buckets have zero findings. Growth in any
 bucket cannot be offset by a decrease elsewhere. For base `a=2, b=0`, current
 `a=1, b=1` fails for `b`, while `a=1, b=0` passes. Once that improvement is the
@@ -122,10 +151,10 @@ means the analyzer reported zero findings, not that it scanned everything.
 Retain producer-scope limits and the CLI verification fields in the result;
 scoped checks and synthetic fixtures do not prove delivery readiness.
 
-Java analyzer starting policies: [Checkstyle](checkstyle-ratchet.yaml), [PMD](pmd-ratchet.yaml), and [SpotBugs](spotbugs-ratchet.yaml). Use each producer’s real XML format, pinned executable, tracked configuration and identical source/class scope in the immutable baseline and current snapshots. The the repository Java rule triage guide explains incomplete execution and semantic limits.
-The check scope is independent from the report mode. The selected delivery
-first selects current findings on changed lines (or changed-file findings without
-line positions); `ratchet` compares their counts with findings on replaced/deleted
+Start Java analyzer checks with [Checkstyle](checkstyle-ratchet.yaml), [PMD](pmd-ratchet.yaml) or [SpotBugs](spotbugs-ratchet.yaml). Use each producer’s real XML format, pinned executable, tracked configuration and identical source/class scope in the immutable baseline and current snapshots. The repository Java rule triage guide explains incomplete execution and semantic limits.
+The check scope is independent from the report mode. For `ratchet`, delivery
+first selects current findings on changed lines or changed files for findings
+without positions. It compares their counts with findings on replaced/deleted
 baseline lines. `new_diagnostics` retains the changed files' baseline identities
 to avoid treating historical moved findings as new. This does not establish
 that the complete historical analyzer inventory is clean.

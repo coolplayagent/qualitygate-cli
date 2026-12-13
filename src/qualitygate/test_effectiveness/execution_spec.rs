@@ -4,6 +4,7 @@ use crate::config::CheckKind;
 use crate::config::CommandCheck;
 use crate::config::IncrementMode;
 use crate::config::ReportFormat;
+use crate::domain::test_effectiveness::RequiredCounterexample;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -16,6 +17,46 @@ pub struct TestEffectivenessSpec {
     #[serde(default)]
     pub support_paths: Vec<String>,
     pub assertion_failure_types: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "explicit_counterexamples"
+    )]
+    pub required_counterexamples: Vec<RequiredCounterexample>,
+}
+
+fn explicit_counterexamples<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<RequiredCounterexample>, D::Error> {
+    let cases = Vec::<RequiredCounterexample>::deserialize(deserializer)?;
+    if cases.is_empty() {
+        return Err(serde::de::Error::custom(
+            "required_counterexamples must be nonempty when declared",
+        ));
+    }
+    Ok(cases)
+}
+
+fn validate_counterexamples(spec: &TestEffectivenessSpec) -> Result<()> {
+    if spec.required_counterexamples.is_empty() {
+        return Ok(());
+    }
+    RequiredCounterexample::validate_set(&spec.required_counterexamples)
+        .map_err(anyhow::Error::msg)?;
+    let mut patterns = globset::GlobSetBuilder::new();
+    for pattern in &spec.test_paths {
+        patterns.add(globset::Glob::new(pattern)?);
+    }
+    let patterns = patterns.build()?;
+    for case in &spec.required_counterexamples {
+        if case.file.contains(':')
+            || crate::paths::relative(std::path::Path::new(&case.file))? != case.file
+            || !patterns.is_match(&case.file)
+        {
+            bail!("required_counterexamples needs a normalized file in test_paths");
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate(check: &CommandCheck) -> Result<()> {
@@ -74,6 +115,7 @@ pub(crate) fn validate(check: &CommandCheck) -> Result<()> {
             globset::Glob::new(path)?;
         }
     }
+    validate_counterexamples(spec)?;
     let mut types = BTreeSet::new();
     if spec.assertion_failure_types.is_empty() || spec.assertion_failure_types.len() > 256 {
         bail!("Test effectiveness requires 1..256 explicit assertion failure types");
@@ -101,6 +143,67 @@ mod tests {
             "tools":[{"id":"runner","argv":["runner","--version"]}],
             "reports":[{"path":"result.xml","format":"junit"}],
             "test_effectiveness":{"source_paths":["src/**"],"test_paths":["tests/**"],"assertion_failure_types":["AssertionError"]}})
+    }
+
+    #[test]
+    fn required_counterexamples_are_optional_bounded_and_within_test_paths() {
+        let mut input = command();
+        let ordinary: CommandCheck = serde_json::from_value(input.clone()).unwrap();
+        let output = serde_json::to_value(ordinary).unwrap();
+        assert!(
+            output["test_effectiveness"]
+                .get("required_counterexamples")
+                .is_none()
+        );
+        let target = json!({"file":"tests/orders.rs","classname":"Orders","name":"duplicate[01]"});
+        let configured = |cases: Value| -> Result<()> {
+            let mut input = command();
+            input["test_effectiveness"]["required_counterexamples"] = cases;
+            let config = serde_json::to_vec(&json!({"schema_version":1,"checks":[input]}))?;
+            crate::config::parse(&config)?;
+            Ok(())
+        };
+        configured(json!([target])).unwrap();
+        let targets = (0..256)
+            .map(|n| json!({"name":format!("case-{n}"),"file":"tests/cases","classname":"T"}))
+            .collect::<Vec<_>>();
+        configured(json!(targets)).unwrap();
+        for invalid in [
+            Value::Null,
+            json!([]),
+            json!([target, target]),
+            json!(vec![target.clone(); 257]),
+            json!([{"file":"tests/t","name":"x"}]),
+            json!([{"file":"tests/t","name":"x","classname":"T","extra":true}]),
+        ] {
+            assert!(configured(invalid).is_err());
+        }
+        for (field, value) in [
+            ("file", "src/orders.rs"),
+            ("file", "./tests/orders.rs"),
+            ("file", "tests/../orders.rs"),
+            ("file", "tests//orders.rs"),
+            ("file", "tests/.git/config"),
+            ("file", "tests\\orders.rs"),
+            ("file", "tests/c:drive"),
+            ("file", ""),
+            ("name", " "),
+            ("name", "name\ninside"),
+            ("classname", " Suite"),
+            ("classname", &"é".repeat(513)),
+        ] {
+            let mut bad = target.clone();
+            bad[field] = json!(value);
+            assert!(configured(json!([bad])).is_err(), "{field} {value}");
+        }
+        input["test_effectiveness"]["required_counterexamples"] = json!([target]);
+        let typed: CommandCheck = serde_json::from_value(input).unwrap();
+        validate(&typed).unwrap();
+        assert_eq!(
+            serde_json::to_value(typed).unwrap()["test_effectiveness"]["required_counterexamples"]
+                [0],
+            target
+        );
     }
     #[test]
     fn strict_policy_and_reusable_plan_validate_effectiveness_without_yaml() {

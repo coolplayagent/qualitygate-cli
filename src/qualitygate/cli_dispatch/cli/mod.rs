@@ -80,6 +80,21 @@ enum Command {
     },
     /// Execute policy and acceptance checks against a selected Git snapshot.
     Check(Box<CheckArgs>),
+    /// Replay saved feedback offline. A match preserves the original gate exit code.
+    VerifyFeedback {
+        /// Exact compact check --feedback stdout, optionally with its final LF.
+        #[arg(long)]
+        feedback: PathBuf,
+        /// Unfiltered persisted report.json. Embedded paths are never followed.
+        #[arg(long)]
+        report: PathBuf,
+        /// Independently recorded sha256:... of the expected report bytes.
+        #[arg(long)]
+        expect_report_digest: Option<String>,
+        /// Same display filter as the original check, if used.
+        #[arg(long, value_parser = super::value_parsers::severity())]
+        severity: Option<Severity>,
+    },
     /// Project adopted behavior obligations for the consuming agent; runs no checks.
     AgentContract(Box<crate::interfaces::agent_contract::ProjectArgs>),
     /// Run a configured consuming agent with current Prompt injection and guarded delivery.
@@ -148,6 +163,7 @@ enum SchemaKind {
     DoctorSummaryV2,
     Decision,
     Feedback,
+    FeedbackVerification,
     ProjectRule,
 }
 
@@ -410,6 +426,27 @@ impl Cli {
             };
             return Ok((output, 0));
         }
+        if let Command::VerifyFeedback {
+            feedback,
+            report,
+            expect_report_digest,
+            severity,
+        } = self.command
+        {
+            if self.envelope {
+                bail!(
+                    "verify-feedback returns a verification receipt and does not issue a new decision envelope"
+                );
+            }
+            let receipt =
+                application::feedback::verify(feedback, report, expect_report_digest, severity)
+                    .await?;
+            let code = receipt.gate.decision.exit_code();
+            return Ok((
+                crate::interfaces::render::metadata(&serde_json::to_value(receipt)?, self.format)?,
+                code,
+            ));
+        }
         if matches!(self.command, Command::Capabilities) && self.envelope {
             bail!("Preflight uses its own protocol and does not produce a decision envelope");
         }
@@ -488,6 +525,9 @@ impl Cli {
                 SchemaKind::Constraint => config::constraint_inventory::schema(),
                 SchemaKind::Decision => config::decision_schema::document(),
                 SchemaKind::Feedback => config::decision_schema::feedback_document(),
+                SchemaKind::FeedbackVerification => {
+                    config::decision_schema::feedback_verification_document()
+                }
                 SchemaKind::ProjectRule => config::rule_schema::document(),
                 SchemaKind::Capabilities => config::preflight_schema::capabilities_document(),
                 SchemaKind::Doctor => config::preflight_schema::doctor_document(),
@@ -518,7 +558,10 @@ impl Cli {
         }
         let root = application::repository_root::resolve(self.root).await?;
         match self.command {
-            Command::Version | Command::Capabilities | Command::Doctor(_) => {
+            Command::Version
+            | Command::VerifyFeedback { .. }
+            | Command::Capabilities
+            | Command::Doctor(_) => {
                 unreachable!("preflight handled before repository discovery")
             }
             Command::Schema { .. } => unreachable!("schema export does not require a repository"),

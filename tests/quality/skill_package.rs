@@ -234,6 +234,9 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "rule-authoring",
         "file-contracts",
         "diagnostic-ratchets",
+        "junit-evidence",
+        "test-effectiveness",
+        "agent-feedback",
         "rule-management",
         "selfcheck",
         "runtime-compatibility",
@@ -339,10 +342,12 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/schemas/project-rule.schema.json",
         "references/schemas/decision.schema.json",
         "references/schemas/feedback.schema.json",
+        "references/schemas/feedback-verification.schema.json",
         "references/schemas/capabilities.schema.json",
         "references/schemas/doctor.schema.json",
         "references/decision-protocol.md",
         "references/verification.md",
+        "references/junit-evidence.md",
         "references/runtime-startup.md",
         "references/review-pack.md",
         "references/design-review.md",
@@ -451,6 +456,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "clawhub publish skills/qualitygate-cli",
         "references/rules/shared/security-sensitive-api.yaml",
         "references/clippy-ratchet.yaml",
+        "references/rust-deprecation.yaml",
         "references/eslint-ratchet.yaml",
         "references/golangci-lint-ratchet.yaml",
         "references/ruff-ratchet.yaml",
@@ -479,7 +485,9 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/schemas/project-rule.schema.json",
         "references/schemas/decision.schema.json",
         "references/schemas/feedback.schema.json",
+        "references/schemas/feedback-verification.schema.json",
         "decision-protocol",
+        "junit-evidence",
         "verification",
         "runtime-startup",
         "references/pilot-evidence.md",
@@ -757,6 +765,47 @@ fn skill_capability_examples_match_runtime_validation() {
         .unwrap()
         .remove("baseline");
     assert!(qualitygate::config::parse(&serde_json::to_vec(&config).unwrap()).is_err());
+
+    let mut paired =
+        serde_json::json!({"schema_version":1,"checks":[example("test-effectiveness")]});
+    let policy = qualitygate::config::parse(&serde_json::to_vec(&paired).unwrap()).unwrap();
+    let plan = qualitygate::config::Plan::build(&policy, None, "full").unwrap();
+    let spec = plan.commands[0].test_effectiveness.as_ref().unwrap();
+    assert_eq!(spec.required_counterexamples.len(), 1);
+    assert_eq!(spec.required_counterexamples[0].name, "duplicate");
+    paired["checks"][0]["test_effectiveness"]["required_counterexamples"][0]["file"] =
+        "src/orders.rs".into();
+    assert!(qualitygate::config::parse(&serde_json::to_vec(&paired).unwrap()).is_err());
+
+    let value = example("junit-evidence");
+    let task = qualitygate::config::parse_task(&serde_json::to_vec(&value).unwrap()).unwrap();
+    let policy = qualitygate::config::parse(b"schema_version: 1\n").unwrap();
+    let plan = qualitygate::config::Plan::build(&policy, Some(&task), "full").unwrap();
+    let id = &plan.acceptance["duplicate-request"];
+    let check = plan.commands.iter().find(|check| &check.id == id).unwrap();
+    assert!(check.required && plan.required.contains(id));
+    assert_eq!(check.findings_exit_codes, [1]);
+    let spec = &check.reports[0];
+    assert_eq!(spec.maximum_flaky_tests, Some(0));
+    assert_eq!(spec.minimum_tests, Some(1));
+    assert_eq!(spec.expected_cases.len(), 1);
+    for (name, outcome, blocked) in [
+        ("test_duplicate_request", "passed", false),
+        ("test_unrelated_request", "missing", true),
+    ] {
+        let xml = format!(
+            "<testsuite tests='1'><testcase classname='tests.test_orders' name='{name}'/></testsuite>"
+        );
+        let (_, matched) = qualitygate::adapters::reports::parse_with_expected_cases(
+            spec.format,
+            xml.as_bytes(),
+            &spec.expected_cases,
+        )
+        .unwrap();
+        let (evidence, gap) = matched.evidence(&spec.path);
+        assert_eq!(evidence[0]["outcome"], outcome);
+        assert_eq!(gap.is_some(), blocked);
+    }
 }
 
 #[test]
@@ -802,6 +851,9 @@ fn executable_catalog_reads_skill_reference_rules_without_compiled_manifests() {
     assert!(!catalog.contains("include_str!(\"../../../qualitygate/rules/"));
     assert!(environment.contains("BUILTIN_RULES_DIR_ENV"));
 }
+
+#[path = "skill_operations.rs"]
+mod operations;
 
 #[test]
 fn runtime_preflight_package_preserves_compatibility_and_delivery_boundaries() {
@@ -857,6 +909,10 @@ fn runtime_preflight_package_preserves_compatibility_and_delivery_boundaries() {
         (
             "doctor",
             qualitygate::config::preflight_schema::doctor_document().unwrap(),
+        ),
+        (
+            "feedback-verification",
+            qualitygate::config::decision_schema::feedback_verification_document().unwrap(),
         ),
     ] {
         let bundled: serde_json::Value = serde_json::from_str(&read(

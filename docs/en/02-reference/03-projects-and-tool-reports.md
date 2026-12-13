@@ -74,7 +74,7 @@ builds apply the same rule.
 
 JUnit validates every supplied `tests`, `failures`, `errors` and `skipped`
 counter against the testcase records in that suite, including nested suites.
-Counters remain optional. A testcase must belong directly to a testsuite and
+Case-based counters remain optional. A testcase must belong directly to a testsuite and
 have one outcome kind; multiple failure records count as one failed testcase.
 Contradictory counts or outcomes, duplicate errors/skips and detached outcome
 records make validation incomplete (exit 2), retain the raw report and block
@@ -82,35 +82,158 @@ dependents. Consistent failing cases remain violations (exit 1 when all required
 checks complete; a blocked required dependent still yields exit 2). Ordinary JUnit
 still accepts missing file, classname, name and failure-type metadata; paired
 test-effectiveness evidence keeps its additional identity and source requirements.
+For an empty failure message, feedback uses the assertion text if present,
+otherwise the available class and case identity. A bare marker still fails.
 
-A repository command or task verification can require specific cases in an
-ordinary full JUnit report. List the exact XML `classname` and `name`, including
-any parameter suffix. For example, a task that requires duplicate orders to be
-rejected can use this report in its verification command.
+### Required cases and retries
+
+A command or task can require an exact case in an ordinary full JUnit report.
+Copy the decoded XML attributes, including any parameter suffix. See the
+[task example](../../../skills/qualitygate-cli/references/junit-evidence.md)
+and the producer's [pytest exit codes](https://docs.pytest.org/en/stable/reference/exit-codes.html).
 
 ```yaml
 reports:
   - path: target/orders.xml
     format: junit
+    mode: full
     minimum_tests: 1
     expected_cases:
-      - classname: test_orders
-        name: test_duplicate_request
+      - {classname: tests.test_orders, name: test_duplicate_request}
+    maximum_flaky_tests: 0
 ```
 
-Each declared pair must occur exactly once in that report, across all suites.
-An executed failure or error is a violation. A missing, skipped or ambiguous
-pair makes the check incomplete. An incomplete required check blocks delivery. A failing assertion
-elsewhere in a valid report remains visible alongside the gap. The check keeps
-the original XML and records each selector's outcome under
-`metadata["target/orders.xml:expected_cases"]` in declaration order.
-`minimum_tests` also applies. Omit `expected_cases` to use count-only
-verification. Task descriptions are for the reader.
+`expected_cases` requires `reports.junit.expected-cases.v1`. Omit it for count-only
+checks or supply 1–256 distinct pairs. Each field is case-sensitive, nonempty,
+at most 1024 UTF-8 bytes without surrounding whitespace or control characters.
+Match across every suite in this report. Record outcomes in declaration order
+at `metadata["target/orders.xml:expected_cases"]`. A duplicate, missing,
+skipped or disabled target leaves a required check incomplete even if its
+minimum count is met. An executed failure is a violation. A separate confirmed
+failure in the same valid report remains visible alongside a gap.
 
-A report accepts 1–256 distinct pairs when the list is present. Both fields are
-case-sensitive, nonempty strings of at most 1024 UTF-8 bytes each, with no
-control characters or surrounding whitespace. Use a separate verification
-command for paired `test_effectiveness` evidence.
+With `reports.junit.execution-outcomes.v1`, the following conventions apply.
+
+- [GoogleTest](https://github.com/google/googletest/blob/main/googletest/src/gtest.cc)
+  can report `status="notrun" result="suppressed"` or `result="skipped"`.
+  Both are excluded from executed counts. The optional suite `disabled`
+  counter can include explicitly run tests. Unknown or contradictory status,
+  result or counter values leave evidence incomplete.
+- [Surefire](https://maven.apache.org/surefire/maven-surefire-plugin/examples/rerun-failing-tests.html)
+  and [Gradle](https://docs.gradle.org/current/userguide/java_testing.html#sec:java_test_reporting)
+  can merge failed attempts. `flakyFailure` or `flakyError` with eventual
+  success counts as one executed, flaky case. `maximum_flaky_tests` is a
+  nonnegative per-report limit. Omission records flakes without imposing a
+  threshold. A final failure or error with reruns still fails. Detached retry
+  records or rerun failures with no final outcome leave evidence incomplete.
+- With `reports.junit.retry-counters.v1`, a suite may report **attempts**.
+  Its `tests`, `failures` and `errors` must all match the case totals plus
+  the corresponding `flakyFailure`, `flakyError`, `rerunFailure` and
+  `rerunError` records. Each suite is checked independently. In our Surefire
+  3.5.4 fixture one pass, one skip and one pass after two failed attempts
+  yield `tests="5"` and only two executed cases. A minimum of three fails.
+  For merged retries, `metadata["target/orders.xml:junit_retries"]` records
+  `extra_failures`, `extra_errors` and the number of suite headers counted
+  by attempt (`attempt_counter_sets`). Never add these to executed cases.
+- `metadata["target/orders.xml:tests"]` shows the individual counts.
+  `metadata.tests` sums report records, including repeated cases across
+  different reports. `disabled` is part of `skipped` and `flaky` is part of
+  successful executions. Zero values for these two subcounts are omitted.
+  Thresholds apply independently to each report, including stdout.
+
+Table and Markdown rows show observed execution and failure counts. `disabled`
+is part of `skipped` and `flaky` counts eventual passes. A blocked row can
+retain counts from an earlier report. Check its execution status before using
+the numbers. Diagnostic controls are escaped or folded to spaces in table
+cells. JSON preserves the original strings.
+
+### Require an assertion to expose the old defect
+
+The [paired check](../../../skills/qualitygate-cli/references/test-effectiveness.md)
+requires comparable single attempts, captured test files and explicit assertion
+types. It rejects `expected_cases` and `maximum_flaky_tests`. A generic runner
+failure, compilation error or missing failure type cannot prove the regression.
+
+With `reports.junit.required-counterexamples.v1` a command or task verification
+can add the following field under `test_effectiveness`.
+
+```yaml
+required_counterexamples:
+  - {file: tests/orders.case, classname: Orders, name: duplicate}
+```
+
+Use 1–256 distinct triples with the same field limits as `expected_cases`.
+`file` must be a normalized repository-relative path matching `test_paths`.
+Each changed test file still needs its own counterexample. Omit the field for
+the existing file-level check, which skips an unchanged production scope.
+
+For explicit targets, inspect `metadata.test_effectiveness.required_counterexamples`
+after input selection. Missing production changes or target file changes block
+before launch. Missing current identities block before the baseline run. A skip,
+merged retry or mismatched inventory leaves a required check incomplete (2).
+A confirmed current assertion failure is a violation (1). Only a comparable pair
+produces `metadata.required_counterexamples` in declaration order alongside
+`metadata.test_effectiveness_files`. A target that also passed on the old code
+has `counterexample: false` and fails the default required check (1) even if
+another case in the same file exposed an old defect. Review the actual assertion
+and the two retained reports before attributing the difference to the fix.
+
+### Python module invocations
+
+With `reports.pytest.module.v1`, both `pytest` and `python -m pytest`
+require a configured JUnit report or a report with `minimum_tests`.
+This covers the discovery suggestion `python -E -P -m pytest` and
+versioned interpreters such as `python3.12`. The recognizer stops at the
+[interpreter interface boundary](https://docs.python.org/3/using/cmdline.html#interface-options).
+For a script, shell or another module, configure the report explicitly.
+Writing an XML file alone does not register it as evidence. A required check
+without the report is incomplete. A valid report with zero executed tests
+violates the default minimum even when pytest exits successfully.
+
+### Recognized test commands
+
+With `reports.test-command-selection.v1`, the following commands require a
+JUnit report or a report with `minimum_tests`. If an existing command used
+only its exit code, map its fresh output before relying on it for acceptance.
+
+| Command | Evidence boundary |
+| --- | --- |
+| `node --test`, `npm test`, `npm t` and `run test` with npm, pnpm, Yarn or Bun | Map the test reporter explicitly. `npm run build -- test` passes an argument to the build script. See [npm test](https://docs.npmjs.com/cli/v11/commands/npm-test/) and [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/). |
+| `gradle test`, `./gradlew :orders:test` and `verify` tasks | Recognize qualified [Gradle tasks](https://docs.gradle.org/current/userguide/command_line_interface.html). `build -x test` explicitly excludes the task. |
+| `mvn test`, `mvn verify`, direct `surefire:test`, `failsafe:integration-test` and `failsafe:verify` goals | Map every suite needed for the claim. The same applies to Maven wrappers. Option values such as the module in `mvn -pl test compile` do not select a test goal. |
+| `go test` and `go -C app test` | `go run . test` passes an argument. [go mod verify](https://go.dev/ref/mod#go-mod-verify) checks dependencies. |
+
+Check the actual XML. The [Node 24 JUnit reporter](https://nodejs.org/docs/latest-v24.x/api/test.html#test-reporters)
+can produce a passing file-level record after all tests are filtered out.
+In this project's fixture, `suite('Orders', ...)` emits cases directly inside
+a `testsuite`. A bare `testcase` under `testsuites` is unsupported, including
+for ungrouped tests. Retain that gap and use a compatible reporter with
+the agreed case identities. Command recognition never examines arbitrary
+scripts, tasks or wrapper behavior. Configure their reports explicitly.
+
+### Cargo test summaries
+
+With `reports.cargo-test.outcomes.v1`, a recognized `cargo test` command
+without JUnit or a report with `minimum_tests` needs complete, plain libtest
+summaries on stdout. With `reports.test-command-selection.v1`, the built-in
+[`cargo t` alias](https://doc.rust-lang.org/cargo/reference/config.html#alias)
+uses the same check. `cargo run -- test` and `cargo build --bin test`
+remain ordinary commands. See [Cargo target selection and filters](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
+and [libtest output](https://doc.rust-lang.org/rustc/tests/index.html).
+Every line beginning with `test result:` must contain
+a consistent status, five counters and elapsed seconds. Counts include all
+suites. Only passed and failed tests count as executed. Inspect `metadata.tests`
+for `executed`, `failures`, `skipped` (ignored), `measured`, `filtered_out`
+and `suites`. A confirmed failure or no execution violates the gate even if
+the process exits zero. A missing, malformed or contradictory summary or
+counter overflow leaves the check incomplete. Stdout remains available.
+If an additional diagnostics report also supplies counts, `metadata.cargo_tests`
+preserves the libtest summary and `metadata.tests` holds structured counts.
+The populations can overlap. Never add them together.
+
+This evidence covers the summaries actually observed. It cannot show that
+an absent suite or a specific case ran. Use an explicit structured report
+for custom output formats or exact case requirements.
 
 ## Coverage and static analysis
 
@@ -284,22 +407,30 @@ Bazel is an additional reproducible build surface using Bzlmod and Cargo-aligned
 dependencies; it does not replace Cargo's required quality gates. Cache state,
 lockfile behavior, platform, and selected targets belong in evidence.
 
-Incremental modes declare their meaning: `new_diagnostics`, `changed_lines`,
-`affected_scope`, `ratchet`, `full`, or `project`. A changed file does not make every historical
+Select `new_diagnostics`, `changed_lines`, `affected_scope`, `ratchet`,
+`project` or `full` to match the required evidence. A changed file does not make every historical
 finding new. When a comparable baseline is unavailable, a required ratchet is
 incomplete unless trusted policy explicitly allows a disclosed full fallback.
 
-Choose `mode: project` for diagnostic reports that must block on any finding in
-the configured producer scope, including an unchanged caller affected by a
-dependency upgrade. This mode has no baseline and includes historical findings.
-All reported locations still resolve against captured source, and path feedback
-still limits the selected locations. Configure the command to analyze the
-intended targets and inputs. Policies can require `reports.project-diagnostics.v1`.
+For diagnostic reports, `mode: project` (`reports.project-diagnostics.v1`)
+retains findings from unchanged consumers and historical lines. The delivery
+line filter still applies to `mode: full`. A full profile selects checks and
+does not override report selection. Use project mode only for diagnostics,
+without a baseline, test counts or coverage. Validate every source location
+before filtering. An explicit `--path` limits located findings to that path.
+Any matching location suffices and unlocated findings remain visible.
+Inspect `<report>:mode` and `<report>:filtered`. The
+[Clippy example](../../../skills/qualitygate-cli/references/rust-deprecation.yaml)
+checks deprecated uses within the targets actually built. The Rust compiler
+documents the [forced warning level](https://doc.rust-lang.org/rustc/lints/levels.html).
 
 For `new_diagnostics`, unchanged current occurrences consume matching baseline
 counts before selecting delivery findings. Adding an identical finding on a
 changed line therefore remains new when the historical occurrence is retained;
-moving an existing occurrence alone does not make it new.
+moving an existing occurrence alone does not make it new. For a single
+location without a tool name, fingerprints preserve the boundaries between
+rule, source path, symbol and message, even if JSON supplies an embedded
+NUL. Existing fingerprints with ordinary fields are unchanged.
 
 Coverage metadata `<report>:mode` records the effective measurement mode:
 delivery uses `changed_lines`, including when policy configures `full`.

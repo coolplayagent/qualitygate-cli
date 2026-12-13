@@ -10,6 +10,8 @@ use std::{
     process::{Command, ExitCode, Stdio},
 };
 
+const TEST_OUTPUT_LIMIT: usize = 1024 * 1024;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Suite {
@@ -159,6 +161,7 @@ fn check(name: &str) -> Result<u8> {
     let list = build.join("selected.txt");
     fs::write(&list, selected)?;
     let report = build.join("results.xml");
+    let limit = TEST_OUTPUT_LIMIT.to_string();
     let status = Command::new("ctest")
         .arg("--test-dir")
         .arg(&build)
@@ -167,8 +170,12 @@ fn check(name: &str) -> Result<u8> {
         .arg(list)
         .args([
             "--no-tests=error",
+            "--test-output-size-passed",
+            &limit,
             "--test-output-size-failed",
-            "1048576",
+            &limit,
+            "--test-output-truncation",
+            "tail",
             "--output-junit",
         ])
         .arg(&report)
@@ -193,41 +200,59 @@ fn source_location(log: &str, root: &Path, build: &Path) -> Option<(String, usiz
         })
 }
 
+// CTest can mark a nonzero process exit as a pass (e.g. WILL_FAIL). The
+// sanitizer observation must survive that classification and any log limit.
+fn observation<'a>(case: roxmltree::Node<'a, '_>) -> Result<(bool, &'a str)> {
+    let mut failed = false;
+    let mut output = None;
+    for node in case.children().filter(|node| node.is_element()) {
+        match node.tag_name().name() {
+            "properties" => {}
+            "failure" if !failed && node.attribute("message") == Some("Failed") => {
+                failed = true;
+            }
+            "system-out" if output.is_none() => {
+                ensure!(
+                    node.children().all(|child| child.is_text()) && node.children().count() <= 1,
+                    "Fragmented CTest output"
+                );
+                output = Some(node.text().unwrap_or_default());
+            }
+            tag => anyhow::bail!("Unexpected, skipped or repeated CTest result: {tag}"),
+        }
+    }
+    ensure!(
+        case.attribute("status") == Some(if failed { "fail" } else { "run" }),
+        "Missing or inconsistent CTest status"
+    );
+    let log = output.context("Missing CTest output")?;
+    ensure!(
+        log.len() <= TEST_OUTPUT_LIMIT
+            && !log.contains("[This part of the test output was removed since it exceeds"),
+        "Truncated CTest output"
+    );
+    Ok((failed, log))
+}
+
 fn summarize(xml: &str, suite: &Suite, status: Option<i32>, build: &Path) -> Result<u8> {
     let doc = roxmltree::Document::parse(xml)?;
-    ensure!(
-        doc.root_element().has_tag_name("testsuite"),
-        "Expected a CTest testsuite"
-    );
+    let root = doc.root_element();
+    ensure!(root.has_tag_name("testsuite"), "Expected a CTest testsuite");
     let mut seen = BTreeSet::new();
     let mut issues = Vec::new();
-    for case in doc.descendants().filter(|n| n.has_tag_name("testcase")) {
+    let mut failed_tests = 0;
+    for case in root.children().filter(|n| n.is_element()) {
+        ensure!(case.has_tag_name("testcase"), "Unexpected CTest element");
         let name = case.attribute("name").context("Missing test name")?;
         ensure!(
             suite.tests.contains_key(name) && seen.insert(name),
             "Unexpected or repeated test: {name}"
         );
-        ensure!(
-            matches!(case.attribute("status"), Some("run" | "fail"))
-                && !case
-                    .children()
-                    .any(|n| n.has_tag_name("skipped") || n.has_tag_name("error")),
-            "Test did not execute normally: {name} ({:?})",
-            case.attribute("status")
-        );
-        let log = case
-            .children()
-            .find(|n| n.has_tag_name("system-out"))
-            .and_then(|n| n.text())
-            .unwrap_or("");
+        let (failed, log) = observation(case).with_context(|| format!("Test {name}"))?;
+        failed_tests += usize::from(failed);
         let finding = log.lines().find(|s| {
             s.contains("ERROR: AddressSanitizer:") || s.contains("ERROR: LeakSanitizer:")
         });
-        ensure!(
-            case.attribute("status") != Some("fail")
-                || case.children().any(|n| n.has_tag_name("failure")),
-            "Missing failure outcome: {name}"
-        );
         if let Some(detail) = finding {
             eprintln!("{name}: {}", log.chars().take(8192).collect::<String>());
             let kind = detail
@@ -240,19 +265,32 @@ fn summarize(xml: &str, suite: &Suite, status: Option<i32>, build: &Path) -> Res
                 issue["line"] = json!(line);
             }
             issues.push(issue);
-        } else if let Some(failure) = case.children().find(|n| n.has_tag_name("failure")) {
+        } else {
             ensure!(
-                failure.attribute("message") == Some("Failed")
-                    && log.trim().len() < 1024 * 1024
-                    && !log.contains("AddressSanitizer"),
-                "Unclassified failure: {name}"
+                !log.contains("AddressSanitizer:")
+                    && !log.contains("LeakSanitizer:")
+                    && !(failed && log.contains("AddressSanitizer")),
+                "Unclassified sanitizer output: {name}"
             );
-            issues.push(json!({"rule":"test-failure","message":format!("{name} failed")}));
+            if failed {
+                issues.push(json!({"rule":"test-failure","message":format!("{name} failed")}));
+            }
         }
     }
     ensure!(seen.len() == suite.tests.len(), "Incomplete test inventory");
+    for (key, expected) in [
+        ("tests", seen.len()),
+        ("failures", failed_tests),
+        ("disabled", 0),
+        ("skipped", 0),
+    ] {
+        ensure!(
+            root.attribute(key).and_then(|v| v.parse::<usize>().ok()) == Some(expected),
+            "Missing or inconsistent CTest count: {key}"
+        );
+    }
     ensure!(
-        status == Some(0) || status == Some(8) && !issues.is_empty(),
+        status == Some(if failed_tests == 0 { 0 } else { 8 }),
         "Unexplained CTest exit: {status:?}"
     );
     let code = if issues.is_empty() { 0 } else { 10 };
@@ -289,25 +327,28 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn run(case: &str, exit: i32) -> Result<u8> {
+    fn run_xml(xml: &str, exit: i32) -> Result<u8> {
         let suite = Suite {
             objects: vec!["native.o".into()],
             tests: BTreeMap::from([("memory".into(), "native".into())]),
         };
-        summarize(
-            &format!("<testsuite>{case}</testsuite>"),
-            &suite,
-            Some(exit),
-            Path::new("."),
+        summarize(xml, &suite, Some(exit), Path::new("."))
+    }
+
+    fn run(case: &str, exit: i32) -> Result<u8> {
+        let failures = usize::from(case.contains(r#"status="fail""#));
+        run_xml(
+            &format!(
+                r#"<testsuite tests="1" failures="{failures}" disabled="0" skipped="0">{case}</testsuite>"#
+            ),
+            exit,
         )
     }
 
     #[test]
     fn completed_runs_distinguish_asan_and_test_failures_from_missing_execution() {
-        assert_eq!(
-            run(r#"<testcase status="run" name="memory"/>"#, 0).unwrap(),
-            0
-        );
+        let pass = r#"<testcase status="run" name="memory"><system-out/></testcase>"#;
+        assert_eq!(run(pass, 0).unwrap(), 0);
         for output in [
             "ERROR: AddressSanitizer: heap-use-after-free",
             "assertion failed",
@@ -316,6 +357,7 @@ mod tests {
                 r#"<testcase name="memory" status="fail"><failure message="Failed"/><system-out>{output}</system-out></testcase>"#
             );
             assert_eq!(run(&failed, 8).unwrap(), 10);
+            assert!(run(&failed, 0).is_err());
         }
         for case in [
             "",
@@ -325,6 +367,43 @@ mod tests {
         ] {
             assert!(run(case, 8).is_err());
         }
-        assert!(run(r#"<testcase status="run" name="memory"/>"#, 8).is_err());
+        assert!(run(pass, 8).is_err());
+        assert!(run(&pass.repeat(2), 0).is_err());
+    }
+
+    #[test]
+    fn ctest_success_cannot_hide_findings_or_incomplete_observations() {
+        let test = |children: &str| {
+            format!(r#"<testcase status="run" name="memory">{children}</testcase>"#)
+        };
+        let observe = |log: &str| run(&test(&format!("<system-out>{log}</system-out>")), 0);
+        for runtime in ["AddressSanitizer", "LeakSanitizer"] {
+            let issue = format!("ERROR: {runtime}: failure");
+            assert_eq!(observe(&issue).unwrap(), 10);
+            assert!(observe(&format!("{runtime}:DEADLYSIGNAL")).is_err());
+        }
+        assert_eq!(observe(&"x".repeat(TEST_OUTPUT_LIMIT)).unwrap(), 0);
+        assert!(observe(&"x".repeat(TEST_OUTPUT_LIMIT + 1)).is_err());
+        assert!(observe("[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]").is_err());
+        for body in [
+            "",
+            "<system-out/><system-out>hidden</system-out>",
+            "<system-out>ok<more/>hidden</system-out>",
+            "<system-out/><skipped/>",
+            "<system-out/><error/>",
+            r#"<system-out/><failure message="Failed"/>"#,
+        ] {
+            assert!(run(&test(body), 0).is_err(), "{body}");
+        }
+        for counts in [
+            r#"tests="1" failures="1" disabled="0" skipped="0""#,
+            r#"tests="2" failures="0" disabled="0" skipped="0""#,
+            r#"tests="1" failures="0" disabled="0" skipped="1""#,
+            r#"tests="1" failures="0" disabled="1" skipped="0""#,
+            r#"tests="1" failures="0" disabled="0""#,
+        ] {
+            let xml = format!("<testsuite {counts}>{}</testsuite>", test("<system-out/>"));
+            assert!(run_xml(&xml, 0).is_err(), "{counts}");
+        }
     }
 }

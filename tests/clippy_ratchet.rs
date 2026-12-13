@@ -235,3 +235,118 @@ fn real_clippy_deprecation_blocks_unchanged_call_sites_despite_local_allow() {
     fs::write(&api, "pub fn legacy() {}\n").unwrap();
     assert_eq!(check(0)["gate"]["decision"], "pass");
 }
+
+#[test]
+fn bundled_clippy_project_policy_requires_compatible_diagnostic_scope() {
+    let policy = qualitygate::config::parse(DEPRECATION_POLICY.as_bytes()).unwrap();
+    assert_eq!(
+        policy.requires.capabilities,
+        ["reports.project-diagnostics.v1"]
+    );
+    let check = &policy.checks[0];
+    assert!(check.required && check.reports[0].from_stdout);
+    assert_eq!(
+        check.reports[0].mode,
+        qualitygate::config::IncrementMode::Project
+    );
+    assert!(check.reports[0].baseline.is_none());
+    assert_eq!(
+        check.reports[0].format,
+        qualitygate::config::ReportFormat::CargoClippy
+    );
+}
+
+#[test]
+#[ignore = "requires Clippy; mandatory live Clippy CI job"]
+fn skill_project_policy_rejects_a_deprecated_use_in_an_unchanged_consumer() {
+    let consumer = "mod api;\npub fn save() -> u32 { api::legacy() }\n";
+    let repository = fixture();
+    let root = repository.path();
+    cargo_fixture(root, consumer);
+    let output = tempfile::tempdir().unwrap();
+    fs::write(root.join("src/api.rs"), "pub fn legacy() -> u32 { 1 }\n").unwrap();
+    fs::write(root.join("qualitygate.yaml"), DEPRECATION_POLICY).unwrap();
+    fs::write(
+        root.join("control.yaml"),
+        DEPRECATION_POLICY.replace("mode: project", "mode: full"),
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["commit", "-qm", "consumer works before API deprecation"],
+    );
+    fs::write(root.join("src/api.rs"),
+        "#[deprecated(note = \"use current\")]\npub fn legacy() -> u32 { 1 }\npub fn current() -> u32 { 2 }\n"
+    ).unwrap();
+    let check = |name: &str, exit| {
+        report(
+            &cli(
+                root,
+                &[
+                    "--config",
+                    name,
+                    "check",
+                    "--worktree",
+                    "--profile",
+                    "full",
+                    "--export-delivery",
+                    output.path().to_str().unwrap(),
+                    "--format",
+                    "json",
+                ],
+            ),
+            exit,
+        )
+    };
+    let project = check("qualitygate.yaml", 1);
+    assert_eq!(project["report"]["gate"]["decision"], "fail");
+    assert!(project["delivery"].is_null());
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(), 0);
+    assert_eq!(
+        project["report"]["selection"]["changed_files"],
+        json!(["src/api.rs"])
+    );
+    let finding = &project["report"]["checks"][0];
+    assert_eq!(
+        finding["metadata"]["target/rust-deprecation.jsonl:mode"],
+        "project"
+    );
+    assert!(
+        finding["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["file"] == "src/lib.rs"
+                    && item["range"]["start_line"] == 2
+                    && item["evidence"]["rule"] == "deprecated"
+            })
+    );
+    common::assert_artifact_contains(&finding["execution"], "report-0", "use current");
+    let control = check("control.yaml", 0);
+    assert_eq!(
+        project["report"]["snapshot"]["content_digest"],
+        control["report"]["snapshot"]["content_digest"]
+    );
+    let previous = &control["report"]["checks"][0];
+    assert!(
+        previous["metadata"]["target/rust-deprecation.jsonl:delivery_filtered"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    common::assert_artifact_contains(&previous["execution"], "report-0", "use current");
+    assert!(control["delivery"]["artifact"]["bytes"].as_u64().unwrap() > 0);
+    fs::write(
+        root.join("src/lib.rs"),
+        consumer.replace("legacy", "current"),
+    )
+    .unwrap();
+    let repaired = check("qualitygate.yaml", 0);
+    assert_eq!(repaired["report"]["gate"]["decision"], "pass");
+    let archive = &repaired["delivery"]["artifact"];
+    let bytes = fs::read(archive["path"].as_str().unwrap()).unwrap();
+    assert_eq!(archive["digest"], qualitygate::snapshot::digest(&bytes));
+    assert_ne!(archive["digest"], control["delivery"]["artifact"]["digest"]);
+}

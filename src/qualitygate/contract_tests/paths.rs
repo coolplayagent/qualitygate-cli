@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn evidence_reads_bound_the_opened_file_and_reject_special_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report");
+    std::fs::write(&path, b"abcd").unwrap();
+    assert_eq!(read_evidence(&path, 4).unwrap(), b"abcd");
+    assert!(
+        read_evidence(&path, 3)
+            .unwrap_err()
+            .to_string()
+            .contains("byte budget")
+    );
+    assert!(read_evidence(dir.path(), 4).is_err());
+    #[cfg(unix)]
+    {
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        assert!(read_evidence(&alias, 4).is_err());
+    }
+    #[cfg(target_os = "linux")]
+    if Path::new("/proc/self/cmdline").is_file() {
+        assert!(read_evidence(Path::new("/proc/self/cmdline"), 1024).is_err());
+    }
+}
+
+#[test]
 fn repository_roots_keep_native_resolution_and_errors() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

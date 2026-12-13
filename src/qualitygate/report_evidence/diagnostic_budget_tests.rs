@@ -64,6 +64,31 @@ fn diagnostic_bytes_include_json_escaping_and_failed_reservations_are_atomic() {
 }
 
 #[test]
+fn report_batches_account_for_existing_rows_separators_and_cutoffs() {
+    let record = finding("prior");
+    let limit = serde_json::to_vec(&vec![&record, &record]).unwrap().len();
+    let mut meter = ReportBudget(Budget {
+        max_bytes: limit,
+        ..Budget::default()
+    });
+    let mut original = result();
+    original.diagnostics.push(record.clone());
+    meter.charge_batch(&mut original).unwrap();
+    let mut additions = result();
+    additions.diagnostics.extend([record.clone(), record]);
+    assert!(meter.charge_batch(&mut additions).is_err());
+    assert_eq!(additions.diagnostics.len(), 1);
+    assert!(meter.exhausted());
+    original.diagnostics.extend(additions.diagnostics);
+    meter.mark_incomplete(&mut original);
+    assert_eq!(original.metadata["diagnostic_output"]["retained"], 2);
+    assert_eq!(
+        serde_json::to_vec(&original.diagnostics).unwrap().len(),
+        limit
+    );
+}
+
+#[test]
 fn count_exhaustion_retains_findings_without_claiming_a_complete_omission_count() {
     let mut budget = Budget {
         max_count: 1,

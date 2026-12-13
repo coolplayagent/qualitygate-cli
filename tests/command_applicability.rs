@@ -337,6 +337,112 @@ fn task_acceptance_always_executes_and_forces_its_scoped_prerequisites() {
 }
 
 #[test]
+fn task_tool_inputs_are_protected_before_selection_and_shared_by_doctor_and_check() {
+    let root = fixture();
+    let root = root.path();
+    let input = "assets/orders[1].pdf";
+    let decoy = "assets/orders1.pdf";
+    let baseline = "assets/comparison.bin";
+    write(root, baseline, "before\n");
+    write(root, input, "before\n");
+    write(root, decoy, "not selected\n");
+    let mut config = policy(
+        root,
+        vec![json!({
+            "id":"compare", "argv":["git","diff","--no-index",baseline,input],
+            "when_changed":{"languages":["python"]}
+        })],
+    );
+    config["profiles"] = json!({"quick":{"include":["compare"]}});
+    write_policy(root, &config);
+    write(
+        root,
+        "task.yaml",
+        json!({
+            "schema_version":1, "task_id":"orders",
+            "acceptance":[{"id":"behavior","description":"Check the selected asset",
+                "verification":{"check_id":"task-runner","argv":["git","--version"],
+                    "tools":[{"id":"git-version","argv":["git","--version"],"inputs":[input]}]}}]
+        })
+        .to_string(),
+    );
+    commit(root);
+    write(root, decoy, "changed decoy\n");
+    let initial = checked(root, &["--task", "task.yaml"], 0);
+    skipped(&initial, "compare");
+    ran(&initial, "task-runner");
+    assert_eq!(
+        initial["selection"]["resource_exclusions"]["default_excluded_paths"],
+        json!([decoy])
+    );
+    assert_eq!(
+        check(&initial, "task-runner")["metadata"]["tools"][0]["inputs"][input],
+        qualitygate::snapshot::digest(b"before\n")
+    );
+    write(root, input, "staged\n");
+    git(root, &["add", "assets"]);
+    write(root, input, "worktree\n");
+    for (selector, bytes) in [("--staged", "staged\n"), ("--worktree", "worktree\n")] {
+        let args = [selector, "--task", "task.yaml", "--policy-ref", "HEAD"];
+        let mut preflight = vec!["doctor", "--probe-tools", "--format", "json"];
+        preflight.extend(args);
+        let doctor = report(&cli(root, &preflight), 0);
+        let checked = checked(root, &args, 1);
+        let hash = qualitygate::snapshot::digest(bytes.as_bytes());
+        assert_eq!(
+            doctor["snapshot"]["content_digest"],
+            checked["snapshot"]["content_digest"]
+        );
+        assert_eq!(
+            doctor["selection"]["resource_exclusions"],
+            checked["selection"]["resource_exclusions"]
+        );
+        assert_eq!(
+            check(&doctor, "task-runner")["probes"][0]["evidence"]["inputs"][input],
+            hash
+        );
+        assert_eq!(
+            check(&checked, "task-runner")["metadata"]["tools"][0]["inputs"][input],
+            hash
+        );
+        assert_eq!(checked["selection"]["changed_files"], json!([input]));
+        let comparison = check(&checked, "compare");
+        assert_eq!(comparison["execution"]["exit_code"], 1);
+        assert_eq!(comparison["verdict"], "fail");
+        assert!(
+            comparison["metadata"]["change_selection"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains(input)
+        );
+    }
+    let quick = checked(root, &["--task", "task.yaml", "--profile", "quick"], 1);
+    assert_eq!(check(&quick, "compare")["verdict"], "fail");
+    assert!(
+        quick["plan"]["pending_delivery_checks"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("task-runner"))
+    );
+    let unbound = checked(root, &[], 0);
+    skipped(&unbound, "compare");
+    assert_ne!(
+        unbound["snapshot"]["content_digest"],
+        quick["snapshot"]["content_digest"]
+    );
+    config["exclude"] = json!(["assets/*.pdf"]);
+    write_policy(root, &config);
+    for command in ["doctor", "check"] {
+        let rejected = report(
+            &cli(root, &[command, "--task", "task.yaml", "--format", "json"]),
+            2,
+        );
+        assert!(rejected.to_string().contains("protected"), "{rejected}");
+        assert!(rejected["checks"].as_array().is_none_or(Vec::is_empty));
+    }
+}
+
+#[test]
 fn policy_manifest_lock_and_verification_changes_force_checks() {
     for path in [
         "qualitygate.yaml",

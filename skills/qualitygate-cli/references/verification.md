@@ -96,6 +96,16 @@ MSYS2_ENV_CONV_EXCL=QUALITYGATE_BUILTIN_RULES_DIR MSYS2_ARG_CONV_EXCL='*' \
 
 ## Preflight the intended snapshot
 
+For behavior-specific acceptance, compare the requested effect with the
+[JUnit evidence](junit-evidence.md) declared for each task item. Preserve
+the exact selectors and retry limits. A report total alone cannot verify
+which scenario ran. Use a separate [paired comparison](test-effectiveness.md)
+when the claim requires an assertion counterexample on the base.
+
+For mixed reports, match each check to its [projected evidence](agent-contracts.md).
+Inspect individual report modes, coverage paths and declared tool inputs on
+the selected snapshot. Keep environment values out of the prompt.
+
 Identify the repository, selector, profile, task and policy source. For code
 work without a separate task contract, use the final worktree and existing
 repository policy. Preserve caller-selected `--staged`, `--diff` or `--mr`
@@ -124,6 +134,9 @@ Use `--profile quick` or `--path` while editing. After the last change to checke
 inputs, run an unfiltered `check --profile full` on the final selected snapshot.
 Add required task, policy, trust, evidence and budget options consistently;
 use the run directory for check evidence unless the caller specified a destination.
+For an already selected candidate, bind its [content digest](operations.md#replay-a-specific-candidate)
+through the final check and export. The base commit alone cannot identify
+uncommitted files.
 
 ```bash
 "$QUALITYGATE_BIN" --root "$REPOSITORY_ROOT" --config "$QUALITYGATE_CONFIG" check --worktree --profile full --output-dir "$QUALITYGATE_WORK" --format json
@@ -133,7 +146,10 @@ Ensure all build, tests and analysis required by the repository run, whether
 selected in policy or required separately. The CLI report covers only selected
 checks. Completion requires all of the following:
 
-- `profile: full`, with `scope: delivery` or `scope: task`, never `scope: path`;
+- `profile: full`, `selection.mode: delivery` and either `scope: delivery`
+  or `scope: task`, never `scope: path`. For a task, also match its ID,
+  digest and acceptance checks to the authorized contract. An explicit
+  repository selection cannot authorize delivery.
 - empty `plan.pending_delivery_checks`;
 - `gate.complete: true`, `gate.decision: pass` and exit code `0`;
 - all separately required repository checks pass for the delivered inputs.
@@ -144,6 +160,12 @@ digests, logs and incomplete reasons. Inspect `selection.mode`,
 An empty or excluded delivery does not establish that all repository code is
 clean. The selector derives delivery scope; the profile selects checks. There
 is no separate scope selector.
+
+For a versioned result use the [decision protocol](decision-protocol.md).
+When available, require `delivery_eligibility.eligible` for export, alongside
+the original full-check conditions. Inspect `selection.mode` in the full
+report. A filtered view, SARIF upload or `gate.route` alone cannot authorize
+delivery.
 
 | Exit | Meaning | Response |
 | --- | --- | --- |

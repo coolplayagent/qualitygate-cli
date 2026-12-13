@@ -28,9 +28,10 @@ The tracked skill directory is intentionally lightweight:
   `qualitygate/rules`; the matching CLI remains authoritative for Schema
   export, source binding, validation, and generation.
 - [decision protocol](references/decision-protocol.md) and the pinned
-  [decision](references/schemas/decision.schema.json) and
-  [feedback](references/schemas/feedback.schema.json) schemas describe
-  opt-in machine envelopes and external warning assessment.
+  [decision](references/schemas/decision.schema.json),
+  [feedback](references/schemas/feedback.schema.json) and
+  [offline receipt](references/schemas/feedback-verification.schema.json)
+  schemas describe machine envelopes and archived feedback verification.
 - [public review pack](references/review-pack.md) contains five semantic review
   cards and workflow obligations, with an unadopted
   [Agent obligation example](references/examples/review-obligations.yaml).
@@ -45,6 +46,9 @@ The tracked skill directory is intentionally lightweight:
   unchanged file inventories, required files and evidence-driven repair.
 - [diagnostic ratchets](references/diagnostic-ratchets.md) cover comparable
   analyzer runs, count growth, report evidence and rechecks.
+- [JUnit evidence](references/junit-evidence.md) binds named test outcomes
+  and retry limits to a task. [Test effectiveness](references/test-effectiveness.md)
+  checks a separate assertion counterexample on old code.
 - [rule management](references/rule-management.md) covers policy context,
   candidate changes, lifecycle and signed adoption; [selfcheck](references/selfcheck.md)
   covers bundled runtime regression.
@@ -70,6 +74,9 @@ qualitygate-cli-skill-<tag>/
 ├── references/rule-authoring.md
 ├── references/file-contracts.md
 ├── references/diagnostic-ratchets.md
+├── references/junit-evidence.md
+├── references/test-effectiveness.md
+├── references/agent-feedback.md
 ├── references/ruff-ratchet.yaml
 ├── references/gcc-analyzer-ratchet.yaml
 ├── references/clang-static-analyzer-ratchet.yaml
@@ -85,6 +92,7 @@ qualitygate-cli-skill-<tag>/
 ├── references/schemas/project-rule.schema.json
 ├── references/schemas/decision.schema.json
 ├── references/schemas/feedback.schema.json
+├── references/schemas/feedback-verification.schema.json
 ├── references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell}/*.yaml
 ├── assets/pilot/observation-v7.json
 ├── assets/pilot/observation-v8.json

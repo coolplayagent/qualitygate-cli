@@ -18,6 +18,70 @@ fn parse_value(value: &Value) -> Result<Data> {
 }
 
 #[test]
+fn symbolic_source_root_needs_an_explicit_supported_declaration() {
+    let mut value = report(json!([issue()]));
+    let path = "/runs/0/results/0/locations/0/physicalLocation/artifactLocation/uriBaseId";
+    let location =
+        &mut value["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"];
+    location["uriBaseId"] = json!("%SRCROOT%");
+    assert!(parse_value(&value).is_err());
+    let reference = json!({"description":{"text":"Checked source"}});
+    value["runs"][0]["originalUriBaseIds"] = json!({"%SRCROOT%":reference, "OTHER":reference});
+    let parsed = parse_value(&value).unwrap();
+    assert_eq!(parsed.issues[0].file.as_deref(), Some("src/a b.rs"));
+    *value.pointer_mut(path).unwrap() = json!("OTHER");
+    assert!(parse_value(&value).is_err());
+    *value.pointer_mut(path).unwrap() = json!("%SRCROOT%");
+    for invalid in [
+        json!({}),
+        json!({"description":true}),
+        json!({"description":{"text":"x"},"uriBaseId":"OTHER"}),
+    ] {
+        value["runs"][0]["originalUriBaseIds"]["%SRCROOT%"] = invalid;
+        assert!(parse_value(&value).is_err());
+    }
+}
+
+#[test]
+fn qualitygate_reimport_requires_the_original_gate_and_entire_finding_inventory() {
+    let mut value = report(json!([]));
+    // Foreign analyzers have their own completion conventions.
+    assert!(parse_value(&value).is_ok());
+    value["runs"][0]["tool"]["driver"]["name"] = json!("qualitygate");
+    assert!(parse_value(&value).is_err());
+    value["runs"][0]["properties"] = json!({"qualitygate":{
+        "decision":"pass","complete":true,"diagnostics_total":0,"diagnostics_filtered":0
+    }});
+    assert!(parse_value(&value).unwrap().issues.is_empty());
+    for (key, replacement) in [
+        ("complete", json!(false)),
+        ("decision", json!("incomplete")),
+        ("decision", json!("fail")),
+        ("diagnostics_total", json!(1)),
+        ("diagnostics_filtered", json!(1)),
+        ("diagnostics_total", Value::Null),
+    ] {
+        let mut changed = value.clone();
+        changed["runs"][0]["properties"]["qualitygate"][key] = replacement;
+        assert!(parse_value(&changed).is_err(), "{key}");
+    }
+    let mut missing = value.clone();
+    missing["runs"][0]["invocations"] = json!([]);
+    assert!(parse_value(&missing).is_err());
+    value["runs"][0]["properties"]["qualitygate"]["diagnostics_total"] = json!(1);
+    value["runs"][0]["results"] = json!([issue()]);
+    value["runs"][0]["results"][0]["level"] = json!("warning");
+    assert_eq!(parse_value(&value).unwrap().issues.len(), 1);
+    value["runs"][0]["results"][0]["level"] = json!("error");
+    assert!(parse_value(&value).is_err());
+    value["runs"][0]["properties"]["qualitygate"]["decision"] = json!("fail");
+    assert_eq!(parse_value(&value).unwrap().issues.len(), 1);
+    value["runs"][0]["results"][0]["kind"] = json!("pass");
+    value["runs"][0]["results"][0]["level"] = json!("none");
+    assert!(parse_value(&value).is_err());
+}
+
+#[test]
 fn successful_runs_resolve_rule_messages_file_tables_and_uri_bases() {
     let mut issue = issue();
     issue.as_object_mut().unwrap().remove("ruleId");

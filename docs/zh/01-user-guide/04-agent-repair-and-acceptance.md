@@ -46,6 +46,10 @@ qualitygate check --worktree --profile full --task task.yaml --format json
 可观察验收项。命令验收必须证明目标测试实际执行，零测试不能算通过；必需的人工验收需要外部
 签名证据，详见[策略、任务与签名证据](../02-reference/04-policy-task-and-signed-evidence.md)。
 
+任务点名回归用例时，用 `expected_cases` 绑定[报告里的实际身份](../02-reference/03-projects-and-tool-reports.md)。
+任务描述和最低执行数无法单独限定具体用例。要证明该用例能区分旧实现，另设
+`test_effectiveness.required_counterexamples` 检查。允许候选修改测试时，仍需独立核对承诺的业务结果。
+
 交付通过报告应满足 `profile: full`、`scope: delivery` 或 `task`、
 `plan.pending_delivery_checks` 为空、`gate.complete: true` 且 `gate.decision: pass`。
 同时保留警告和已知限制。

@@ -4,7 +4,7 @@ use crate::{paths, snapshot::Snapshot};
 use anyhow::{Result, bail};
 use std::{
     cmp::Ordering,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     path::{Path, PathBuf},
 };
 
@@ -15,6 +15,8 @@ pub(crate) struct Sources<'a> {
     current: Option<Vec<&'a str>>,
     baseline: Option<Vec<&'a str>>,
     renames: Option<BTreeMap<&'a str, &'a str>>,
+    last: Option<(bool, &'a str)>,
+    line_counts: HashMap<(bool, &'a str), usize>,
 }
 
 impl<'a> Sources<'a> {
@@ -26,6 +28,8 @@ impl<'a> Sources<'a> {
             current: None,
             baseline: None,
             renames: None,
+            last: None,
+            line_counts: HashMap::new(),
         }
     }
 
@@ -34,7 +38,7 @@ impl<'a> Sources<'a> {
         self
     }
 
-    pub(crate) fn map(&mut self, file: &str, base: bool) -> Result<String> {
+    pub(crate) fn map(&mut self, file: &str, base: bool) -> Result<&'a str> {
         let files = if base {
             &self.snapshot.base_files
         } else {
@@ -50,10 +54,20 @@ impl<'a> Sources<'a> {
                 .strip_prefix(self.workspace)
                 .or_else(|_| path.strip_prefix(&self.snapshot.root))
                 .unwrap_or(path);
+            // Reuse only a previously validated canonical name on the same side.
+            // Compare the bytes before component normalization. Path equality can
+            // otherwise fold distinct spellings such as repeated separators.
+            if let Some((side, name)) = self.last
+                && side == base
+                && path.to_str() == Some(name)
+            {
+                return Ok(name);
+            }
             paths::from_native(path)?
         };
-        if files.contains_key(&relative) {
-            return Ok(relative);
+        if let Some((name, _)) = files.get_key_value(&relative) {
+            self.last = Some((base, name));
+            return Ok(name);
         }
         if self.exact_cwd.is_some() {
             bail!(
@@ -80,13 +94,53 @@ impl<'a> Sources<'a> {
                 .get(first + 1)
                 .is_none_or(|next| !next.ends_with(&suffix))
         {
-            return Ok((*name).to_owned());
+            return Ok(name);
         }
         bail!("Report path cannot be mapped uniquely to checked sources: {file}")
     }
 
-    /// Call after validating the location against its original baseline source.
-    pub(crate) fn remap_baseline(&mut self, file: String) -> String {
+    /// Validate the original source before applying any baseline rename.
+    pub(crate) fn normalize_location(
+        &mut self,
+        file: &mut Option<String>,
+        line: Option<usize>,
+        end: Option<usize>,
+        base: bool,
+    ) -> Result<()> {
+        let Some(file) = file else { return Ok(()) };
+        let mapped = self.map(file, base)?;
+        if let Some(line) = line {
+            let count = match self.line_counts.entry((base, mapped)) {
+                Entry::Occupied(count) => *count.get(),
+                Entry::Vacant(slot) => {
+                    let files = if base {
+                        &self.snapshot.base_files
+                    } else {
+                        &self.snapshot.files
+                    };
+                    let lines = std::str::from_utf8(&files[mapped].bytes)?
+                        .lines()
+                        .count()
+                        .max(1);
+                    *slot.insert(lines)
+                }
+            };
+            if line == 0 || line > count || end.is_some_and(|end| end < line || end > count) {
+                bail!("Report location is outside the selected source: {file}");
+            }
+        }
+        let name = if base {
+            self.remap_baseline(mapped)
+        } else {
+            mapped
+        };
+        if name != file {
+            name.clone_into(file);
+        }
+        Ok(())
+    }
+
+    fn remap_baseline(&mut self, file: &'a str) -> &'a str {
         let renames = self.renames.get_or_insert_with(|| {
             let mut renames = BTreeMap::new();
             for (path, change) in &self.snapshot.changes {
@@ -99,10 +153,7 @@ impl<'a> Sources<'a> {
             }
             renames
         });
-        renames
-            .get(file.as_str())
-            .map(|path| (*path).to_owned())
-            .unwrap_or(file)
+        renames.get(file).copied().unwrap_or(file)
     }
 }
 

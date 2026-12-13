@@ -42,12 +42,32 @@ pub async fn check_with_expected_base(
     check_with_expected_content(options, expected_base, None).await
 }
 
-/// Check the captured bytes against the caller's optional candidate identity.
+/// Require a previously selected candidate while retaining the check's own
+/// scope, policy selection and final source revalidation.
 pub async fn check_with_expected_content(
     options: CheckOptions,
     expected_base: Option<&str>,
     expected_content_digest: Option<&str>,
 ) -> Result<Report> {
+    Ok(
+        check_persisted(options, expected_base, expected_content_digest)
+            .await?
+            .report,
+    )
+}
+
+/// The unfiltered report and its exact representation written by this run.
+/// Consumers can emit the JSON directly or bind feedback to these same bytes.
+pub struct PersistedCheck {
+    pub report: Report,
+    pub json: String,
+}
+
+pub async fn check_persisted(
+    options: CheckOptions,
+    expected_base: Option<&str>,
+    expected_content_digest: Option<&str>,
+) -> Result<PersistedCheck> {
     Ok(
         check_and_snapshot(options, expected_base, expected_content_digest)
             .await?
@@ -59,7 +79,7 @@ pub(crate) async fn check_and_snapshot(
     mut options: CheckOptions,
     expected_base: Option<&str>,
     expected_content_digest: Option<&str>,
-) -> Result<(Report, Arc<snapshot::Snapshot>)> {
+) -> Result<(PersistedCheck, Arc<snapshot::Snapshot>)> {
     if let Some(expected) = expected_content_digest {
         anyhow::ensure!(
             crate::domain::digest::is_sha256(expected),
@@ -67,17 +87,23 @@ pub(crate) async fn check_and_snapshot(
         );
     }
     let active = policy_active::load(options.root.clone()).await?;
-    let (comparison, _) =
-        check_inputs::prepare(&mut options, active.as_ref().map(|active| &active.active)).await?;
-    let snapshot = Arc::new(
-        snapshot::capture_resolved(
+    // Hashing this executable and reading repository inputs are independent.
+    // Await both before executing any checks, retaining input error precedence.
+    let capture = async {
+        let (comparison, _) =
+            check_inputs::prepare(&mut options, active.as_ref().map(|active| &active.active))
+                .await?;
+        let snapshot = snapshot::capture_resolved(
             &options.root,
             &options.selection,
             &options.snapshot_options,
             comparison,
         )
-        .await?,
-    );
+        .await?;
+        Ok::<_, anyhow::Error>(Arc::new(snapshot))
+    };
+    let (snapshot, evaluator) = tokio::join!(capture, evaluator_digest());
+    let snapshot = snapshot?;
     if expected_base.is_some_and(|expected| expected != snapshot.identity.base) {
         anyhow::bail!(
             "Snapshot base differs from the expected base; select a new comparison explicitly"
@@ -90,9 +116,10 @@ pub(crate) async fn check_and_snapshot(
             snapshot.identity.content_digest
         );
     }
+    let evaluator = evaluator?;
     let mut invalid = Vec::new();
     let (loaded, active) = if let Some(active) = active {
-        if active.active.evaluator_digest() != evaluator_digest().await? {
+        if active.active.evaluator_digest() != evaluator {
             anyhow::bail!("Active policy requires revalidation with this evaluator executable");
         }
         let (snapshot, options) = (Arc::clone(&snapshot), options.clone());
@@ -111,7 +138,7 @@ pub(crate) async fn check_and_snapshot(
         (policy::load(&snapshot, &options, &mut invalid).await?, None)
     };
     // Keep the execution future off the snapshot and CLI dispatch stacks.
-    let report = Box::pin(check_prepared(
+    let checked = Box::pin(run_prepared(
         options,
         Arc::clone(&snapshot),
         loaded,
@@ -121,7 +148,7 @@ pub(crate) async fn check_and_snapshot(
         expected_content_digest.map(Replay::ContentDigest),
     ))
     .await?;
-    Ok((report, snapshot))
+    Ok((checked, snapshot))
 }
 
 pub(crate) async fn evaluator_digest() -> Result<String> {
@@ -143,11 +170,33 @@ pub(crate) async fn check_prepared(
     options: CheckOptions,
     snapshot: Arc<snapshot::Snapshot>,
     loaded: policy::Loaded,
-    mut invalid: Vec<String>,
+    invalid: Vec<String>,
     revalidate_source: bool,
     active: Option<policy_active::Authenticated>,
     replay: Option<Replay<'_>>,
 ) -> Result<Report> {
+    Ok(run_prepared(
+        options,
+        snapshot,
+        loaded,
+        invalid,
+        revalidate_source,
+        active,
+        replay,
+    )
+    .await?
+    .report)
+}
+
+async fn run_prepared(
+    options: CheckOptions,
+    snapshot: Arc<snapshot::Snapshot>,
+    loaded: policy::Loaded,
+    mut invalid: Vec<String>,
+    revalidate_source: bool,
+    active: Option<policy_active::Authenticated>,
+    replay: Option<Replay<'_>>,
+) -> Result<PersistedCheck> {
     let evaluator_digest = evaluator_digest().await?;
     let environment_digest = crate::env::environment_digest()?;
     let policy::Loaded {
@@ -471,6 +520,8 @@ pub(crate) async fn check_prepared(
                     && result.verdict != Some(Verdict::Skipped)
                 {
                     result.complete();
+                } else if result.diagnostics.is_empty() {
+                    result.independent_findings = false;
                 }
             }
             let entry = &catalog.entries[id];
@@ -715,25 +766,24 @@ pub(crate) async fn check_prepared(
     if !plan.agent_obligations.is_empty() {
         report.verification.known_limits.push("Agent obligations require a current agent-contract projection and consuming-host evidence; this code check does not establish instruction delivery or behavioral compliance.".into());
     }
-    if snapshot.delivery() {
-        report.verification.known_limits.push("Delivery findings normally cover changed lines and changed files. Project-mode diagnostics cover their configured producer scope. Unlocated command failures and incomplete evidence remain blocking.".into());
-        if snapshot.scope_evidence.empty_delivery {
-            report
-                .verification
-                .known_limits
-                .push("The selected delivery contains no unexcluded changed files.".into());
-        }
-    }
-    if !snapshot.scope_evidence.excluded_paths.is_empty() {
-        report.verification.known_limits.push(format!("Explicit and default resource exclusions removed {} paths from acquisition, execution inputs and verification; excluded resources are not verified.", snapshot.scope_evidence.excluded_paths.len()));
-    }
-    let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let bytes = serde_json::to_vec_pretty(&report)?;
-        Ok((report, bytes))
+    let project_reports = plan.commands.iter().any(|check| {
+        check
+            .reports
+            .iter()
+            .any(|spec| spec.mode == config::IncrementMode::Project)
+    });
+    report
+        .verification
+        .record_selection(&snapshot.scope_evidence, project_reports);
+    // Serialize once for persistence, unfiltered JSON and feedback identity.
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let json = serde_json::to_string_pretty(&report)?;
+        let path = directory.join("report.json");
+        std::fs::write(&path, json.as_bytes())
+            .with_context(|| format!("Cannot persist check report at {}", path.display()))?;
+        Ok(PersistedCheck { report, json })
     })
-    .await??;
-    tokio::fs::write(directory.join("report.json"), bytes).await?;
-    Ok(report)
+    .await?
 }
 
 pub(crate) fn recheck(

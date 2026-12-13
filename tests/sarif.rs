@@ -117,6 +117,58 @@ impl Fixture {
 }
 
 #[test]
+fn exported_sarif_round_trips_literal_messages_and_rejects_filtered_clean_views() {
+    use qualitygate::{adapters::reports, config::ReportFormat};
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    std::fs::write(root.join("src/a one.rs"), "old\nintroduced\nstable\n").unwrap();
+    let literal = "use {{key}} with {{0}} or }}";
+    fixture.input(&document(vec![finding(literal, vec![location(0, 2, 2)])]));
+    let full = cli(root, &["check", "--format", "sarif"]);
+    let log = report(&full, 1);
+    let run = &log["runs"][0];
+    assert_eq!(run["results"][0]["message"]["text"], literal);
+    assert_eq!(run["properties"]["qualitygate"]["diagnostics_total"], 1);
+    assert_eq!(
+        run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"],
+        json!({"uri":"src/a%20one.rs","uriBaseId":"%SRCROOT%"})
+    );
+    let parsed = reports::parse(ReportFormat::Sarif, &full.stdout).unwrap();
+    assert_eq!(parsed.issues.len(), 1);
+    assert_eq!(parsed.issues[0].message, "use {key} with {0} or }");
+    assert_eq!(parsed.issues[0].file.as_deref(), Some("src/a one.rs"));
+    assert_eq!(parsed.issues[0].line, Some(2));
+    let mut missing = log.clone();
+    missing["runs"][0]["results"] = json!([]);
+    assert!(reports::parse(ReportFormat::Sarif, &serde_json::to_vec(&missing).unwrap()).is_err());
+    let filtered = cli(
+        root,
+        &["check", "--format", "sarif", "--severity", "warning"],
+    );
+    let display = report(&filtered, 1);
+    assert_eq!(display["runs"][0]["results"], json!([]));
+    assert_eq!(
+        display["runs"][0]["properties"]["qualitygate"]["diagnostics_filtered"],
+        1
+    );
+    let error = reports::parse(ReportFormat::Sarif, &filtered.stdout).unwrap_err();
+    assert!(error.to_string().contains("unfiltered"), "{error}");
+    // Older exports have no filter/gate metadata. Their successful invocation
+    // and empty display are indistinguishable from a genuinely clean run.
+    let mut legacy = display;
+    legacy["runs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("properties");
+    let error =
+        reports::parse(ReportFormat::Sarif, &serde_json::to_vec(&legacy).unwrap()).unwrap_err();
+    assert!(
+        error.to_string().contains("reports.sarif-reimport.v1"),
+        "{error}"
+    );
+}
+
+#[test]
 fn delivery_new_diagnostics_reports_a_duplicate_added_beside_retained_history() {
     let fixture = Fixture::new();
     fixture.config("new_diagnostics");

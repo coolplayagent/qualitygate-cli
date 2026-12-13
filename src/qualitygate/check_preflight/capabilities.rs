@@ -22,6 +22,7 @@ pub async fn report() -> Result<Capabilities> {
             ("decision", 1),
             ("feedback", 1),
             ("rule_health", 1),
+            ("feedback_verification", 1),
             ("configuration", 1),
             ("task", 1),
             ("constraint", 1),

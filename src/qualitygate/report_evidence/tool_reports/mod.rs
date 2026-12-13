@@ -64,6 +64,25 @@ pub struct Tests {
     pub executed: usize,
     pub failures: usize,
     pub skipped: usize,
+    /// Cases that passed after one or more reported failed attempts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub flaky: usize,
+    /// Non-running cases, included in the skipped total.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub disabled: usize,
+}
+
+/// Additional failed attempts beyond the final per-case counts. Derived only
+/// from XML. The raw evidence and the check metadata retain this breakdown.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct JunitRetries {
+    pub extra_failures: usize,
+    pub extra_errors: usize,
+    pub attempt_counter_sets: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +103,8 @@ pub struct Data {
     pub issues: Vec<Issue>,
     #[serde(default)]
     pub tests: Option<Tests>,
+    #[serde(skip)]
+    pub junit_retries: Option<JunitRetries>,
     #[serde(default)]
     pub coverage: Vec<CoverageLine>,
     #[serde(default)]
@@ -130,10 +151,16 @@ pub fn parse_with_expected_cases<'a>(
     bytes: &[u8],
     selectors: &'a [ExpectedJUnitCase],
 ) -> Result<(Data, ExpectedCases<'a>)> {
-    let mut expected = ExpectedCases::new(selectors);
     if bytes.len() > crate::snapshot::MAX_FILE_BYTES {
         bail!("Report exceeds size budget");
     }
+    if !selectors.is_empty() {
+        if format != ReportFormat::Junit {
+            bail!("Expected cases require JUnit input");
+        }
+        ExpectedJUnitCase::validate_set(selectors)?;
+    }
+    let mut expected = ExpectedCases::new(selectors);
     let text = std::str::from_utf8(bytes)?;
     if text.trim().is_empty() && format != ReportFormat::Javac {
         bail!("Report is empty");
@@ -183,6 +210,11 @@ pub fn parse_with_expected_cases<'a>(
         .is_some_and(|tests| tests.failures > tests.executed)
     {
         bail!("Test failures exceed the executed test count");
+    }
+    if let Some(tests) = &data.tests
+        && (tests.disabled > tests.skipped || tests.flaky > tests.executed - tests.failures)
+    {
+        bail!("Disabled or flaky cases exceed the corresponding test count");
     }
     let mut budget = 16 * 1024 * 1024;
     if data.coverage_roots.len() > 64 {
