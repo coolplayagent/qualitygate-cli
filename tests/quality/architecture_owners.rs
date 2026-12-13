@@ -229,6 +229,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("feedback_projection", "domain"),
             ("feedback_rendering", "application"),
+            ("feedback_verification", "domain"),
         ],
     ),
     (

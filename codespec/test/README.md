@@ -165,7 +165,22 @@ The Miri workflow lists all pure `feature::module::` prefixes in
 `jobs.miri.env.PURE_DOMAIN_MODULES`; `architecture_business_ownership_inventory_is_unique_and_miri_covers_pure_modules`
 compares this inventory with every module assigned to the pure owner. The five
 shards are `evolution`, `pilot-base`, `pilot-versions`, `feedback` and
-`other-domain`. The `feedback` shard runs all feedback projection tests. Every
-shard records its selected tests, fails if none are selected, and executes the
-same filters. These inventories are uploaded independently from the stable
-checks and ASan evidence.
+`other-domain`. The `feedback` shard runs all feedback projection tests. The host
+compiles `tests/quality/miri_inventory.rs` with rustc. Each job lists the entire
+Miri library test binary once and matches module prefixes from the start of each
+qualified name. Each job uploads discovery (`miri-all-<shard>.txt`), the
+selection (`miri-tests-<shard>.txt`) and bounded stdout for each finished
+process (`miri-run-<shard>-<lane>.log`) independently from stable and ASan.
+A partial log or a plan alone does not prove successful execution.
+
+The `pilot-versions`, `feedback` and `other-domain` jobs alternate sorted test names
+between at most two processes within the same 40-minute budget. The other two
+jobs run in one process each.
+Each process receives a nonempty `--exact` selection and runs one test thread.
+The host checks the individual names, passing outcomes, totals and filtered
+count against the plan. Shell `pipefail` and explicit waits propagate failures
+of both Cargo and the verifier. A changed libtest format requires review. Each
+listing or execution stream is limited to 4 MiB, discovery to 10,000 tests and
+each process to 128 KiB of name arguments. Run `cargo test --locked --test quality miri`
+for the membership, input limit and receipt rejection tests. This native check
+does not replace execution under Miri.

@@ -238,6 +238,86 @@ async fn derived_baseline_preserves_binding_and_isolates_shared_execution_inputs
 }
 
 #[tokio::test]
+async fn revision_pins_expire_between_acquisitions_and_cannot_be_raw_tree_arguments() {
+    let root = repository().await;
+    let root = root.path();
+    let mut original = git::Revisions::new(root);
+    let head = original.resolve("HEAD").await.unwrap();
+    let acquisition = limits::Acquisition::new(&CaptureOptions::default()).unwrap();
+    for invalid in ["HEAD", "--help", "abcd", &"g".repeat(40)] {
+        assert!(
+            git::resolved_tree(root, invalid, &acquisition)
+                .await
+                .is_err()
+        );
+    }
+    assert!(original.resolve("missing").await.is_err());
+    run_git(root, &["commit", "--allow-empty", "-qm", "new head"], None)
+        .await
+        .unwrap();
+    assert_eq!(original.resolve("HEAD").await.unwrap(), head);
+    let current = capture(
+        root,
+        &Selection::Worktree {
+            base: "HEAD".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(current.identity.head, head);
+    assert_eq!(current.identity.base, current.identity.head);
+    assert!(current.commits.is_empty());
+    let changed = capture(
+        root,
+        &Selection::Diff {
+            base: head,
+            head: "HEAD".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed.commits.len(), 1);
+    assert!(changed.commits[0].1.contains("new head"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn capture_and_preflights_preserve_whitespace_at_the_repository_boundary() {
+    let parent = tempfile::tempdir().unwrap();
+    let mut directory = parent.path().join("project");
+    std::fs::rename(repository().await.path(), &directory).unwrap();
+    let expected = resolve_commit(&directory, "HEAD").await.unwrap();
+    let selection = Selection::Worktree {
+        base: "HEAD".into(),
+    };
+    for suffix in [" ", "\t", "\r", "\n", "\u{2002}"] {
+        let selected = parent.path().join(format!("project{suffix}"));
+        std::fs::rename(&directory, &selected).unwrap();
+        directory = selected;
+        let snapshot = capture(&directory, &selection).await.unwrap();
+        assert_eq!(snapshot.root, directory.canonicalize().unwrap());
+        assert_eq!(snapshot.identity.head, expected);
+        assert_eq!(snapshot.files["file.txt"].bytes, b"old\n");
+        assert_eq!(preflight::inspect(&directory).await.unwrap().head, expected);
+        let reads = selected_preflight::inspect(
+            &directory,
+            &selection,
+            &CaptureOptions::default(),
+            &[],
+            Some("HEAD"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reads.len(), 3);
+        assert!(
+            reads
+                .iter()
+                .all(|row| row.reference == expected && row.total_bytes == 4)
+        );
+    }
+}
+
+#[tokio::test]
 async fn staged_snapshot_uses_index_bytes_and_worktree_includes_untracked_files() {
     let root = repository().await;
     std::fs::write(root.path().join("file.txt"), "staged\n").unwrap();

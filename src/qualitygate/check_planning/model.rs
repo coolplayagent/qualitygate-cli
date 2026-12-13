@@ -392,6 +392,12 @@ pub struct ReportSpec {
         deserialize_with = "explicit_expected_cases"
     )]
     pub expected_cases: Vec<ExpectedJUnitCase>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "explicit_flaky_limit"
+    )]
+    pub maximum_flaky_tests: Option<usize>,
     #[serde(default)]
     pub minimum_coverage: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,6 +406,12 @@ pub struct ReportSpec {
     pub coverage_paths: Vec<String>,
     #[serde(default = "yes")]
     pub require_branch_coverage: bool,
+}
+
+fn explicit_flaky_limit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<usize>, D::Error> {
+    usize::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -429,11 +441,13 @@ pub enum ReportFormat {
 pub enum IncrementMode {
     #[default]
     Full,
+    /// Keep all diagnostics emitted for the selected inputs, including
+    /// unchanged callers. Explicit path feedback remains local.
+    Project,
     ChangedLines,
     NewDiagnostics,
     Ratchet,
     AffectedScope,
-    Project,
 }
 
 impl IncrementMode {

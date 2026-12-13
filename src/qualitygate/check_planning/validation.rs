@@ -208,7 +208,7 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             if let Some(baseline) = &report.baseline {
                 crate::paths::relative(Path::new(baseline))?;
             }
-            if !report.expected_cases.is_empty() {
+            if !report.expected_cases.is_empty() || report.maximum_flaky_tests.is_some() {
                 validate_expected_cases(report, check)?;
             }
             if report.minimum_tests == Some(0) {
@@ -339,32 +339,36 @@ fn validate_expected_cases(report: &ReportSpec, check: &CommandCheck) -> Result<
         || report.mode != IncrementMode::Full
         || check.test_effectiveness.is_some()
     {
-        bail!("expected_cases requires an ordinary full JUnit report");
+        bail!("expected_cases and maximum_flaky_tests require an ordinary full JUnit report");
     }
-    if report.expected_cases.len() > 256 {
-        bail!("expected_cases exceeds 256 selectors per report");
-    }
-    let mut identities = BTreeSet::new();
-    for case in &report.expected_cases {
-        if [&case.classname, &case.name].iter().any(|field| {
-            field.is_empty()
-                || field.trim() != field.as_str()
-                || field.len() > 1024
-                || field.chars().any(char::is_control)
-        }) {
-            bail!(
-                "expected_cases needs nonempty exact classname and name strings of at most 1024 bytes without control characters or surrounding whitespace"
-            );
+    ExpectedJUnitCase::validate_set(&report.expected_cases)
+}
+
+impl ExpectedJUnitCase {
+    /// Validate the same bounded identity set for policy and direct adapter callers.
+    pub fn validate_set(cases: &[Self]) -> Result<()> {
+        use crate::domain::test_effectiveness::valid_case_field;
+
+        if cases.len() > 256 {
+            bail!("expected_cases exceeds 256 selectors per report");
         }
-        if !identities.insert((&case.classname, &case.name)) {
-            bail!(
-                "Duplicate expected_cases selector: {}#{}",
-                case.classname,
-                case.name
-            );
+        let mut identities = BTreeSet::new();
+        for case in cases {
+            if !valid_case_field(&case.classname) || !valid_case_field(&case.name) {
+                bail!(
+                    "expected_cases needs nonempty exact classname and name strings of at most 1024 bytes without control characters or surrounding whitespace"
+                );
+            }
+            if !identities.insert((&case.classname, &case.name)) {
+                bail!(
+                    "Duplicate expected_cases selector: {}#{}",
+                    case.classname,
+                    case.name
+                );
+            }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<()> {

@@ -20,7 +20,8 @@ pub fn parse(bytes: &[u8], snapshot: &Snapshot, workspace: &Path) -> Result<Vec<
         bail!("Unexpected JUnit root");
     }
     let mut cases = Vec::new();
-    for node in root.descendants().filter(|n| n.has_tag_name("testcase")) {
+    use super::junit_validation::{Status, visit};
+    visit(root, |node, status| {
         if cases.len() >= 50_000 {
             bail!("Test report exceeds 50000 cases");
         }
@@ -43,17 +44,24 @@ pub fn parse(bytes: &[u8], snapshot: &Snapshot, workspace: &Path) -> Result<Vec<
             .attribute("name")
             .filter(|name| !name.trim().is_empty())
             .context("JUnit testcase needs a name")?;
-        let statuses = super::junit_validation::outcomes(node)?;
-        let outcome = match statuses.first().map(|n| n.tag_name().name()) {
-            Some("failure") => TestOutcome::Failure {
-                types: statuses
-                    .iter()
+        if node
+            .children()
+            .any(|c| c.has_tag_name("rerunFailure") || c.has_tag_name("rerunError"))
+        {
+            bail!("Paired JUnit evidence requires a single attempt per case");
+        }
+        let outcome = match status {
+            Status::Failed => TestOutcome::Failure {
+                types: node
+                    .children()
+                    .filter(|n| n.has_tag_name("failure"))
                     .map(|n| n.attribute("type").unwrap_or("").into())
                     .collect(),
             },
-            Some("error") => TestOutcome::Error,
-            Some("skipped") => TestOutcome::Skipped,
-            _ => TestOutcome::Passed,
+            Status::Error => TestOutcome::Error,
+            Status::Skipped | Status::Disabled => TestOutcome::Skipped,
+            Status::Passed => TestOutcome::Passed,
+            Status::Flaky => bail!("Paired JUnit evidence requires a single attempt per case"),
         };
         cases.push(TestCase {
             file,
@@ -61,8 +69,8 @@ pub fn parse(bytes: &[u8], snapshot: &Snapshot, workspace: &Path) -> Result<Vec<
             name: name.into(),
             outcome,
         });
-    }
-    super::junit_validation::validate(root)?;
+        Ok(())
+    })?;
     Ok(cases)
 }
 
@@ -97,6 +105,52 @@ mod tests {
             commits: vec![],
         }
     }
+    #[test]
+    fn paired_evidence_maps_native_paths_and_refuses_merged_attempts() {
+        let input = snapshot();
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let native = workspace.join("tests").join("a.rs");
+        let document = |file: &Path, attr: &str, body: &str| {
+            let path = file
+                .to_str()
+                .unwrap()
+                .replace('&', "&amp;")
+                .replace('\'', "&apos;");
+            format!(
+                "<testsuite><testcase file='{path}' name='order' {attr}>{body}</testcase></testsuite>"
+            )
+        };
+        for (attributes, body, expected) in [
+            ("", "", TestOutcome::Passed),
+            (
+                "status='notrun' result='suppressed'",
+                "",
+                TestOutcome::Skipped,
+            ),
+            ("", "<skipped/>", TestOutcome::Skipped),
+            ("", "<error/>", TestOutcome::Error),
+        ] {
+            let xml = document(&native, attributes, body);
+            let cases = parse(xml.as_bytes(), &input, &workspace).unwrap();
+            assert_eq!(cases[0].file, "tests/a.rs");
+            assert_eq!(cases[0].outcome, expected);
+        }
+        for retry in [
+            "<flakyFailure/>",
+            "<flakyError/>",
+            "<failure/><rerunFailure/>",
+            "<error/><rerunError/>",
+        ] {
+            let xml = document(&native, "", retry);
+            let error = parse(xml.as_bytes(), &input, &workspace).unwrap_err();
+            assert!(error.to_string().contains("single attempt"), "{error}");
+        }
+        let outside = document(&temp.path().join("tests/a.rs"), "", "");
+        let error = parse(outside.as_bytes(), &input, &workspace).unwrap_err();
+        assert!(error.to_string().contains("outside"));
+    }
+
     #[test]
     fn junit_case_evidence_requires_metadata_without_imposing_it_on_ordinary_junit() {
         let input = snapshot();

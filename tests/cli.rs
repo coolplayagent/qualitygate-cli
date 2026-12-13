@@ -144,6 +144,51 @@ fn init_check_repair_and_staged_bytes_form_a_real_cli_loop() {
 }
 
 #[test]
+fn unfiltered_json_is_the_saved_report_while_display_filters_leave_the_original_intact() {
+    let repo = fixture();
+    let root = repo.path();
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrules: {line-ending: {}}\n",
+    )
+    .unwrap();
+    for (content, code) in [("订单\n", 0), ("订单\r\n", 1)] {
+        std::fs::write(root.join("hello.txt"), content).unwrap();
+        let run = cli(root, &["check", "--worktree", "--format", "json"]);
+        let full = report(&run, code);
+        let bytes = std::fs::read(full["context"]["report_path"].as_str().unwrap()).unwrap();
+        assert_eq!(run.stdout.strip_suffix(b"\n").unwrap(), bytes);
+        assert!(
+            full["evaluator_digest"]
+                .as_str()
+                .unwrap()
+                .starts_with("sha256:")
+        );
+    }
+    let filtered = cli(
+        root,
+        &[
+            "check",
+            "--worktree",
+            "--format",
+            "json",
+            "--severity",
+            "warning",
+        ],
+    );
+    let view = report(&filtered, 1);
+    let original: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(view["context"]["report_path"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(view["gate"], original["gate"]);
+    assert_eq!(view["checks"][0]["diagnostics"], serde_json::json!([]));
+    assert_eq!(view["summary"]["diagnostics_filtered"], 1);
+    assert_eq!(original["summary"]["diagnostics_filtered"], 0);
+    assert_eq!(original["checks"][0]["diagnostics"][0]["file"], "hello.txt");
+}
+
+#[test]
 fn missing_configuration_and_invalid_selection_return_incomplete() {
     let root = fixture();
     report(&cli(root.path(), &["check", "--format", "json"]), 2);

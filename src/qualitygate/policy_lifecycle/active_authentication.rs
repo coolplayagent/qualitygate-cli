@@ -126,11 +126,6 @@ fn prepare_inner(
     validate_inputs: bool,
 ) -> Result<crate::policy_lifecycle::policy_loading::Loaded> {
     let (config, catalog) = active.frozen.resolve(&active.config)?;
-    if validate_inputs {
-        let protected =
-            snapshot_inputs::resolved(&config, &catalog, &options.config, options.task.as_deref());
-        super::policy_loading::validate_capture(&config, snapshot, &protected)?;
-    }
     if options
         .policy_ref
         .as_ref()
@@ -146,16 +141,19 @@ fn prepare_inner(
     let task_bytes = options
         .task
         .as_ref()
-        .map(|path| {
-            let asset = active.version.files.get(path).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Task must be retained in the active policy's verification_assets: {path}"
-                )
-            })?;
-            store.blob(&asset.digest)
-        })
+        .map(|path| active.retained_task(path)?.read(&options.root))
         .transpose()?;
     let task = task_bytes.as_deref().map(config::parse_task).transpose()?;
+    let protected_paths = snapshot_inputs::resolved_with_task(
+        &config,
+        &catalog,
+        &active.version.config_path,
+        options.task.as_deref(),
+        task.as_ref(),
+    );
+    if validate_inputs {
+        super::policy_loading::validate_capture(&config, snapshot, &protected_paths)?;
+    }
     let mut changes = Vec::new();
     for (path, asset) in &active.version.files {
         if !validate_inputs || path == &active.version.config_path {
@@ -192,12 +190,7 @@ fn prepare_inner(
         architecture,
         constraint_bindings: config::constraint_inventory::bindings(&config, &catalog)?,
         agent_bindings: config::agent_contract::bindings(&config, &catalog)?,
-        protected_paths: snapshot_inputs::resolved(
-            &config,
-            &catalog,
-            &active.version.config_path,
-            options.task.as_deref(),
-        ),
+        protected_paths,
         evidence,
         catalog,
         plan: config::Plan::build(&config, task.as_ref(), &options.profile)?,

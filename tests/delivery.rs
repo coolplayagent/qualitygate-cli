@@ -77,6 +77,61 @@ fn full_gate_exports_exact_context_and_untracked_bytes_with_executable_modes() {
 }
 
 #[test]
+fn missing_and_file_export_destinations_explain_the_gap_without_writing() {
+    let root = setup();
+    let output = tempfile::tempdir().unwrap();
+    let missing = output.path().join("new-output");
+    let file = output.path().join("pre-existing");
+    std::fs::write(&file, b"keep").unwrap();
+    for path in [&missing, &file] {
+        let value = export(root.path(), path, 2, &[]);
+        let message = value["gate"]["blockers"][0].as_str().unwrap();
+        assert!(message.contains("Delivery destination"), "{message}");
+        assert!(message.contains("directory"), "{message}");
+        assert!(
+            message.contains(path.file_name().unwrap().to_str().unwrap()),
+            "{message}"
+        );
+        assert!(value["delivery"].is_null());
+    }
+    assert!(!missing.exists());
+    assert_eq!(std::fs::read(file).unwrap(), b"keep");
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn trailing_space_selects_the_requested_repository_for_check_and_zip() {
+    let parent = tempfile::tempdir().unwrap();
+    let neighbor = parent.path().join("orders");
+    let selected = parent.path().join("orders ");
+    std::fs::rename(setup().path(), &neighbor).unwrap();
+    std::fs::rename(setup().path(), &selected).unwrap();
+    git(&selected, &["commit", "--allow-empty", "-qm", "distinct"]);
+    let expected = snapshot::resolve_commit(&selected, "HEAD").await.unwrap();
+    assert_ne!(
+        expected,
+        snapshot::resolve_commit(&neighbor, "HEAD").await.unwrap()
+    );
+    std::fs::write(neighbor.join("hello.txt"), "neighbor\n").unwrap();
+    std::fs::write(selected.join("hello.txt"), "bad\r\n").unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let rejected = export(&selected, output.path(), 1, &["--worktree"]);
+    assert_eq!(rejected["report"]["snapshot"]["head"], expected);
+    assert_eq!(
+        rejected["report"]["checks"][0]["diagnostics"][0]["file"],
+        "hello.txt"
+    );
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+    std::fs::write(selected.join("hello.txt"), "selected\n").unwrap();
+    let accepted = export(&selected, output.path(), 0, &["--worktree"]);
+    let archive = &accepted["delivery"];
+    assert_eq!(archive["snapshot"]["head"], expected);
+    let files = contents(Path::new(archive["artifact"]["path"].as_str().unwrap()));
+    assert_eq!(files["hello.txt"].bytes, b"selected\n");
+}
+
+#[test]
 fn failed_incomplete_quick_and_filtered_checks_cannot_export_delivery() {
     let root = setup();
     let output = tempfile::tempdir().unwrap();

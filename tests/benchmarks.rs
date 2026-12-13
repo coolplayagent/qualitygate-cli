@@ -1,6 +1,70 @@
 use qualitygate::domain::{CheckResult, Decision, Severity, evaluate};
 
 #[test]
+fn independent_plan_checks_large_inventories_in_input_order() {
+    use qualitygate::domain::ExecutionStatus;
+    let required: Vec<_> = (0..10_000).map(|index| format!("check-{index}")).collect();
+    let mut results: Vec<_> = required
+        .iter()
+        .rev()
+        .map(|id| {
+            let mut result = CheckResult::pending(id, false, Severity::Error);
+            result.complete();
+            result
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    assert_eq!(evaluate(&results, &required, &[]).decision, Decision::Pass);
+    for result in results.iter_mut().step_by(2) {
+        result.block(ExecutionStatus::TimedOut, "budget exhausted");
+    }
+    let gate = evaluate(&results, &required, &[]);
+    assert_eq!(gate.decision, Decision::Incomplete);
+    assert_eq!(gate.blockers.len(), 5_000);
+    assert_eq!(gate.blockers[0], "Required check incomplete: check-9999");
+    assert_eq!(gate.blockers[4_999], "Required check incomplete: check-1");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn wide_junit_matches_only_requested_cases_and_preserves_policy_order() {
+    use qualitygate::{
+        adapters::reports,
+        config::{ExpectedJUnitCase, ReportFormat},
+    };
+    use std::fmt::Write;
+    let mut xml = String::from("<testsuites tests='20000'>");
+    for index in 0..20_000 {
+        write!(
+            xml,
+            "<testsuite><testcase classname='Suite' name='test-{index}'/></testsuite>"
+        )
+        .unwrap();
+    }
+    xml.push_str("</testsuites>");
+    let selectors: Vec<_> = (0..256)
+        .rev()
+        .map(|n| ExpectedJUnitCase {
+            classname: "Suite".into(),
+            name: format!("test-{}", n * 77),
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let (data, expected) =
+        reports::parse_with_expected_cases(ReportFormat::Junit, xml.as_bytes(), &selectors)
+            .unwrap();
+    assert_eq!(data.tests.unwrap().executed, 20_000);
+    let (records, gap) = expected.evidence("tests.xml");
+    assert!(gap.is_none());
+    assert_eq!(records.as_array().unwrap().len(), selectors.len());
+    for (record, selector) in records.as_array().unwrap().iter().zip(&selectors) {
+        assert_eq!(record["name"], selector.name);
+        assert_eq!(record["outcome"], "passed");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
 fn gate_handles_ten_thousand_independent_results_deterministically() {
     let mut results = Vec::new();
     for index in 0..10_000 {

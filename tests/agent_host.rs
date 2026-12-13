@@ -292,3 +292,36 @@ fn generic_json_replacement_uses_the_same_current_contract_and_delivery_checks()
         "pub fn repaired() {}\n"
     );
 }
+
+#[test]
+fn ambiguous_or_stale_agent_output_cannot_mutate_the_target_or_authorize_a_delivery() {
+    let root = setup("policy_integrity");
+    std::fs::write(root.path().join("hello.txt"), "initial\n").unwrap();
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    let path = root.path().join("src/lib.rs");
+    let original = b"pub fn original() {}\r\n";
+    std::fs::write(&path, original).unwrap();
+    for mode in ["duplicate", "incomplete-event", "invalid-utf8", "new-turn"] {
+        let output = tempfile::tempdir().unwrap();
+        let (ledger, index) = run(root.path(), output.path(), mode, "1", None, true, 2);
+        assert_eq!(
+            ledger["termination"], "execution_incomplete",
+            "{mode}: {ledger}"
+        );
+        assert_eq!(ledger["complete"], false);
+        assert!(ledger["delivery"].is_null());
+        assert!(ledger["attempts"][0]["replacement"].is_null());
+        assert!(ledger["attempts"][0]["recheck"].is_null());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let stdout = &ledger["attempts"][0]["agent"]["stdout"];
+        let retained = std::fs::read(
+            index
+                .parent()
+                .unwrap()
+                .join(stdout["path"].as_str().unwrap()),
+        )
+        .unwrap();
+        assert!(!retained.is_empty());
+        assert_eq!(stdout["digest"], qualitygate::snapshot::digest(&retained));
+    }
+}

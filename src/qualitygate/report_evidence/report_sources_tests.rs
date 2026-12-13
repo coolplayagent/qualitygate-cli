@@ -123,6 +123,40 @@ fn java_paths_resolve_exactly_from_the_command_directory() {
 }
 
 #[test]
+fn repeated_locations_validate_each_range_against_its_original_snapshot() {
+    let mut snapshot = snapshot(&["src/model.rs", "now.rs"], &["src/model.rs", "old.rs"]);
+    snapshot.base_files.get_mut("src/model.rs").unwrap().bytes = b"a\nb\n".to_vec();
+    snapshot.base_files.get_mut("old.rs").unwrap().bytes = b"old\nsecond\n".to_vec();
+    snapshot
+        .changes
+        .insert("now.rs".into(), change("renamed", Some("old.rs")));
+    let mut sources = Sources::new(&snapshot, Path::new("/checked"));
+    let mut check = |name: &str, start, end, base| {
+        let mut file = Some(name.to_owned());
+        sources.normalize_location(&mut file, Some(start), end, base)?;
+        Ok::<_, anyhow::Error>(file.unwrap())
+    };
+    assert_eq!(check("model.rs", 1, None, false).unwrap(), "src/model.rs");
+    for name in [
+        "src/model.rs",
+        "/checked/src/model.rs",
+        "file:///repo/src/model.rs",
+    ] {
+        assert_eq!(check(name, 1, Some(1), false).unwrap(), "src/model.rs");
+        assert!(check(name, 1, Some(2), false).is_err());
+        assert_eq!(check(name, 2, None, true).unwrap(), "src/model.rs");
+        assert!(check(name, 2, Some(1), true).is_err());
+        assert!(check(name, 2, None, false).is_err());
+    }
+    assert_eq!(check("old.rs", 2, None, true).unwrap(), "now.rs");
+    assert!(check("old.rs", 1, None, false).is_err());
+    assert!(check("now.rs", 1, None, true).is_err());
+    assert!(check("now.rs", 2, None, false).is_err());
+    assert!(check("../now.rs", 1, None, false).is_err());
+    assert!(check("src/../now.rs", 1, None, false).is_err());
+}
+
+#[test]
 fn indexed_suffix_results_match_exhaustive_resolution_across_path_shapes() {
     let mut names: Vec<_> = (0..200)
         .map(|i| format!("module/{i}/item-{}.rs", i % 19))
@@ -165,7 +199,7 @@ fn change(kind: &str, old: Option<&str>) -> Change {
 fn baseline_rename_mapping_preserves_nonrename_sources_and_unicode_paths() {
     let empty = snapshot(&[], &[]);
     assert_eq!(
-        Sources::new(&empty, Path::new("/checked")).remap_baseline("stable.rs".into()),
+        Sources::new(&empty, Path::new("/checked")).remap_baseline("stable.rs"),
         "stable.rs"
     );
     let mut snapshot = snapshot(&["new/子.rs", "copy.rs"], &["old/子.rs", "stable.rs"]);
@@ -188,7 +222,7 @@ fn baseline_rename_mapping_preserves_nonrename_sources_and_unicode_paths() {
         assert_eq!(original, "old/子.rs");
         assert_eq!(sources.remap_baseline(original), "new/子.rs");
         for name in ["stable.rs", "OLD/子.rs", "missing.rs"] {
-            assert_eq!(sources.remap_baseline(name.into()), name);
+            assert_eq!(sources.remap_baseline(name), name);
         }
     }
 }
@@ -205,8 +239,8 @@ fn baseline_rename_index_keeps_first_target_without_following_chains() {
     .into();
     let mut sources = Sources::new(&snapshot, Path::new("/checked"));
     for _ in 0..2 {
-        assert_eq!(sources.remap_baseline("old.rs".into()), "a.rs");
-        assert_eq!(sources.remap_baseline("a.rs".into()), "b.rs");
-        assert_eq!(sources.remap_baseline("b.rs".into()), "b.rs");
+        assert_eq!(sources.remap_baseline("old.rs"), "a.rs");
+        assert_eq!(sources.remap_baseline("a.rs"), "b.rs");
+        assert_eq!(sources.remap_baseline("b.rs"), "b.rs");
     }
 }

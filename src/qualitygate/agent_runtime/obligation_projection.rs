@@ -4,8 +4,8 @@ use crate::application::policy;
 use crate::application::policy_active;
 use crate::check_inputs;
 use crate::{config, domain::agent_contract::*, snapshot};
-use anyhow::{Result, ensure};
-use std::collections::BTreeMap;
+use anyhow::{Context, Result, ensure};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -78,6 +78,76 @@ pub async fn project(mut options: CheckOptions, role: String) -> Result<Projecti
     Ok(projection)
 }
 
+fn acceptance_item(
+    id: &str,
+    description: &str,
+    check: &config::CommandCheck,
+) -> Result<serde_json::Value> {
+    let mut item = serde_json::json!({
+        "id": id, "description": description, "check_id": check.id,
+        "kind": check.kind, "required": check.required, "severity": check.severity.unwrap_or_default(),
+        "cwd": check.cwd, "argv": check.argv, "evidence_file": check.evidence_file,
+        "expected_exit_code": check.expected_exit_code, "depends_on": check.depends_on,
+        "findings_exit_codes": check.findings_exit_codes
+    });
+    // Preserve the existing JUnit key while charging each declaration once.
+    let (junit, other): (Vec<_>, Vec<_>) = check
+        .reports
+        .iter()
+        .partition(|r| r.format == config::ReportFormat::Junit);
+    // Keep named-only targets compatible with existing readers. Plain JUnit
+    // reports without an explicit target stay out of the acceptance inventory.
+    let targets: Vec<_> = junit
+        .into_iter()
+        .filter_map(|report| {
+            if report.expected_cases.is_empty()
+                && report.minimum_tests.is_none()
+                && report.maximum_flaky_tests.is_none()
+                && !report.from_stdout
+                && check.test_effectiveness.is_none()
+            {
+                return None;
+            }
+            let mut target = serde_json::json!({"path": report.path});
+            if !report.expected_cases.is_empty() {
+                target["expected_cases"] = serde_json::json!(report.expected_cases);
+            }
+            if report.from_stdout {
+                target["from_stdout"] = true.into();
+            }
+            if let Some(minimum) = report.minimum_tests {
+                target["minimum_tests"] = minimum.into();
+            }
+            if let Some(maximum) = report.maximum_flaky_tests {
+                target["maximum_flaky_tests"] = maximum.into();
+            }
+            Some(target)
+        })
+        .collect();
+    if !targets.is_empty() {
+        item["junit_targets"] = serde_json::Value::Array(targets);
+    }
+    if !other.is_empty() {
+        item["report_targets"] = serde_json::to_value(other)?;
+    }
+    let inputs: BTreeMap<_, _> = check
+        .tools
+        .iter()
+        .filter(|tool| !tool.inputs.is_empty())
+        .map(|tool| (&tool.id, &tool.inputs))
+        .collect();
+    if !inputs.is_empty() {
+        item["tool_inputs"] = serde_json::to_value(inputs)?;
+    }
+    if !check.required_env.is_empty() {
+        item["required_env"] = serde_json::to_value(&check.required_env)?;
+    }
+    if let Some(paired) = &check.test_effectiveness {
+        item["test_effectiveness"] = serde_json::to_value(paired)?;
+    }
+    Ok(item)
+}
+
 fn build(
     snapshot: &snapshot::Snapshot,
     loaded: policy::Loaded,
@@ -103,6 +173,14 @@ fn build(
         }
     }
     let task = loaded.plan.task_id;
+    let available = std::cell::LazyCell::new(|| {
+        loaded
+            .plan
+            .order
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>()
+    });
     let mut obligations = Vec::new();
     for obligation in loaded.plan.agent_obligations {
         if !obligation.scope.applies(&role, task.as_deref()) {
@@ -119,7 +197,7 @@ fn build(
                         vec!["Obligation or evidence definition changed since adoption".into()],
                     )
                 } else if let Enforcement::Checks { checks } = &obligation.enforcement
-                    && checks.iter().any(|id| !loaded.plan.order.contains(id))
+                    && checks.iter().any(|id| !available.contains(id.as_str()))
                 {
                     (
                         Status::UnavailableCheck,
@@ -175,32 +253,30 @@ fn build(
         serde_json::to_string(&specs)?
     );
     if !loaded.plan.acceptance.is_empty() {
-        let checks: BTreeMap<_, _> = loaded.plan.commands.iter().map(|c| (&c.id, c)).collect();
-        let acceptance: Vec<_> = loaded
-            .plan
-            .acceptance
-            .iter()
-            .map(|(id, check_id)| {
-                let check = checks[check_id];
-                let mut item = serde_json::json!({
-                    "id": id, "description": loaded.plan.acceptance_descriptions[id],
-                    "check_id": check_id, "kind": check.kind, "required": check.required,
-                    "cwd": check.cwd, "argv": check.argv, "evidence_file": check.evidence_file,
-                    "expected_exit_code": check.expected_exit_code, "depends_on": check.depends_on
-                });
-                let named_reports: Vec<_> = check.reports.iter()
-                    .filter(|report| !report.expected_cases.is_empty())
-                    .map(|report| serde_json::json!({"path": report.path, "expected_cases": report.expected_cases}))
-                    .collect();
-                if !named_reports.is_empty() {
-                    item["junit_targets"] = serde_json::Value::Array(named_reports);
-                }
-                item
-            })
-            .collect();
-        prompt.push_str("\nTask acceptance for the selected full plan (JSON data):\n");
-        prompt.push_str(&serde_json::to_string(&acceptance)?);
-        prompt.push('\n');
+        // Link by check ID, never by position. Task text and argv are data even
+        // when a task description resembles additional operating instructions.
+        let checks: HashMap<_, _> = loaded.plan.commands.iter().map(|c| (&c.id, c)).collect();
+        prompt.push_str("\nTask acceptance for the selected full plan (JSON data):\n[");
+        for (index, (id, check_id)) in loaded.plan.acceptance.iter().enumerate() {
+            let check = checks
+                .get(check_id)
+                .context("Task check missing from full plan")?;
+            let description = loaded
+                .plan
+                .acceptance_descriptions
+                .get(id)
+                .context("Task acceptance description missing from full plan")?;
+            let item = acceptance_item(id, description, check)?;
+            if index > 0 {
+                prompt.push(',');
+            }
+            prompt.push_str(&serde_json::to_string(&item)?);
+            ensure!(
+                prompt.len() <= 512 * 1024,
+                "Agent prompt exceeds 512 KiB with task acceptance"
+            );
+        }
+        prompt.push_str("]\n");
     }
     ensure!(
         prompt.len() <= 512 * 1024,

@@ -304,6 +304,9 @@
         "properties": {
           "reason": {
             "const": "eligible"
+          },
+          "selection_mode": {
+            "const": "delivery"
           }
         }
       },
@@ -319,6 +322,40 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "required": ["delivery_eligibility"],
+        "properties": {
+          "delivery_eligibility": {
+            "properties": {"eligible": {"const": true}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "execution": {"properties": {"complete": {"const": true}}},
+          "gate": {
+            "properties": {
+              "outcome": {"const": "pass"},
+              "pending_check_count": {"const": 0}
+            }
+          },
+          "payload": {
+            "required": ["profile", "scope"],
+            "properties": {
+              "profile": {"const": "full"},
+              "scope": {"enum": ["delivery", "task"]},
+              "gate": {
+                "properties": {
+                  "decision": {"const": "pass"},
+                  "complete": {"const": true}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

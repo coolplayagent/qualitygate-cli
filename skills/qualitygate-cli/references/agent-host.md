@@ -64,12 +64,29 @@ the configured agent command records a handoff; otherwise the first event is
 resume. Every later attempt is a new process with a fresh repair projection.
 Internal context compression within an arbitrary command is not intercepted.
 
-Default feedback is compact; `--feedback-mode full` includes the full report.
-`--replacement-file src/<existing-file>` accepts a plain JSON object containing
-exactly `path` and complete UTF-8 `content`, or the existing agent-message event
-format. The host confines replacement to that existing regular non-symlink file,
-rejects concurrently changed input, then performs the same full verification.
-The content limit is 1 MiB. The combined input prompt is at most 1 MiB.
+Default feedback is compact. `--feedback-mode full` includes the full report.
+Keep the saved report named in `full_report`, including its recorded byte count
+and digest. A compact prompt uses the report's embedded locator. To [verify a
+saved preview](agent-feedback.md#verify-an-archived-pair), supply the matching
+archived bytes explicitly. Check the actual `selection.mode` for delivery,
+the task-to-check mappings, execution order, required flags, totals and gate.
+
+For `--replacement-file src/<existing-file>`, check the host advertises
+`agent.host.strict-replacement.v1` for the rules below. Send one UTF-8 JSON object with
+exactly one `path` and one complete `content`. With JSON Lines, every nonblank
+line must be an event object with a type. The last `item.completed` whose
+`item.type` is `agent_message` must carry this object as JSON in `item.text`.
+`turn.started` resets the message and requires `turn.completed`. Failed turns,
+duplicate proposal fields, positional arrays and mixed or truncated records
+prevent application. Preserve the existing file and review the original log
+on failure. The host rechecks the fixed, regular, non-symlink file's bytes
+before replacing it and runs the same full verification. Replacement content
+and the combined input prompt each have a 1 MiB limit.
+
+The ledger's `usage_status` distinguishes `reported`, `not_reported`,
+`not_completed`, `invalid` and `event_too_large`. A completion event over
+64 KiB remains in the captured stdout without a ledger preview. Missing usage
+does not establish zero cost.
 
 The host allows 1..3 attempts and 1..1800 seconds per invocation, stops after
 two attempts without a strictly reduced diagnostic set, and retains edits and
@@ -90,7 +107,7 @@ The lower-level `check --export-delivery <external-directory> --format json`
 returns `{schema_version: 1, kind: delivery_check, report, delivery}`. Failing or
 incomplete checks have no delivery object; quick/path-filtered checks cannot
 export. This check alone does not establish Agent behavior compliance. The
-destination is confined outside the canonical repository root, including when
+destination must be an existing directory outside the canonical repository root, including when
 the root or destination uses equivalent path spellings or Windows prefixes.
 The ZIP contains all unexcluded captured context, including untracked files, and is
 bounded by snapshot acquisition limits, 2 GiB output and 120-second export/hash

@@ -256,8 +256,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: rustup show
-      - name: Live ESLint JSON ratchet and repair acceptance
-        run: cargo test --locked --test eslint_ratchet -- --ignored --nocapture
+      - name: Live Node test evidence and ESLint JSON ratchet acceptance
+        run: cargo test --locked --test node_junit_live --test eslint_ratchet -- --ignored --nocapture
       - name: Provision typed ESLint
         run: |
           npm install --prefix "$RUNNER_TEMP/typed-eslint" --no-audit --no-fund --ignore-scripts eslint@10.10.0 typescript-eslint@8.73.0 typescript@6.0.3
@@ -353,8 +353,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check coverage==7.10.7 pytest==8.4.2
       - run: rustup show
-      - name: Live JaCoCo, coverage.py and LLVM coverage acceptance
-        run: cargo test --locked --test coverage_live --test coverage_llvm_live -- --ignored --nocapture
+      - name: Live pytest task, JaCoCo, coverage.py and LLVM coverage acceptance
+        run: cargo test --locked --test junit_live --test coverage_live --test coverage_llvm_live -- --ignored --nocapture
 
   miri:
     env:
@@ -384,6 +384,7 @@ jobs:
         policy_lifecycle::rollback_contracts::
         policy_lifecycle::source_review::
         repair_feedback::feedback_projection::
+        repair_feedback::feedback_verification::
         report_evidence::coverage::
         report_evidence::decision_envelope::
         report_evidence::ratchet::
@@ -422,41 +423,43 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component miri
       - run: cargo +nightly miri setup
       - name: Miri pure-domain gate
+        shell: bash
         env:
+          SHARD: ${{ matrix.shard }}
           MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-symbolic-alignment-check -Zmiri-deterministic-concurrency
         run: |
-          case "${{ matrix.shard }}" in
-            evolution)
-              filters=(policy_lifecycle::evolution::)
-              ;;
-            pilot-base)
-              filters=(pilot_acceptance::pilot_contracts::tests:: --skip pilot_acceptance::pilot_contracts::tests::v)
-              ;;
-            pilot-versions)
-              filters=(pilot_acceptance::pilot_contracts::tests::v)
-              ;;
-            feedback)
-              filters=(repair_feedback::feedback_projection::)
-              ;;
-            other-domain)
-              mapfile -t filters < <(printf '%s' "$PURE_DOMAIN_MODULES")
-              filters+=(--skip policy_lifecycle::evolution:: --skip pilot_acceptance::pilot_contracts::tests:: --skip repair_feedback::feedback_projection::)
-              ;;
-            *)
-              echo "Unknown Miri shard" >&2
-              exit 1
-              ;;
-          esac
-          inventory="$RUNNER_TEMP/miri-tests-${{ matrix.shard }}.txt"
-          cargo +nightly miri test --locked --lib --all-features -- "${filters[@]}" --list | tee "$inventory"
-          grep -Eq ': test$' "$inventory"
-          cargo +nightly miri test --locked --lib --all-features -- "${filters[@]}"
+          set -euo pipefail
+          checker="$RUNNER_TEMP/miri-inventory"
+          rustc +nightly --edition=2024 -D warnings tests/quality/miri_inventory.rs -o "$checker"
+          miri=(cargo +nightly miri test --locked --lib --all-features --)
+          lanes=$("${miri[@]}" --list | "$checker" plan "$SHARD")
+          [[ "$lanes" == 1 || "$lanes" == 2 ]]
+          cat "$RUNNER_TEMP/miri-tests-$SHARD.txt"
+          run_miri_lane() {
+            local lane=$1
+            local -a names
+            mapfile -t names < "$RUNNER_TEMP/miri-$SHARD-$lane.args" || return 1
+            (( ${#names[@]} > 0 )) || return 1
+            "${miri[@]}" --exact "${names[@]}" --test-threads=1 --color=never --format=pretty |
+              "$checker" verify "$SHARD" "$lane"
+          }
+          pids=()
+          for ((lane=0; lane<lanes; ++lane)); do
+            run_miri_lane "$lane" &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          exit "$status"
       - name: Upload Miri test inventory
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: miri-tests-${{ matrix.shard }}
-          path: ${{ runner.temp }}/miri-tests-${{ matrix.shard }}.txt
+          path: |
+            ${{ runner.temp }}/miri-all-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/miri-tests-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/miri-run-${{ matrix.shard }}-*.log
           if-no-files-found: error
 
   address-sanitizer:

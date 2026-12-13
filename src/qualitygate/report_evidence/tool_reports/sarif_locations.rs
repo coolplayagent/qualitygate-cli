@@ -41,6 +41,13 @@ struct ResolvedUri {
     relative: bool,
 }
 
+fn source_root() -> Result<ResolvedUri> {
+    Ok(ResolvedUri {
+        url: Url::parse(RELATIVE_ROOT)?,
+        relative: true,
+    })
+}
+
 fn index(value: &Value, key: &str) -> Result<Option<usize>> {
     match value.get(key) {
         None => Ok(None),
@@ -114,12 +121,19 @@ fn resolve(
                 let base = object(bases)?
                     .get(id)
                     .context("SARIF URI base ID is unresolved")?;
-                resolve(run, base, depth + 1, budget)?
-            } else {
-                ResolvedUri {
-                    url: Url::parse(RELATIVE_ROOT)?,
-                    relative: true,
+                // By convention an explicitly declared, description-only
+                // %SRCROOT% refers to the checked source tree. Other base
+                // names still require a concrete, resolvable location.
+                if id == "%SRCROOT%"
+                    && object(base)?.len() == 1
+                    && base["description"]["text"].is_string()
+                {
+                    source_root()?
+                } else {
+                    resolve(run, base, depth + 1, budget)?
                 }
+            } else {
+                source_root()?
             };
             let url = base.url.join(uri)?;
             if url.as_str().len() > 16 * 1024 {

@@ -8,6 +8,9 @@ const DECISION: &str =
     include_str!("../../../skills/qualitygate-cli/references/schemas/decision.schema.json");
 const FEEDBACK: &str =
     include_str!("../../../skills/qualitygate-cli/references/schemas/feedback.schema.json");
+const FEEDBACK_VERIFICATION: &str = include_str!(
+    "../../../skills/qualitygate-cli/references/schemas/feedback-verification.schema.json"
+);
 
 static DECISION_VALIDATOR: LazyLock<Result<jsonschema::Validator, String>> =
     LazyLock::new(|| compile(DECISION));
@@ -33,6 +36,12 @@ pub fn feedback_document() -> Result<Value> {
         .as_ref()
         .map_err(|error| anyhow!("Bundled feedback schema is invalid: {error}"))?;
     Ok(serde_json::from_str(FEEDBACK)?)
+}
+
+pub fn feedback_verification_document() -> Result<Value> {
+    let document = serde_json::from_str(FEEDBACK_VERIFICATION)?;
+    jsonschema::draft202012::new(&document)?;
+    Ok(document)
 }
 
 pub fn validate_decision(value: &Value) -> Result<()> {

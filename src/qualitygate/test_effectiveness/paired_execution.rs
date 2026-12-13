@@ -1,4 +1,4 @@
-//! Two bounded executions with explicit counterexample evidence per changed file.
+//! Two bounded executions with counterexamples per changed file and requested case.
 
 use crate::{
     config::CommandCheck,
@@ -9,12 +9,27 @@ use crate::{
     snapshot::{self, Snapshot},
 };
 use anyhow::{Context, Result, bail};
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+struct Selection {
+    files: BTreeSet<String>,
+    allowed: Vec<String>,
+    required: Vec<decision::RequiredCounterexample>,
+}
+
+struct Observation {
+    cases: Vec<TestCase>,
+    tools: Option<Value>,
+    executable_digest: Option<String>,
+    exit_code: Option<i32>,
+}
 
 pub(crate) async fn execute(
     check: &CommandCheck,
@@ -60,7 +75,7 @@ async fn run(
         .context("Missing test effectiveness configuration")?;
     let (input, selectors, protected) =
         (Arc::clone(snapshot), spec.clone(), protected_paths.to_vec());
-    let (prepared, selection_evidence) = tokio::task::spawn_blocking(move || {
+    let (prepared, selection_evidence, selectors) = tokio::task::spawn_blocking(move || {
         let prepared = snapshot::test_overlay::prepare(
             &input,
             &selectors.source_paths,
@@ -70,18 +85,25 @@ async fn run(
             max_bytes,
             max_file_bytes,
         )?;
-        let evidence = json!({
+        let mut evidence = json!({
             "source_changed":prepared.source_changed, "selected_test_files":prepared.tests,
             "overlay":prepared.overlay, "current_snapshot":input.identity,
             "baseline_snapshot":prepared.baseline.identity,
         });
-        Ok::<_, anyhow::Error>((prepared, evidence))
+        if !selectors.required_counterexamples.is_empty() {
+            evidence["required_counterexamples"] =
+                serde_json::to_value(&selectors.required_counterexamples)?;
+        }
+        Ok::<_, anyhow::Error>((prepared, evidence, selectors))
     })
     .await??;
     result
         .metadata
         .insert("test_effectiveness".into(), selection_evidence);
     if !prepared.source_changed {
+        if !selectors.required_counterexamples.is_empty() {
+            bail!("Required counterexamples need a production change in the selected source scope");
+        }
         result.skip("No production files changed in the declared source scope");
         return Ok(());
     }
@@ -92,8 +114,22 @@ async fn run(
             "Production changes have no added or content-modified independent test file",
             "missing-tests",
         );
-        result.complete();
+        if selectors.required_counterexamples.is_empty() {
+            result.complete();
+        } else {
+            result.block_with_findings("No changed tests can provide the required counterexamples");
+        }
         return Ok(());
+    }
+    if let Some(target) = selectors
+        .required_counterexamples
+        .iter()
+        .find(|target| !prepared.tests.contains(&target.file))
+    {
+        bail!(
+            "Required counterexample needs an added or content-modified test file: {}",
+            target.file
+        );
     }
     if snapshot.files.contains_key(&check.reports[0].path)
         || prepared.baseline.files.contains_key(&check.reports[0].path)
@@ -105,26 +141,30 @@ async fn run(
     let current_inputs =
         snapshot::InputGuard::for_snapshot(workspace.path(), Arc::clone(snapshot)).await?;
     let deadline = Instant::now() + Duration::from_secs(check.timeout_seconds);
-    let current = Arc::new(
-        crate::application::commands::execute_until(
-            check,
-            workspace.path(),
-            artifacts,
-            snapshot,
-            &current_inputs,
-            Some(deadline),
+    let current = crate::application::commands::execute_until(
+        check,
+        workspace.path(),
+        artifacts,
+        snapshot,
+        &current_inputs,
+        Some(deadline),
+    )
+    .await;
+    let current = retain(result, "current", current).await?;
+    let selected = Selection {
+        files: prepared.tests,
+        allowed: selectors.assertion_failure_types,
+        required: selectors.required_counterexamples,
+    };
+    let (passes, current, selected) = tokio::task::spawn_blocking(move || {
+        let passes = decision::current_passes_with_required(
+            &current.cases,
+            &selected.files,
+            &selected.allowed,
+            &selected.required,
         )
-        .await,
-    );
-    retain(result, "current", &current).await?;
-    let (observed, selected, allowed) = (
-        Arc::clone(&current),
-        prepared.tests.clone(),
-        spec.assertion_failure_types.clone(),
-    );
-    let passes = tokio::task::spawn_blocking(move || {
-        decision::current_passes(&cases(&observed)?, &selected, &allowed)
-            .map_err(anyhow::Error::msg)
+        .map_err(anyhow::Error::msg)?;
+        Ok::<_, anyhow::Error>((passes, current, selected))
     })
     .await??;
     if !passes {
@@ -137,7 +177,7 @@ async fn run(
         result.complete();
         return Ok(());
     }
-    if current.execution.exit_code != Some(0) {
+    if current.exit_code != Some(0) {
         bail!("Current tests did not exit successfully");
     }
     // Release the current materialization before acquiring another full workspace.
@@ -152,87 +192,129 @@ async fn run(
         snapshot::digest(check.id.as_bytes()).trim_start_matches("sha256:")
     ));
     tokio::fs::create_dir(&base_artifacts).await?;
-    let previous = Arc::new(
-        crate::application::commands::execute_until(
-            check,
-            workspace.path(),
-            &base_artifacts,
-            &baseline,
-            &base_inputs,
-            Some(deadline),
-        )
-        .await,
-    );
-    retain(result, "baseline", &previous).await?;
-    let (selected, allowed, exits) = (
-        prepared.tests,
-        spec.assertion_failure_types.clone(),
-        check.findings_exit_codes.clone(),
-    );
-    let (proof, proof_evidence) = tokio::task::spawn_blocking(move || {
-        let current_cases = cases(&current)?;
-        let baseline_cases = cases(&previous)?;
+    let previous = crate::application::commands::execute_until(
+        check,
+        workspace.path(),
+        &base_artifacts,
+        &baseline,
+        &base_inputs,
+        Some(deadline),
+    )
+    .await;
+    let previous = retain(result, "baseline", previous).await?;
+    let exits = check.findings_exit_codes.clone();
+    let mut budget = crate::adapters::diagnostic_budget::ReportBudget::default();
+    if let Err(error) = budget.charge_batch(result) {
+        budget.mark_incomplete(result);
+        return Err(error);
+    }
+    let details = CheckResult::pending(&result.id, result.required, result.severity);
+    let mut details = tokio::task::spawn_blocking(move || {
         crate::application::tool_evidence::comparable(
             current
-                .metadata
-                .get("tools")
+                .tools
+                .as_ref()
                 .context("Missing current tool evidence")?,
-            &serde_json::from_value::<Vec<crate::application::tool_evidence::ToolEvidence>>(
-                previous
-                    .metadata
-                    .get("tools")
-                    .context("Missing baseline tool evidence")?
-                    .clone(),
+            &Vec::<crate::application::tool_evidence::ToolEvidence>::deserialize(
+                previous.tools.context("Missing baseline tool evidence")?,
             )?,
         )?;
-        if current
-            .metadata
-            .get("command_executable")
-            .and_then(|v| v.get("digest"))
-            != previous
-                .metadata
-                .get("command_executable")
-                .and_then(|v| v.get("digest"))
+        if current.executable_digest.is_none()
+            || current.executable_digest != previous.executable_digest
         {
-            bail!("Current and baseline command executable identities differ");
+            bail!("Current and baseline command executable identities are missing or differ");
         }
-        let proof = decision::compare(&current_cases, &baseline_cases, &selected, &allowed)
-            .map_err(anyhow::Error::msg)?;
-        if baseline_cases
+        let proof = decision::compare_with_required(
+            &current.cases,
+            &previous.cases,
+            &selected.files,
+            &selected.allowed,
+            &selected.required,
+        )
+        .map_err(anyhow::Error::msg)?;
+        if previous
+            .cases
             .iter()
             .any(|case| matches!(case.outcome, decision::TestOutcome::Failure { .. }))
-            && !previous
-                .execution
-                .exit_code
-                .is_some_and(|code| exits.contains(&code))
+            && !previous.exit_code.is_some_and(|code| exits.contains(&code))
         {
             bail!("Baseline assertion failures contradict its successful exit code");
         }
-        let evidence = serde_json::to_value(&proof)?;
-        Ok::<_, anyhow::Error>((proof, evidence))
+        proof_details(details, proof, budget)
     })
     .await??;
-    result
-        .metadata
-        .insert("test_effectiveness_files".into(), proof_evidence);
-    for file in &proof {
-        if file.counterexamples == 0 {
-            violation(
-                result,
-                Some(&file.file),
-                "Changed test file has no assertion counterexample on the old code",
-                "missing-counterexample",
-            );
-        }
+    result.metadata.append(&mut details.metadata);
+    result.diagnostics.append(&mut details.diagnostics);
+    if let Some(error) = details.execution.reason {
+        bail!("{error}");
     }
-    result.matched_entities = proof.iter().map(|file| file.executed).sum();
+    result.matched_entities = details.matched_entities;
     result.complete();
     Ok(())
 }
 
-async fn retain(result: &mut CheckResult, side: &str, execution: &Arc<CheckResult>) -> Result<()> {
-    let observed = Arc::clone(execution);
-    let evidence = tokio::task::spawn_blocking(move || json!({"execution":observed.execution, "metadata":observed.metadata, "diagnostics":observed.diagnostics, "matched_entities":observed.matched_entities})).await?;
+fn proof_details(
+    mut result: CheckResult,
+    proof: decision::Comparison,
+    mut budget: crate::adapters::diagnostic_budget::ReportBudget,
+) -> Result<CheckResult> {
+    result.metadata.insert(
+        "test_effectiveness_files".into(),
+        serde_json::to_value(&proof.files)?,
+    );
+    if !proof.cases.is_empty() {
+        result.metadata.insert(
+            "required_counterexamples".into(),
+            serde_json::to_value(&proof.cases)?,
+        );
+    }
+    let proof_id = result.id.clone();
+    let mut record = |finding| {
+        if let Err(error) = budget.push(&mut result, finding) {
+            budget.mark_incomplete(&mut result);
+            result.block(ExecutionStatus::Blocked, error.to_string());
+            return false;
+        }
+        true
+    };
+    for file in proof.files.iter().filter(|file| file.counterexamples == 0) {
+        if !record(file_violation(
+            &proof_id,
+            Some(&file.file),
+            "Changed test file has no assertion counterexample on the old code",
+            "missing-counterexample",
+        )) {
+            return Ok(result);
+        }
+    }
+    for case in proof.cases.iter().filter(|proof| !proof.counterexample) {
+        let target = &case.target;
+        let key = snapshot::digest(&serde_json::to_vec(target)?);
+        if !record(crate::report_evidence::report::diagnostic(
+            &proof_id,
+            Some(&target.file),
+            None,
+            format!(
+                "Required case {}#{} also passed on the old code",
+                target.classname, target.name
+            ),
+            json!({"assertion":"missing-required-counterexample","case":case}),
+            "Check the old behavior and assert the intended effect in this specific case",
+            &format!("required-counterexample:{key}"),
+        )) {
+            return Ok(result);
+        }
+    }
+    result.matched_entities = proof.files.iter().map(|file| file.executed).sum();
+    result.complete();
+    Ok(result)
+}
+
+async fn retain(
+    result: &mut CheckResult,
+    side: &str,
+    execution: CheckResult,
+) -> Result<Observation> {
     result
         .execution
         .artifacts
@@ -248,11 +330,31 @@ async fn retain(result: &mut CheckResult, side: &str, execution: &Arc<CheckResul
         .duration_ms
         .unwrap_or(0)
         .checked_add(execution.execution.duration_ms.unwrap_or(0));
+    let (observed, evidence, diagnostics) = tokio::task::spawn_blocking(move || {
+        let observed = cases(&execution).map(|cases| Observation {
+            cases,
+            tools: execution.metadata.get("tools").cloned(),
+            executable_digest: execution
+                .metadata
+                .get("command_executable")
+                .and_then(|tool| tool.get("digest")?.as_str())
+                .map(str::to_owned),
+            exit_code: execution.execution.exit_code,
+        });
+        let mut evidence = json!({
+            "execution":execution.execution, "diagnostics":execution.diagnostics,
+            "matched_entities":execution.matched_entities
+        });
+        // Move the full case inventory into the retained report even on a gap.
+        evidence["metadata"] = Value::Object(execution.metadata.into_iter().collect());
+        (observed, evidence, execution.diagnostics)
+    })
+    .await?;
     result
         .metadata
         .insert(format!("{side}_test_execution"), evidence);
-    result.diagnostics.extend(execution.diagnostics.clone());
-    Ok(())
+    result.diagnostics.extend(diagnostics);
+    observed
 }
 
 fn cases(result: &CheckResult) -> Result<Vec<TestCase>> {
@@ -266,20 +368,30 @@ fn cases(result: &CheckResult) -> Result<Vec<TestCase>> {
                 .unwrap_or("execution did not complete")
         );
     }
-    Ok(serde_json::from_value(
+    Ok(Vec::<TestCase>::deserialize(
         result
             .metadata
             .get("test_cases")
-            .context("Missing test case evidence")?
-            .clone(),
+            .context("Missing test case evidence")?,
     )?)
 }
 
 fn violation(result: &mut CheckResult, file: Option<&str>, message: &str, kind: &str) {
-    result.diagnostics.push(crate::report_evidence::report::diagnostic(
-        &result.id, file, None, message.into(), json!({"assertion":kind}),
-        "Add or repair a test that passes on the current code and asserts the changed behavior on the old code", &format!("{kind}:{}", file.unwrap_or("")),
-    ));
+    result
+        .diagnostics
+        .push(file_violation(&result.id, file, message, kind));
+}
+
+fn file_violation(id: &str, file: Option<&str>, message: &str, kind: &str) -> Diagnostic {
+    crate::report_evidence::report::diagnostic(
+        id,
+        file,
+        None,
+        message.into(),
+        json!({"assertion":kind}),
+        "Add or repair a test that passes on the current code and asserts the changed behavior on the old code",
+        &format!("{kind}:{}", file.unwrap_or("")),
+    )
 }
 
 #[cfg(test)]

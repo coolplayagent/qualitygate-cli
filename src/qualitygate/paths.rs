@@ -67,6 +67,35 @@ pub fn confined(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(result)
 }
 
+/// Read only an explicitly selected, ordinary evidence file. Check the opened
+/// handle as well as the path, then apply the limit to the bytes actually read.
+pub fn read_evidence(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
+        bail!(
+            "External evidence must be a regular non-symlink file: {}",
+            display(path)
+        );
+    }
+    if metadata.len() > limit as u64 {
+        bail!("External evidence exceeds its byte budget of {limit} bytes");
+    }
+    let file = std::fs::File::open(path)?;
+    let handle = file.metadata()?;
+    if !handle.is_file() || handle.len() != metadata.len() {
+        bail!("External evidence changed size or file type while opening");
+    }
+    let mut bytes = Vec::with_capacity((handle.len() as usize).min(1024 * 1024));
+    file.take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit || bytes.len() as u64 != handle.len() {
+        bail!("External evidence exceeds its byte budget or differs from its declared size");
+    }
+    Ok(bytes)
+}
+
 /// Allocates a unique durable evidence directory outside the checked inputs.
 pub fn run_directory(base: Option<&Path>) -> Result<PathBuf> {
     let base = base

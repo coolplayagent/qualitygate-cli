@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:qualitygate:feedback-verification:1",
+  "title": "QualityGate matched feedback and report receipt v1",
+  "description": "A successful offline match retains the recorded gate. A failed match uses the ordinary incomplete error object.",
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "optionalDigest": {"anyOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]}
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "kind", "matched", "gate", "run_id", "profile", "scope", "selection_mode",
+    "report_digest_pinned", "report_digest", "report_bytes", "feedback_digest", "feedback_bytes",
+    "snapshot_content_digest", "snapshot_verification_digest", "config_digest", "rules_digest",
+    "task_contract_digest", "decision_protocol", "severity", "truncated"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "feedback_verification"},
+    "matched": {"const": true},
+    "gate": {
+      "type": "object",
+      "required": ["decision", "complete"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": {"enum": ["pass", "fail", "incomplete"]},
+        "complete": {"type": "boolean"}
+      },
+      "oneOf": [
+        {"properties": {"complete": {"const": true}, "decision": {"enum": ["pass", "fail"]}}},
+        {"properties": {"complete": {"const": false}, "decision": {"const": "incomplete"}}}
+      ]
+    },
+    "run_id": {"type": "string", "minLength": 1, "maxLength": 256},
+    "profile": {"enum": ["full", "quick"]},
+    "scope": {"enum": ["delivery", "repository", "task", "path"]},
+    "selection_mode": {"enum": ["delivery", "repository"]},
+    "report_digest_pinned": {"type": "boolean"},
+    "report_digest": {"$ref": "#/$defs/digest"},
+    "report_bytes": {"type": "integer", "minimum": 1, "maximum": 33554432},
+    "feedback_digest": {"$ref": "#/$defs/digest"},
+    "feedback_bytes": {"type": "integer", "minimum": 1, "maximum": 262144},
+    "snapshot_content_digest": {"$ref": "#/$defs/digest"},
+    "snapshot_verification_digest": {"$ref": "#/$defs/optionalDigest"},
+    "config_digest": {"$ref": "#/$defs/digest"},
+    "rules_digest": {"$ref": "#/$defs/digest"},
+    "task_contract_digest": {"$ref": "#/$defs/optionalDigest"},
+    "decision_protocol": {"enum": [null, "1.1.0", "1.2.0"]},
+    "severity": {"enum": [null, "error", "warning", "info"]},
+    "truncated": {"type": "boolean"}
+  },
+  "oneOf": [
+    {"properties": {"scope": {"const": "task"}, "task_contract_digest": {"$ref": "#/$defs/digest"}}},
+    {"properties": {"scope": {"const": "path"}}},
+    {"properties": {"scope": {"const": "delivery"}, "selection_mode": {"const": "delivery"}, "task_contract_digest": {"type": "null"}}},
+    {"properties": {"scope": {"const": "repository"}, "selection_mode": {"const": "repository"}, "task_contract_digest": {"type": "null"}}}
+  ]
+}

@@ -38,6 +38,46 @@ Issue #100 由 `tests/rule_management.rs` 中的
 验证类型感知 ESLint 的 TypeScript 和 JavaScript 检查及 ShellCheck 的 Bash 旧语法检查。
 `tests/python_deprecation.rs` 以 Pyright 验证 Python PEP 702 用法。
 
+## 任务证据与交付
+
+[验收条款](../../../codespec/requirements/agent-acceptance-evolution.md#8-任务证据与交付判据)
+把独立检查与同一选定快照上的观测结果对应起来。
+
+| 条款 | 可复验证据 |
+| --- | --- |
+| HAR-01、JUNIT-EVIDENCE-02 | `tests/execution/junit_counts.rs::named_junit_cases_bind_task_delivery_to_exact_report_identities` 覆盖同数替换、重复、跳过、禁用、判定和 ZIP 导出。 |
+| HAR-02 | `tests/rule_management.rs::import_boundary_cli_distinguishes_declared_forbidden_and_uncovered_imports` 比较同一确定错误叠加可选或必需缺口的结果。`unverified_producer_diagnostics_cannot_become_blocking_findings` 覆盖非法状态转换。 |
+| HAR-03 | `tests/decision_envelope.rs::delivery_eligibility_is_opt_in_and_matches_the_exporter` 对照检查、反馈和导出。`feedback_eligibility_rejects_rebound_scope_and_pending_conflicts` 在重算 ID 后检查不一致声明。 |
+| HAR-04 | `tests/feedback.rs::minimum_feedback_budget_shows_the_single_repair_and_its_source` 和 `feedback_envelopes_keep_repair_pointers_under_partial_budget_pressure` 验证预算和原件指针。`unused_bytes_keep_incomplete_reasons_acceptance_and_deferred_replays` 和 `named_junit_cases_bind_task_delivery_to_exact_report_identities` 验证 4096 字节下可恢复的上下文。`bounded_feedback_removes_only_the_rows_needed_and_never_splits_argv` 验证计数进位及完整命令。 `delivery_replay_is_reinstated_only_when_escaped_bytes_fit` 覆盖中文和转义字符。`bounded_feedback_discloses_the_first_omission_and_keeps_the_timeout_visible` 核对单字节超限、已验证形态与执行缺口优先级。 |
+| HAR-05 | `tests/quality.rs::authored_inventory_keeps_new_and_indexed_files_but_excludes_ignored_receipts` 覆盖跟踪、新增、忽略与物化输入。 |
+| HAR-06、JUNIT-EVIDENCE-02 | `tests/execution/junit_counts.rs::junit_flaky_budget_counts_cases_per_report_and_requires_coherent_attempts`、`tests/execution/report_counts.rs` 与 `tests/test_effectiveness.rs::execution_gaps_and_non_assertion_failures_never_establish_effectiveness` 验证重试、溢出及不可比较的执行。 |
+| HAR-07 | `projection_maps_task_items_to_their_own_commands_without_executing_them` 和 `tests/quality/skill_package.rs::skill_capability_examples_match_runtime_validation` 验证任务投影和随包示例。 |
+| HAR-08 | `report_evidence::sarif_output::tests`、`sarif_distinguishes_incomplete_checks_and_report_level_gaps_after_filtering` 和 `tests/rule_management.rs` 核对 URI、指纹、展示过滤和执行错误。 |
+| HAR-09 | `tests/benchmarks.rs::independent_plan_checks_large_inventories_in_input_order` 与 `wide_junit_matches_only_requested_cases_and_preserves_policy_order` 覆盖一万个独立必需项、两万个套件与 256 个目标。 |
+| HAR-10 | `report_evidence::test_counts::tests::every_cargo_suite_must_be_consistent_and_complete` 和 `tests/execution/report_counts.rs::cargo_stdout_must_support_a_successful_process_exit` 检查摘要矛盾、截断、计数溢出、原始日志、零执行及失败套件退出码为零。 |
+| HAR-11 | `tests/cli.rs::unfiltered_json_is_the_saved_report_while_display_filters_leave_the_original_intact`、`feedback_rejects_inconsistent_sources_invalid_artifacts_and_rebound_counts`、`sealed_identity_keeps_the_original_empty_id_wire_format`、`tests/feedback.rs`、`junit_empty_failure_messages_keep_the_case_identity_or_assertion_text` 与 `tests/delivery.rs::missing_and_file_export_destinations_explain_the_gap_without_writing` 核对原件字节、预览完整性、空断言消息和目标路径错误。 |
+| HAR-12 | `normalized_diagnostics_share_one_limit_and_keep_the_bounded_prefix` 与 `report_batches_account_for_existing_rows_separators_and_cutoffs` 验证跨报告的计数与字节上限、原件保留、未完成计数及最终复验预算。 |
+| HAR-13 | `tests/junit_live.rs` 在真实工具 CI 作业中用 pytest 执行 Skill 示例。`tests/sarif.rs::exported_sarif_round_trips_literal_messages_and_rejects_filtered_clean_views` 和 `qualitygate_reimport_requires_the_original_gate_and_entire_finding_inventory` 验证位置与消息保真、记录数、阻塞结果及结论，拒绝过滤或缺证的旧版视图。 |
+| HAR-14 | `pytest_module_launches_require_counts_without_guessing_script_arguments` 覆盖解释器选项边界。`tests/junit_live.rs::module_and_console_pytest_require_evidence_even_with_a_successful_exit` 对照无配置报告、全部跳过和有效通过。`cargo_stdout_must_support_a_successful_process_exit` 保留不同来源计数。`missing_case_keeps_other_findings_only_when_the_producer_exit_is_valid` 对照已声明和异常退出时证据的有效性。 |
+| HAR-15 | `capture_and_preflights_preserve_whitespace_at_the_repository_boundary` 覆盖三种读取入口。`revision_pins_expire_between_acquisitions_and_cannot_be_raw_tree_arguments` 覆盖引用移动和非空历史。`tests/delivery.rs::trailing_space_selects_the_requested_repository_for_check_and_zip` 对照两个相邻仓库并打开实际 ZIP 验证。 |
+| HAR-16 | `visible_counts_are_separate_and_controls_cannot_create_another_result_row` 和 `junit_flaky_budget_counts_cases_per_report_and_requires_coherent_attempts` 验证两种人读输出、JSON 原文及是否设限时的重试计数。 |
+| HAR-17 | `examples/guardrail_cli_benchmark.rs` 内的 `benchmark_populations_and_nearest_rank_are_fixed` 与 `samples_with_different_inputs_or_missing_evidence_are_rejected` 核验夹具、分位数和原件。[端到端对照](01-development-and-quality-gates.md) 逐次核对命令的实际证据。 |
+| HAR-18 | `junit_retry_headers_reconcile_cases_and_attempts_per_suite`、`junit_rejects_partial_or_mixed_attempt_headers_and_forged_retry_metadata` 和 `tests/execution/junit_counts.rs` 核对计数、门槛和保留的 XML。Maven 作业通过 `tests/maven.rs::surefire_retries_keep_case_counts_distinct_from_attempt_counters` 运行 Surefire 3.5.4。 |
+| HAR-19 | `tests/delivery_scope.rs` 内的 `content_pinned_delivery_recheck_refuses_changed_bytes_while_default_follows_worktree`、`pinned_feedback_and_envelopes_refuse_stale_inputs_before_producers_run` 和 `expected_content_digest_requires_the_canonical_sha256_spelling` 核对候选绑定、工具未启动和格式。 |
+| HAR-20 | `cargo_subcommands_stop_before_another_commands_arguments`、`test_tasks_require_counts_without_interpreting_script_values_or_exclusions` 验证命令边界。`tests/execution/report_counts.rs::cargo_alias_requires_execution_while_program_arguments_stay_opaque` 和 `tests/node_junit_live.rs::node_and_package_tests_require_real_case_evidence` 分别使用 Cargo 和 Node 24 实跑。 |
+| HAR-21 | `required_cases_cannot_borrow_another_assertion_from_the_same_file`、`required_counterexamples_are_optional_bounded_and_within_test_paths`、`required_counterexamples_need_an_active_change_before_either_execution` 和 `per_file_and_per_case_diagnostics_share_one_output_budget` 校验判定、配置、选择与预算。`tests/test_effectiveness.rs::an_unrelated_counterexample_cannot_qualify_the_required_case_for_delivery` 核对任务及策略证据、反馈与交付。`skill_capability_examples_match_runtime_validation` 验证配对示例。 |
+| HAR-22 | `skill_operations_match_the_executable_and_policy_requirements` 核对 Skill、运行时与严格策略解析。`tests/junit_live.rs::skill_task_rejects_missing_skipped_and_failed_orders_with_real_pytest` 使用真实任务、Unix 缺工具环境、经核验的 ZIP 和三次请求后的 SQLite 独立读取。同名弱断言通过时，独立观察必须发现多余记录。 |
+| HAR-23 | `repair_feedback::feedback_verification::tests` 核查计划、汇总与可重算阻断项。`offline_receipt_reproduces_raw_and_enveloped_feedback_without_a_repository` 覆盖过滤及两个协议。`tests/feedback.rs` 核对归档搬迁、原退出码、替换、预算、任务和路径范围。`feedback_task_identity_ready_flag_and_retained_commands_must_match_the_source` 与 `tests/decision_envelope.rs` 复验重新封装后的矛盾和公开 Schema。 |
+| HAR-24 | `tests/command_applicability.rs::task_tool_inputs_are_protected_before_selection_and_shared_by_doctor_and_check` 核对 PDF 字面路径、相似文件、暂存区和工作区摘要、快速调度、显式排除。`active_policy_requires_live_trust_and_rollback_authorizes_exact_current_state` 与 `preparation_rejects_changed_parent_unauthorized_evaluator_and_resource_budget` 核对归档任务及策略对照。 |
+| HAR-25 | `tests/agent_host.rs::ambiguous_or_stale_agent_output_cannot_mutate_the_target_or_authorize_a_delivery` 核对原始文件与留存输出。`rejected_and_stale_replacement_messages_leave_the_original_file_untouched` 和 `usage_preview_keeps_the_latest_completed_turn_separate_from_failed_and_large_events` 覆盖嵌套消息、显式轮次和用量预算。`delivery_requires_current_receipt_policy_scope_snapshot_and_recomputed_complete_checks` 拒绝计划、汇总或门禁矛盾。 |
+| HAR-26 | `report_gate::tests::project_diagnostics::project_mode_keeps_unchanged_callers_and_checks_all_locations_before_filtering` 和 `project_mode_requires_diagnostics_in_both_policy_and_actual_input` 覆盖路径、来源和混合报告。`affected_membership_preserves_finding_order_and_duplicate_occurrences` 检查索引优化。`tests/clippy_ratchet.rs::skill_project_policy_rejects_a_deprecated_use_in_an_unchanged_consumer` 用真实 Clippy 核对随包策略、原始诊断、对照组、修复与 ZIP。 `repeated_locations_validate_each_range_against_its_original_snapshot` 验证重复位置、非法区间、绝对与相对路径和重命名前后的行数。 |
+| HAR-27 | `report_gate::tests::embedded_separators_cannot_shift_baseline_credit_across_fields` 检查兼容指纹和换行位置。`tests/report_sources.rs::different_symbol_and_message_boundaries_cannot_borrow_a_pass_from_the_base` 核对基线与当前原件、字段、阻止导出和相同记录的对照。 |
+| HAR-28 | `projection_maps_task_items_to_their_own_commands_without_executing_them` 区分多报告模式、阈值、输入路径与变量名。`tests/agent_contracts.rs::task_evidence_uses_the_selected_snapshot_without_injecting_values_or_running_probes` 核对暂存区和工作区的不同契约、提示摘要和未注入内容。 |
+| HAR-29 | `tests/quality/miri_inventory.rs` 核验分组互斥且完整、输入有界并拒绝执行清单同数替换。`architecture_business_ownership_inventory_is_unique_and_miri_covers_pure_modules` 校验模块归属。用各 Miri 任务的日志核对上传的计划。 |
+| HAR-30 | `tests/feedback.rs::offline_replay_rejects_rebound_verification_claims_even_with_a_matching_digest` 对实际报告做六种改动并同步更新预览和摘要。`delivery_requires_current_receipt_policy_scope_snapshot_and_recomputed_complete_checks` 验证宿主拒绝缺失或虚构的声明。 |
+| HAR-31 | `offline_replay_binds_the_actual_delivery_and_both_exclusion_inventories` 复核实际交付中的两类排除。`selected_changes_and_resource_exclusions_must_form_disjoint_complete_inventories` 核查 15 种清单矛盾。`selection_limits_follow_empty_delivery_exclusions_and_observed_project_reports` 验证范围说明。 |
+| HAR-26，CLI | `tests/report_sources.rs::project_diagnostics_on_unchanged_files_block_export_and_malformed_reports_stop_the_check` 核对未改动的诊断、路径反馈、空交付、混杂证据、失效位置与修复。 |
+
 ## 现网事故防护
 
 [IG-01 至 IG-20](../../../codespec/requirements/production-incident-guards.md) 逐项记录防护条件和观测范围。可独立复查[崩溃、堆内存、句柄与边界](../../../codespec/test/production-incident-native.md)、[发布交错与配置模型](../../../codespec/test/production-incident-models.md)以及[语法规则、仓库回归与 owner 循环依赖](../../../codespec/test/production-incident-regressions.md)。新增实验覆盖[可达对象滞留与重试放大](../../../codespec/test/production-incident-retention-and-retry.md)以及[配置更新时的资源上限](../../../codespec/test/production-incident-capacity.md)。
@@ -322,13 +362,3 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 ### #99
 
 `tests/agent_contracts.rs::category_specs_and_agent_prompt_use_the_rule_enforced_by_full_check` 核对类别规范、agent 提示及检查结果使用同一规则 ID，验证禁用规则不会进入提示，并覆盖违规后修复并通过完整检查的路径。
-
-## Harness 验收（1.8）
-
-| 条款 | 可执行回归用例 |
-| --- | --- |
-| HAR-01 | `tests/execution/junit_counts.rs::named_junit_cases_bind_task_delivery_to_exact_report_identities` 覆盖目标替换、缺失、重复、执行结果及原件保留。 |
-| HAR-02 | `tests/rule_management.rs::import_boundary_cli_distinguishes_declared_forbidden_and_uncovered_imports` 验证独立语言缺口与确定违规并存时的阻塞语义。 |
-| HAR-03 | `tests/decision_envelope.rs::delivery_eligibility_is_opt_in_and_matches_the_exporter` 对照决策协议与实际交付导出结果。 |
-| HAR-04 | `tests/feedback.rs::minimum_feedback_budget_shows_the_single_repair_and_its_source` 核对诊断、原件指针和序列化后的字节数。 |
-| HAR-05 | `tests/quality.rs::authored_inventory_keeps_new_and_indexed_files_but_excludes_ignored_receipts` 检查哪些本地证据和源码进入手写文件门禁。 |

@@ -6,6 +6,11 @@ const MAX_COMMITS: usize = 1000;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) async fn capture(root: &Path, base: &str, head: &str) -> Result<Vec<(String, String)>> {
+    // Both IDs were independently validated by the acquisition. The range
+    // of a commit against itself is empty, including for shallow clones.
+    if base == head {
+        return Ok(Vec::new());
+    }
     let range = format!("{base}..{head}");
     // %B uses the same encoding conversion and embedded-NUL behavior as the
     // former per-commit `git show -s --format=%B`. Git terminates each record

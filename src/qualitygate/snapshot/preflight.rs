@@ -65,8 +65,7 @@ pub async fn inspect_options(root: &Path, options: &super::CaptureOptions) -> Re
 
 async fn inspect_inner(root: &Path, options: super::CaptureOptions) -> Result<Preflight> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    let root = run_git(root, &["rev-parse", "--show-toplevel"], None).await?;
-    let root = std::path::PathBuf::from(std::str::from_utf8(&root)?.trim());
+    let root = super::git::repository_root(root).await?;
     let head = resolve_commit(&root, "HEAD").await?;
     let tree = run_git(&root, &["ls-tree", "-r", "-l", "-z", &head], None).await?;
     let names = run_git(

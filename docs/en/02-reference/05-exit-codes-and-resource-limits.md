@@ -60,7 +60,10 @@ or a fact too large to retain causes normal parsing under the existing deadline;
 cache hits also obey that deadline. These retention limits do not bound total
 process memory or turn parse failures into successful evidence.
 
-Delivery commit messages use one bounded Git log request for at most 1,000
+Snapshot capture and both budget preflights preserve whitespace in the repository
+root, removing only Git's output terminator. The same named ref resolves once per
+acquisition. The final source recheck resolves it anew. Equal resolved commit
+IDs produce an empty message list. Other delivery ranges use one bounded Git log request for at most 1,000
 commits and 8 MiB of aggregate UTF-8 message bytes, including the retained
 trailing newline. UTF-8 output is explicit, independent of local Git log encoding
 settings; ordering, trailing newlines and Git's NUL handling remain consistent.
@@ -156,6 +159,14 @@ Project rules v1/v2/v3 share this allowance across file inventory, fixed
 assertions, dependency findings and expressions. Records are charged before
 being retained. The application checks the allowance again when binding replay
 arguments, on its blocking worker pool.
+
+For external reports the same command shares one cumulative output allowance.
+The collector charges command and threshold diagnostics, then each selected
+issue before appending it. On overflow it stops opening later reports and
+records `phase: report_collection`. The raw input that exhausted the allowance
+and the bounded prefix remain available for inspection. Only earlier fully
+processed reports contribute counts. Replaying with arguments can still
+exhaust the final allowance at `recheck_binding`.
 
 Built-in rules enforce the same record and byte limits while evaluating, before
 worker batches retain findings. All workers for one built-in check share one

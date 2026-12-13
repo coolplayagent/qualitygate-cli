@@ -175,6 +175,128 @@ async fn old_code_counterexample_is_required_and_tool_failure_is_not_a_counterex
     }
 }
 
+fn target(file: &str) -> decision::RequiredCounterexample {
+    decision::RequiredCounterexample {
+        file: file.into(),
+        classname: "Orders".into(),
+        name: "duplicate".into(),
+    }
+}
+
+#[tokio::test]
+async fn required_counterexamples_need_an_active_change_before_either_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    for (source, test, file, reason, independent) in [
+        (
+            false,
+            true,
+            "tests/behavior.txt",
+            "production change",
+            false,
+        ),
+        (true, false, "tests/behavior.txt", "No changed tests", true),
+        (
+            true,
+            true,
+            "tests/unselected.txt",
+            "tests/unselected.txt",
+            false,
+        ),
+    ] {
+        let mut command = check("exit 99");
+        command
+            .test_effectiveness
+            .as_mut()
+            .unwrap()
+            .required_counterexamples = vec![target(file)];
+        let result = observe(
+            &command,
+            &snapshot(root.path(), source, test),
+            artifacts.path(),
+        )
+        .await;
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+        assert!(result.execution.reason.as_deref().unwrap().contains(reason));
+        assert_eq!(result.verdict, None);
+        assert_eq!(result.independent_findings, independent);
+        assert_eq!(result.diagnostics.len(), usize::from(independent));
+        assert_eq!(
+            result.metadata["test_effectiveness"]["required_counterexamples"],
+            json!([target(file)])
+        );
+        assert!(!result.metadata.contains_key("current_test_execution"));
+        assert!(!result.metadata.contains_key("required_counterexamples"));
+        assert!(result.execution.artifacts.is_empty());
+    }
+}
+
+#[test]
+fn per_file_and_per_case_diagnostics_share_one_output_budget() {
+    let results = |count| {
+        let files = (0..count)
+            .map(|i| decision::FileProof {
+                file: format!("tests/{i}"),
+                executed: 2,
+                counterexamples: 0,
+            })
+            .collect();
+        let cases = ["duplicate", "cancel"]
+            .map(|name| decision::CaseProof {
+                target: decision::RequiredCounterexample {
+                    name: name.into(),
+                    ..target("tests/0")
+                },
+                counterexample: false,
+            })
+            .into();
+        proof_details(
+            CheckResult::pending("effectiveness", true, Severity::Error),
+            decision::Comparison { files, cases },
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let two = results(1);
+    assert_eq!(two.verdict, Some(Verdict::Fail));
+    assert_eq!(two.matched_entities, 2);
+    assert_eq!(two.diagnostics.len(), 3);
+    assert_eq!(
+        two.diagnostics
+            .iter()
+            .map(|d| &d.fingerprint)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        3
+    );
+    assert_eq!(two.diagnostics[1].evidence["case"]["name"], "duplicate");
+    for files in [MAX_DIAGNOSTICS - 1, MAX_DIAGNOSTICS + 1] {
+        let overflow = results(files);
+        assert_eq!(overflow.execution.status, ExecutionStatus::Blocked);
+        assert_eq!(overflow.diagnostics.len(), MAX_DIAGNOSTICS);
+        assert_eq!(
+            overflow.metadata["diagnostic_output"]["phase"],
+            "report_collection"
+        );
+        assert_eq!(
+            overflow.metadata["diagnostic_output"]["retained"],
+            MAX_DIAGNOSTICS
+        );
+        assert_eq!(
+            overflow.metadata["test_effectiveness_files"]
+                .as_array()
+                .unwrap()
+                .len(),
+            files
+        );
+        assert_eq!(
+            overflow.metadata["required_counterexamples"][1]["name"],
+            "cancel"
+        );
+        assert_eq!(overflow.verdict, None);
+    }
+}
+
 #[tokio::test]
 async fn retained_execution_accumulates_time_and_preserves_current_command_identity() {
     let mut result = CheckResult::pending("effectiveness", true, Severity::Error);
@@ -187,17 +309,21 @@ async fn retained_execution_accumulates_time_and_preserves_current_command_ident
     current.execution.argv = vec!["current-command".into()];
     current.execution.duration_ms = Some(10);
     current.execution.started_at_ms = Some(100);
-    retain(&mut result, "current", &Arc::new(current.clone()))
+    retain(&mut result, "current", current.clone())
         .await
         .unwrap();
     current.execution.argv = vec!["baseline-command".into()];
     current.execution.duration_ms = Some(20);
     current.execution.ended_at_ms = Some(130);
-    retain(&mut result, "baseline", &Arc::new(current))
-        .await
-        .unwrap();
+    retain(&mut result, "baseline", current).await.unwrap();
     assert_eq!(result.execution.argv, ["current-command"]);
     assert_eq!(result.execution.duration_ms, Some(30));
     assert_eq!(result.execution.started_at_ms, Some(100));
     assert_eq!(result.execution.ended_at_ms, Some(130));
+    let pending = CheckResult::pending("blocked", true, Severity::Error);
+    assert!(retain(&mut result, "blocked", pending).await.is_err());
+    assert_eq!(
+        result.metadata["blocked_test_execution"]["execution"]["status"],
+        "not_run"
+    );
 }

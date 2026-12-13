@@ -48,6 +48,8 @@ fn conflicting_selectors_and_unbounded_or_incomplete_arguments_are_rejected() {
         vec!["check", "--feedback-max-bytes", "4096"],
         vec!["check", "--feedback", "--feedback-max-bytes", "4095"],
         vec!["check", "--feedback", "--feedback-max-bytes", "262145"],
+        vec!["verify-feedback", "--feedback", "out.json"],
+        vec!["verify-feedback", "--report", "full.json"],
         vec!["check", "--export-delivery", "/output.zip", "--feedback"],
         vec!["check", "--trust-store", "/trust.json"],
         vec!["check", "--evidence-dir", "/evidence"],
@@ -266,6 +268,9 @@ async fn dispatch(
     Ok((serde_json::from_str(&output)?, code))
 }
 
+#[path = "feedback_tests.rs"]
+mod feedback_tests;
+
 #[tokio::test]
 async fn rule_commands_edit_only_selected_candidate_and_preserve_category_membership() {
     let root = tempfile::tempdir().unwrap();
@@ -390,10 +395,11 @@ async fn read_only_pilot_dispatch_retains_incomplete_draft_and_rejects_unsupport
     }
 }
 
-#[tokio::test]
-async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_formats() {
+#[path = "sarif_tests.rs"]
+mod sarif_tests;
+
+async fn repository_with_line_ending_violation() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
-    let output = tempfile::tempdir().unwrap();
     crate::snapshot::run_git(root.path(), &["init", "--quiet", "--template="], None)
         .await
         .unwrap();
@@ -432,33 +438,13 @@ async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_
     .await
     .unwrap();
     std::fs::write(root.path().join("source.rs"), "fn changed() {}\r\n").unwrap();
-    let sarif_dir = tempfile::tempdir().unwrap();
-    let (text, status) = parse(&[
-        "--root",
-        root.path().to_str().unwrap(),
-        "check",
-        "--format",
-        "sarif",
-        "--output-dir",
-        sarif_dir.path().to_str().unwrap(),
-    ])
-    .run()
-    .await
-    .unwrap();
-    assert_eq!(status, 1);
-    let sarif: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let run = &sarif["runs"][0];
-    assert_eq!(run["tool"]["driver"]["rules"][0]["id"], "line-ending");
-    assert_eq!(run["invocations"][0]["executionSuccessful"], true);
-    assert_eq!(run["results"][0]["ruleId"], "line-ending");
-    let saved = std::fs::read_dir(sarif_dir.path())
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path()
-        .join("report.sarif");
-    assert_eq!(std::fs::read_to_string(saved).unwrap(), text);
+    root
+}
+
+#[tokio::test]
+async fn check_dispatch_preserves_failed_gate_across_full_feedback_and_envelope_formats() {
+    let root = repository_with_line_ending_violation().await;
+    let output = tempfile::tempdir().unwrap();
     for flags in [
         vec![],
         vec!["--feedback"],

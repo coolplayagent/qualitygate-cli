@@ -57,23 +57,71 @@ omission。可选外部 judgment provider 只能在 shadow/advisory 模式评估
 
 ## 机器可读的交付资格
 
-运行 `qualitygate check --envelope --delivery-eligibility --format json` 可选择
-decision 1.2.0，也可添加 `--feedback`。宿主通过 `decision.delivery-eligibility.v1`
-发现该能力，用 `qualitygate schema decision` 校验。默认输出仍为 1.1.0，兼容固定使用旧协议的客户端。
-宿主需要交付资格时，须取得有效的 1.2.0 envelope，且 `delivery_eligibility.eligible` 为
-`true`。快照或配置提前失败时退出码为 2，尚未生成交付资格证据。
+有 `decision.delivery-eligibility.v1` 时，`check --envelope --delivery-eligibility --format json`
+显式选择决策协议 1.2.0，也可同时使用 `--feedback`。默认协议保持 1.1.0。
+应核对命令类型、版本和导出的 Schema。两个版本均用 `summary.suppressed` 记录抑制的诊断数量。
+生成报告前失败可能只返回不完整错误对象。
 
-导出器使用同一判定条件。必须运行 full profile，选择未按路径过滤的 delivery 范围（可带 task），
-且 gate 已完整通过，待执行的交付检查数为零。`reason` 依次取首个适用值
-`full_profile_required`、`delivery_scope_required`、`incomplete`、`blocking_findings`、
-`pending_checks` 或 `eligible`。quick 或 path 检查通过时，route 可为 `accept`，
-同时 `eligible` 为 `false`。`selection_mode` 记录底层范围。反馈中已有的
-`delivery_ready` 表示任务验收状态。
+投影和导出按相同顺序选择第一个适用的原因。
 
-当 `import-boundary` 完成实体分析，同时确定某项导入违规、另一项导入缺少边界声明时，
-`independent_findings: true` 标明已确认的诊断。若其他检查已经完成，可选规则中的已确认
-error 会使 gate 失败；仅有 warning 或可选规则的覆盖缺口仍可通过。必选规则的覆盖缺口
-保持 incomplete。反馈分别列出已确认诊断和执行缺口。生产者执行失败或超时后保留的诊断仍待验证。
+| 判据 | `delivery_eligibility.reason` |
+| --- | --- |
+| 未运行 full | `full_profile_required` |
+| 选区缺失、选区模式非 delivery，或范围不属于 delivery/task | `delivery_scope_required` |
+| 未完整执行 | `incomplete` |
+| 存在阻塞违规 | `blocking_findings` |
+| 仍有待办 | `pending_checks` |
+| 全部条件满足 | `eligible` |
+
+快速或路径过滤的通过结果也可能出现 `gate.route: accept`。须同时读取 `eligible`、
+`selection_mode` 和 `reason`。原有的 `feedback.delivery_ready` 仅描述任务验收。
+导出目标须为仓库外已有目录，消费前核对实际导出的报告与 ZIP 摘要。
+目标不存在、无法访问或指向文件时退出 2 并提示路径，导出器不会新建目录。
+
+构造反馈决策时，CLI 核对同一次运行的策略、任务、快照、profile、范围和已保存报告位置。
+每组保留条数、过滤数与省略数之和必须等于该组总数。即使重新计算了决策摘要，解析器仍会拒绝
+重复或未知的省略项以及矛盾计数。摘要标识内容，仍须单独确认来源可信并核对引用报告的实际字节。
+
+导入规则可以同时发现确定违规和另一种语言的声明缺口。有效 JUnit 也可同时记录独立失败和
+目标用例缺失。`independent_findings: true` 表示已单独确认这些违规。可选检查中已确认的错误
+仍然阻塞，单独的可选警告或缺口不影响其他已满足的必需项。必需缺口优先返回未完成。
+工具执行错误和超时留下的部分诊断不能确认为违规。
+
+反馈预算按含末尾换行的 UTF-8 字节计费。可把分类余量用于修复信息。决策信封可能省略部分预览、
+已验证形态或整条复查命令。即使只超出一个字节，信封也须实际裁剪后才能标记为已裁剪。
+未完成的门禁在只能容纳一项明细时优先保留执行缺口。核对省略数、指针和完整报告身份。
+必要字段超出预算时返回展示错误，不改变已保存的检查结果。
+
+### 离线核对归档反馈
+
+运行时声明 `feedback.verify.v1` 时，用生成反馈的同一构建核验紧凑输出与未过滤的
+`report.json`。两个文件可以分别搬迁，核验时显式指定各自位置。
+
+```bash
+qualitygate verify-feedback --feedback saved.json --report report.json --format json
+```
+
+反馈与完整报告必须是普通文件，上限分别为 256 KiB 和 32 MiB。保留原始字节，反馈末尾可有
+一个 LF。若原检查指定了 `--severity`，核验时传入同一值。程序核对原件大小、SHA-256、
+执行计划、汇总与门禁，再按原预算重建反馈 v1 或其 1.1.0、1.2.0 决策信封。
+指针、命令、过滤计数或预览内容改变都会导致失配。程序不会打开内嵌位置或执行其中的命令。
+
+离线核验和宿主授权还会按门禁结果和已完成检查重算结论与有序的 `verified_shapes`，
+逐项核对检查 ID、匹配实体数和判定，并确认保留了标准限制与未核验假设。快速或路径检查
+还须保留对应范围说明。清单与实录矛盾时，即使传入的摘要匹配该文件也会拒绝。
+生产者追加的项目说明仍需独立复核。
+
+执行上下文摘要须与快照内容摘要一致。显式排除与默认排除的两份完整明细必须覆盖全部排除路径，
+不得重复或与变更路径重合。复核交付范围、空差异和排除数量说明。交付时已记录 `project` 模式
+的报告还须保留作用范围扩大的说明。仅删除文件时可能没有新增行。离线核验无法重算实际差异、
+排除模式的匹配结果或完整验证范围摘要。
+
+可用 `qualitygate schema feedback-verification --format json` 导出匹配回执的 Schema。
+只有 `kind: feedback_verification` 且 `matched: true` 才表示匹配。退出码 0、1、2 保留原门禁结论。
+文件缺失或不一致时退出 2 且无匹配回执。可用独立可信记录中的 `--expect-report-digest sha256:…`
+锁定目标运行，防止整对替换。匹配无法证明来源可信、候选仍相同或外部工件可用。
+当前反馈只有在交付范围内完整执行任务、未按路径过滤、通过且没有待办时才能标记 `delivery_ready`。
+候选变动后须重新检查。
 
 ---
 
@@ -113,6 +161,12 @@ diff/MR 和历史快照。排除的资源不进入命令执行目录，不接受
 策略、任务契约、规则来源、验证资产、来源证据和声明的工具输入自动保留。显式
 `exclude` 优先于 `retain`，命中受保护输入仍报错。`enabled: false` 仅关闭默认排除。
 恢复采集的文件仍受正常读取、类型和容量约束。
+
+运行时提供 `snapshot.task-tool-inputs.v1` 时，所选任务中 `acceptance[].verification.tools[].inputs`
+与策略命令声明的工具输入享有相同保护。路径按字面解释，方括号也属于文件名。此类输入变化会触发
+计划内的条件命令，即使其语言选择器没有命中。快速检查也保留待执行任务的工具输入。
+查看 `metadata.tools[].inputs` 核对实际内容摘要。如需固定验证夹具的内容，应在可信策略中声明
+`verification_assets`。工具输入保护仅确保采集和调度，不会把候选字节自动视为可信版本。
 
 `selection.resource_exclusions` 记录分类版本、有效配置、保护路径以及分别统计的
 `default_excluded_*`、`explicit_excluded_*` 数量和路径；字段名区分默认及显式排除原因。

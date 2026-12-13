@@ -1,17 +1,13 @@
 //! Metadata-only budgets for the exact base/target used by snapshot capture.
 
-use super::{CaptureOptions, Selection, resolve_commit, run_git};
+use super::{CaptureOptions, Selection, run_git};
 use crate::domain::{
     doctor::{DETAIL_LIMIT, SnapshotBudget},
     snapshot_budget::{MAX_FILE_BYTES, OversizedFile},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{collections::BTreeSet, path::Path, time::Instant};
 
 #[derive(Serialize)]
 struct Entry {
@@ -45,12 +41,12 @@ async fn inspect_inner(
     policy_ref: Option<&str>,
 ) -> Result<Vec<SnapshotBudget>> {
     let deadline = Instant::now() + options.timeout;
-    let output = run_git(root, &["rev-parse", "--show-toplevel"], None).await?;
-    let root = PathBuf::from(std::str::from_utf8(&output)?.trim());
-    let head = resolve_commit(&root, "HEAD").await?;
+    let root = super::git::repository_root(root).await?;
+    let mut revisions = super::git::Revisions::new(&root);
+    let head = revisions.resolve("HEAD").await?;
     let base = match selection {
         Selection::Worktree { base } | Selection::Diff { base, .. } => {
-            resolve_commit(&root, base).await?
+            revisions.resolve(base).await?
         }
         Selection::Staged => head.clone(),
         _ => bail!("doctor supports worktree, staged and diff snapshots only"),
@@ -58,7 +54,7 @@ async fn inspect_inner(
     let base_entries = commit(&root, &base, deadline).await?;
     let (target, target_entries) = match selection {
         Selection::Diff { head, .. } => {
-            let target = resolve_commit(&root, head).await?;
+            let target = revisions.resolve(head).await?;
             let entries = commit(&root, &target, deadline).await?;
             (target, entries)
         }
@@ -70,7 +66,7 @@ async fn inspect_inner(
         ("target", target, target_entries),
     ];
     if let Some(reference) = policy_ref {
-        let reference = resolve_commit(&root, reference).await?;
+        let reference = revisions.resolve(reference).await?;
         inventories.push((
             "policy",
             reference.clone(),

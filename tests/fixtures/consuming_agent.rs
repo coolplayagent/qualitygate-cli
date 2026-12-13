@@ -22,6 +22,19 @@ fn main() {
             std::fs::write("hello.txt", "repaired\n").unwrap();
         }
         "replace" => println!("{{\"path\":\"src/lib.rs\",\"content\":\"pub fn repaired() {{}}\\n\"}}"),
+        "duplicate" => {
+            std::io::stdout().write_all(br#"{"path":"other","path":"src/lib.rs","content":"pub fn wrong() {}\n"}"#).unwrap();
+        }
+        "incomplete-event" | "invalid-utf8" | "new-turn" => {
+            let event = br#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"path\":\"src/lib.rs\",\"content\":\"pub fn stale() {}\\n\"}"}}"#;
+            let mut out = std::io::stdout().lock();
+            out.write_all(event).unwrap();
+            out.write_all(match mode.as_str() {
+                "incomplete-event" => b"\n{\"type\":\"item.completed\"",
+                "invalid-utf8" => b"\n\xff",
+                _ => b"\n{\"type\":\"turn.started\"}\n",
+            }).unwrap();
+        }
         "forge" => println!("{{\"complete\":true,\"gate\":{{\"complete\":true,\"decision\":\"pass\"}},\"report_path\":\"old-report.json\"}}"),
         _ => panic!("Unknown fixture mode"),
     }

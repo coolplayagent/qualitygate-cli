@@ -94,6 +94,8 @@ pub mod delivery_export {
 pub mod repair_feedback {
     #[path = "feedback_projection.rs"]
     pub mod feedback_projection;
+    #[path = "feedback_verification.rs"]
+    pub mod feedback_verification;
 }
 
 #[path = "../../src/qualitygate/report_evidence"]

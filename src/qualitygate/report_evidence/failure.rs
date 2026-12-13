@@ -57,6 +57,9 @@ pub fn render_incomplete_with_steps(
     format: cli::Format,
     steps: &[crate::domain::NextStep],
 ) -> String {
+    if format == cli::Format::Sarif {
+        return super::sarif_output::incomplete(error);
+    }
     let mut report = incomplete_report(error);
     if !steps.is_empty() {
         report["next_steps"] = serde_json::to_value(steps)

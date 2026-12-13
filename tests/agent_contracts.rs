@@ -90,6 +90,64 @@ fn only_adopted_obligations_enter_the_consuming_agent_prompt_with_distinct_bindi
 }
 
 #[test]
+fn task_evidence_uses_the_selected_snapshot_without_injecting_values_or_running_probes() {
+    let checkout = fixture();
+    let root = checkout.path();
+    write(
+        root,
+        &json!({"schema_version":1,"rules":{"line-ending":{}}}),
+    );
+    let task = |mode: &str, input: &str| {
+        json!({
+        "schema_version":1, "task_id":"api", "acceptance":[{
+            "id":"clients", "description":"Inspect selected consumer calls",
+            "verification":{
+                "check_id":"lint", "argv":["unavailable-consumer-scan","analyze"],
+                "required_env":["QUALITYGATE_HOME"],
+                "tools":[{"id":"analyzer","argv":["version-probe-only","--version"],"inputs":[input]}],
+                "reports":[{"format":"diagnostics","path":"findings.json","mode":mode}]
+            }
+        }]
+    }).to_string()
+    };
+    std::fs::write(root.join("task.yaml"), task("project", "data[1].pdf")).unwrap();
+    std::fs::write(root.join("data[1].pdf"), "private fixture contents").unwrap();
+    git(root, &["add", "."]);
+    std::fs::write(root.join("task.yaml"), task("full", "hello.txt")).unwrap();
+    let staged = project(root, 0, &["--staged", "--task", "task.yaml"]);
+    let live = project(root, 0, &["--worktree", "--task", "task.yaml"]);
+    assert_ne!(
+        staged["policy"]["task_contract_digest"],
+        live["policy"]["task_contract_digest"]
+    );
+    assert_ne!(staged["prompt_digest"], live["prompt_digest"]);
+    for (selected, mode, input) in [
+        (&staged, "project", "data[1].pdf"),
+        (&live, "full", "hello.txt"),
+    ] {
+        assert_eq!(selected["ready"], true);
+        let prompt = selected["prompt"].as_str().unwrap();
+        let items: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+        assert_eq!(items[0]["report_targets"][0]["mode"], mode);
+        assert_eq!(items[0]["tool_inputs"]["analyzer"][0], input);
+        assert_eq!(items[0]["required_env"][0], "QUALITYGATE_HOME");
+        assert!(items[0].get("junit_targets").is_none());
+        assert_eq!(
+            selected["prompt_digest"],
+            qualitygate::snapshot::digest(prompt.as_bytes())
+        );
+        // The common CLI helper sets QUALITYGATE_HOME to this private directory.
+        for private in [
+            "qualitygate-test-evidence",
+            "private fixture contents",
+            "version-probe-only",
+        ] {
+            assert!(!prompt.contains(private));
+        }
+    }
+}
+
+#[test]
 fn source_policy_and_staged_bindings_cannot_be_replaced_by_live_candidate_edits() {
     let root = setup();
     let root = root.path();

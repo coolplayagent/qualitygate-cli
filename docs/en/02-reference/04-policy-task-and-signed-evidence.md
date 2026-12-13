@@ -78,27 +78,94 @@ the deterministic gate or approve policy.
 
 ## Machine-readable delivery eligibility
 
-`qualitygate check --envelope --delivery-eligibility --format json` opts into
-decision 1.2.0, including with `--feedback`. Hosts can discover support with
-`decision.delivery-eligibility.v1` and validate against `qualitygate schema decision`.
-The default envelope remains 1.1.0 for pinned readers. A host requiring delivery
-authorization must receive a valid 1.2.0 envelope with `delivery_eligibility.eligible: true`.
-An early failure before report generation returns exit 2 without this evidence.
+With `decision.delivery-eligibility.v1`, `check --envelope --delivery-eligibility --format json`
+opts into decision 1.2.0, also with `--feedback`. The default envelope stays
+1.1.0. Validate the command kind, version and exported schema. Both versions report
+the number of suppressed diagnostics in `summary.suppressed`.
+Failures before report construction can return an incomplete error without an envelope.
 
-The exporter uses the same criteria. A full profile, unfiltered delivery selection
-(including a task on that selection), complete passing gate and zero pending
-delivery checks are required. `reason` gives the first applicable result in order:
-`full_profile_required`, `delivery_scope_required`, `incomplete`, `blocking_findings`,
-`pending_checks`, `eligible`. A quick or path-scoped pass can have route `accept` with
-`eligible: false`. The projection records the underlying `selection_mode`.
-The existing feedback `delivery_ready` field describes task acceptance.
+The exporter and the projection use the same ordered decisions.
 
-When `import-boundary` completes entity analysis and records both a classified
-violation and a declaration coverage gap, `independent_findings: true` identifies
-the retained findings. A confirmed optional error blocks a gate with completed
-checks. An optional warning or gap alone can pass. A required gap remains
-incomplete. Feedback exposes confirmed findings and execution gaps separately.
-Analysis timeouts and producer failures leave their retained diagnostics unverified.
+| First applicable condition | `delivery_eligibility.reason` |
+| --- | --- |
+| Profile other than full | `full_profile_required` |
+| Missing or non-delivery selection, or scope outside delivery/task | `delivery_scope_required` |
+| Incomplete execution | `incomplete` |
+| Blocking findings | `blocking_findings` |
+| Remaining required work | `pending_checks` |
+| All conditions met | `eligible` |
+
+A quick or filtered pass can still have `gate.route: accept`. Read `eligible`
+alongside `selection_mode` and `reason`. The existing `feedback.delivery_ready`
+flag is task-specific. Export requires an existing directory outside the
+repository. Verify the resulting ZIP digest and the actual exported report.
+An unavailable destination or a file in place of the directory yields exit 2
+with the affected path. The exporter never creates a missing directory.
+
+When building a feedback envelope, the CLI binds the preview to the same
+run, policy, task, snapshot, profile, scope and persisted report location.
+For each section, retained rows plus filtered and omitted rows must equal
+the total. The decision parser rejects duplicate or unknown omissions and
+inconsistent counts, including after a new decision digest is computed.
+The digest gives content identity. Authenticate the source separately and
+verify the referenced report's bytes before relying on its evidence.
+
+An import boundary can prove a violation while lacking coverage for another
+language. Similarly, a valid JUnit report can contain a failure and a missing
+required case. `independent_findings: true` preserves this distinction.
+An optional check's confirmed error still blocks. An optional warning or gap
+alone allows other complete checks to pass. A required gap takes precedence.
+Producer failures and timeouts cannot certify their partial diagnostics.
+
+Feedback budgets count UTF-8 bytes including the final newline. Unused space
+can hold repairs. The optional envelope can omit preview rows, verified shapes
+or entire replay command arrays. A one-byte overrun still requires an actual
+omission before the envelope can mark the preview truncated. When only one
+row fits, an incomplete gate prioritizes a gap over a finding. Check counts,
+omissions, pointers and the retained full-report identity. An oversized mandatory envelope returns a
+presentation error without changing the saved check.
+
+### Reproduce a saved feedback projection
+
+When the runtime advertises `feedback.verify.v1`, use the same CLI build to
+check the saved compact output and its unfiltered `report.json`. The two files
+can be relocated together or separately. Choose the paths explicitly.
+
+```bash
+qualitygate verify-feedback --feedback saved.json --report report.json --format json
+```
+
+The verifier accepts ordinary files up to 256 KiB for feedback and 32 MiB
+for the report. Preserve exact bytes, with at most one final LF on feedback.
+Repeat the original `--severity` if used. It checks the report length and
+SHA-256, plan, summary and gate, then reproduces bare v1 feedback or its
+decision envelope (1.1.0 or 1.2.0) at the recorded byte budget. An altered
+pointer, replay command, filtered count or preview invalidates the match.
+The verifier never executes embedded commands or opens referenced paths.
+
+Both offline verification and host authorization recompute the conclusion
+and the ordered `verified_shapes` from the recorded gate and completed checks.
+They compare check IDs, matched entity counts and verdicts and require the
+standard limits and unverified assumptions, including the quick/path caveat
+where applicable. An altered inventory fails even when the supplied digest
+matches the altered file. Review producer-specific additions independently.
+
+The selection's execution context must match the snapshot content digest.
+The two complete exclusion lists (explicit and default) must account for
+every excluded path exactly once. No excluded path can also appear as changed.
+The verifier checks the delivery, empty change and exclusion notes. A recorded
+project-mode diagnostic report requires the wider scope note on delivery.
+Deletions can have zero added lines. Offline verification cannot recompute
+the diff, the classifier's glob matches or the full verification digest.
+
+Validate matched receipts with `qualitygate schema feedback-verification --format json`.
+Require `kind: feedback_verification` and `matched: true`. Exit 0, 1 or 2
+preserves the recorded gate. Missing or inconsistent evidence returns exit 2
+without a matching receipt. A trusted independent `--expect-report-digest
+sha256:…` distinguishes an expected run from a substituted pair. A match
+cannot establish provenance, freshness or availability of external artifacts.
+Only a full unfiltered task pass in delivery selection with no pending checks
+can set `delivery_ready` on current feedback. Repeat the check for new inputs.
 
 ---
 
@@ -144,6 +211,15 @@ verification assets, provenance evidence and declared tool inputs are protected
 from default exclusion. Explicit `exclude` still wins over `retain`; excluding a
 protected input remains an error. Set `enabled: false` to disable only defaults.
 Restored files remain subject to all normal read, type and capacity checks.
+
+With `snapshot.task-tool-inputs.v1`, `acceptance[].verification.tools[].inputs`
+in the selected task use the same protection as policy tool inputs. Each path
+is literal, including square brackets. A change to any of these inputs selects
+the planned commands even when a language trigger would miss it. Quick and
+full checks retain the same inputs, including those for pending task checks.
+Inspect `metadata.tools[].inputs` for the content actually used. Retention
+does not freeze the content against a trusted policy revision. Use
+`verification_assets` with a trusted policy for fixed verification fixtures.
 
 `selection.resource_exclusions` records classifier version, effective policy,
 protected paths, and separate `default_excluded_*` / `explicit_excluded_*` counts

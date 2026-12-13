@@ -89,8 +89,10 @@ digest and its external authorization. Ordinary check flags do not override it.
 
 Worktree, staged, diff and MR selectors determine the delivery automatically.
 With no selector, the CLI uses the worktree comparison.
-It selects findings on changed lines, with changed-file selection for findings
-without line positions. Build/test commands retain unexcluded dependency context;
+By default it selects findings on changed lines, with changed-file selection for
+findings without line positions. A [project diagnostic report](diagnostic-ratchets.md#check-unchanged-callers)
+can retain unchanged locations even on an empty delivery.
+Build/test commands retain unexcluded dependency context;
 unlocated failures, timeouts and missing evidence still affect the gate.
 The profile selects checks, independently of the selected snapshot.
 `--diff` and `--mr` acquire unexcluded base/head inputs before computing changes.
@@ -153,6 +155,11 @@ contain delivery selection evidence before claiming the requested boundary.
    tracked snapshot inputs. Excluded content is not read, checked or materialized
    for tools. Effective policy, tasks, custom rules, their sources and protected
    verification assets cannot be excluded.
+   For `acceptance[].verification.tools[].inputs`, require
+   `snapshot.task-tool-inputs.v1`. These are literal repository-relative paths.
+   Check the selected task and actual input digests. Changing an input can
+   activate scoped commands even if the language selector alone would skip
+   them. Use independently protected verification assets for fixed fixtures.
 5. Run `init --format json` again and inspect `excluded_file_count`,
    `excluded_paths`, remaining oversized entries and `complete`. Keep the candidate
    command review separate: `init --with-checks` does not install or execute tools.
@@ -214,6 +221,22 @@ bindings must include the verification digest when present. A matching content
 digest alone cannot authorize evidence produced for another scope. Protected
 policy comparisons capture each policy's exclusions independently against the
 same Git revisions, and bind both input identities when their contents differ.
+
+### Replay a specific candidate
+
+When an independent caller selected exact bytes, append
+`--expect-content-digest "$CANDIDATE_DIGEST"` to the complete check argv,
+unless already present. Use the caller's retained `snapshot.content_digest`
+(`sha256:` and 64 lowercase hex digits) and preserve `--expect-base` and all
+applicable selector, policy and task inputs. Check [runtime support](runtime-compatibility.md)
+before relying on this option. It also applies to feedback, envelopes and export.
+
+An expectation mismatch exits 2 before running project checks or writing a ZIP.
+Compare the selected and captured identities. Never copy the new value into
+the expectation to clear the gap. A newly authorized candidate needs its own
+check. When no digest was selected, ordinary repair rechecks follow the latest
+input on the selected base. A path result can share a content digest with a
+full result. Check the verification scope and required work separately.
 
 ## Runtime and selected-snapshot preflight
 

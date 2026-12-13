@@ -45,24 +45,41 @@ fn junit(
     budget: &mut Budget,
     expected: &mut ExpectedCases<'_>,
 ) -> Result<()> {
-    super::junit_validation::validate(root)?;
-    let mut tests = Tests::default();
-    for case in root
-        .descendants()
-        .filter(|node| node.has_tag_name("testcase"))
-    {
-        let failures = super::junit_validation::outcomes(case)?;
-        let outcome = failures.first().map(|node| node.tag_name().name());
-        expected.observe(case, outcome);
-        if outcome == Some("skipped") {
-            tests.skipped += 1;
-            continue;
+    use super::junit_validation::{Status, visit};
+    let (tests, retries) = visit(root, |case, status| {
+        expected.observe(case, status);
+        if !matches!(status, Status::Failed | Status::Error) {
+            return Ok(());
         }
-        tests.executed += 1;
-        if failures.is_empty() {
-            continue;
+        let class = case.attribute("classname").unwrap_or("");
+        let name = case.attribute("name").unwrap_or("");
+        let symbol = format!("{class}#{name}");
+        let mut message = String::new();
+        for node in case
+            .children()
+            .filter(|node| node.has_tag_name("failure") || node.has_tag_name("error"))
+        {
+            if let Some(detail) = [node.attribute("message"), node.text()]
+                .into_iter()
+                .flatten()
+                .find(|text| !text.trim().is_empty())
+            {
+                if !message.is_empty() {
+                    message.push_str("; ");
+                }
+                message.push_str(detail);
+            }
         }
-        tests.failures += 1;
+        // Some producers (including libtest) emit a marker with no text.
+        // Include the identity once even if several assertion records are empty.
+        if message.is_empty() {
+            message = match (class.is_empty(), name.is_empty()) {
+                (false, false) => format!("Test {symbol} failed"),
+                (true, false) => format!("Test {name} failed"),
+                (false, true) => format!("Test in {class} failed"),
+                (true, true) => "Test failed".to_owned(),
+            };
+        }
         budget.push(
             &mut data.issues,
             Issue {
@@ -71,24 +88,13 @@ fn junit(
                 rule: "test-failure".into(),
                 file: case.attribute("file").map(Into::into),
                 line: optional_number(case, "line")?,
-                message: failures
-                    .iter()
-                    .map(|node| {
-                        node.attribute("message")
-                            .or_else(|| node.text())
-                            .unwrap_or("Test failed")
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; "),
-                symbol: Some(format!(
-                    "{}#{}",
-                    case.attribute("classname").unwrap_or(""),
-                    case.attribute("name").unwrap_or("")
-                )),
+                message,
+                symbol: Some(symbol),
             },
-        )?;
-    }
+        )
+    })?;
     data.tests = Some(tests);
+    data.junit_retries = retries;
     Ok(())
 }
 

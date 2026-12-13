@@ -28,7 +28,23 @@ pub enum Authorization {
     Rollback(ApprovedRollback),
 }
 
+/// An immutable task reference selected from the authenticated policy.
+pub struct RetainedTask(String);
+
+impl RetainedTask {
+    pub fn read(&self, root: &Path) -> Result<Vec<u8>> {
+        Store::open(root)?.blob(&self.0)
+    }
+}
+
 impl Active {
+    pub fn retained_task(&self, path: &str) -> Result<RetainedTask> {
+        let asset = self.version.files.get(path).with_context(|| {
+            format!("Task must be retained in the active policy's verification_assets: {path}")
+        })?;
+        Ok(RetainedTask(asset.digest.clone()))
+    }
+
     pub fn evaluator_digest(&self) -> &str {
         match &self.authority {
             Authorization::Promotion(approved) => &approved.approval.subject.evaluator_digest,

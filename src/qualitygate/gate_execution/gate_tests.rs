@@ -171,4 +171,19 @@ fn unverified_producer_diagnostics_cannot_become_blocking_findings() {
     optional.block(ExecutionStatus::TimedOut, "Deadline exceeded");
     assert!(!optional.has_confirmed_findings());
     assert_eq!(decide(&optional), Decision::Pass);
+    optional.independent_findings = true;
+    assert!(!optional.has_confirmed_findings());
+    assert_eq!(decide(&optional), Decision::Incomplete);
+    optional.block_with_findings(" ");
+    assert_eq!(decide(&optional), Decision::Incomplete);
+    optional.block_with_findings("Missing input");
+    assert_eq!(decide(&optional), Decision::Fail);
+    optional.complete();
+    assert!(!optional.independent_findings);
+    optional.independent_findings = true;
+    assert_eq!(decide(&optional), Decision::Incomplete);
+    optional.diagnostics.clear();
+    optional.skip("No applicable inputs");
+    assert!(!optional.independent_findings);
+    assert_eq!(decide(&optional), Decision::Pass);
 }

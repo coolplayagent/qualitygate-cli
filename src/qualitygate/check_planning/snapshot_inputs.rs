@@ -1,6 +1,6 @@
 //! Resolve policy configuration and rule sources to protected snapshot inputs.
 
-use crate::config::{Config, catalog};
+use crate::config::{Config, TaskContract, catalog};
 pub use crate::snapshot_scope::exclusions::matcher;
 
 pub fn protected_paths(config: &Config, configuration: &str, task: Option<&str>) -> Vec<String> {
@@ -56,7 +56,30 @@ pub fn resolved(
     configuration: &str,
     task: Option<&str>,
 ) -> Vec<String> {
+    resolved_with_task(config, catalog, configuration, task, None)
+}
+
+/// Include every declared tool input before resource filtering and scheduling.
+/// Quick profiles may omit a task check, but still verify the same input bytes.
+/// Protected validation suites can supply the contract without a repository path.
+pub fn resolved_with_task(
+    config: &Config,
+    catalog: &catalog::Catalog,
+    configuration: &str,
+    task: Option<&str>,
+    contract: Option<&TaskContract>,
+) -> Vec<String> {
     let mut paths = protected_paths(config, configuration, task);
+    if let Some(contract) = contract {
+        paths.extend(
+            contract
+                .acceptance
+                .iter()
+                .flat_map(|item| &item.verification.tools)
+                .flat_map(|tool| &tool.inputs)
+                .map(|path| globset::escape(path)),
+        );
+    }
     paths.extend(
         catalog
             .entries

@@ -27,6 +27,7 @@ pub fn check(root: &Path, args: &[&str]) -> Output {
             "--staged" => options.selection = snapshot::Selection::Staged,
             "--policy-ref" => options.policy_ref = Some(args.next().unwrap().into()),
             "--profile" => options.profile = args.next().unwrap().into(),
+            "--task" => options.task = Some(args.next().unwrap().into()),
             "--path" => options.snapshot_options.path_filter = Some(args.next().unwrap().into()),
             "--envelope" => envelope = true,
             "--feedback" => feedback = true,

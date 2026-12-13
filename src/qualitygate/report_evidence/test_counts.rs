@@ -5,7 +5,10 @@ use crate::{
     runner::Output,
 };
 use anyhow::{Context, Result, bail};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock},
+};
 
 #[derive(Clone, Copy)]
 enum Source {
@@ -14,12 +17,59 @@ enum Source {
     MissingReport,
 }
 
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct CargoCounts {
+    pub executed: usize,
+    pub failures: usize,
+    skipped: usize,
+    measured: usize,
+    filtered_out: usize,
+    suites: usize,
+}
+
+// Compile once. Inspect each declared result, including malformed neighbors
+// of a valid suite, instead of searching only for successful regex matches.
+static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; ([0-9]+) measured; ([0-9]+) filtered out; finished in [0-9]+(?:\.[0-9]+)?s$",
+    ).expect("static libtest summary grammar")
+});
+
+impl CargoCounts {
+    fn parse(text: &str) -> Result<Self> {
+        let mut totals = Self::default();
+        let add = |a: usize, b| a.checked_add(b).context("Test count overflow");
+        for line in text.lines().filter(|line| line.starts_with("test result:")) {
+            let suite = totals.suites + 1;
+            let row = SUMMARY
+                .captures(line)
+                .with_context(|| format!("Malformed or incomplete Cargo test summary {suite}"))?;
+            let failures: usize = row[3].parse()?;
+            if (&row[1] == "FAILED") != (failures != 0) {
+                bail!("Cargo test summary {suite} contradicts its failure count");
+            }
+            totals.executed = add(add(totals.executed, row[2].parse()?)?, failures)?;
+            totals.failures = add(totals.failures, failures)?;
+            totals.skipped = add(totals.skipped, row[4].parse()?)?;
+            totals.measured = add(totals.measured, row[5].parse()?)?;
+            totals.filtered_out = add(totals.filtered_out, row[6].parse()?)?;
+            totals.suites = suite;
+        }
+        if totals.suites == 0 {
+            bail!(
+                "Cargo test did not produce usable test counts; supply a structured test report for a custom runner"
+            );
+        }
+        Ok(totals)
+    }
+}
+
 /// Keep captured evidence available even if the parsing worker fails. The
 /// worker borrows the original buffers through a shared owner, never a copy.
 pub(crate) async fn from_capture(
     check: &CommandCheck,
     output: Output,
-) -> (Arc<Output>, Result<Option<usize>>) {
+) -> (Arc<Output>, Result<Option<CargoCounts>>) {
     let source = source(check);
     let output = Arc::new(output);
     let counts = if matches!(source, Source::Cargo) {
@@ -34,6 +84,180 @@ pub(crate) async fn from_capture(
     (output, counts)
 }
 
+fn python_version(suffix: &str) -> bool {
+    let mut components = suffix.split('.');
+    matches!(components.next(), Some("2" | "3"))
+        && components.next().is_none_or(|minor| {
+            !minor.is_empty() && minor.bytes().all(|digit| digit.is_ascii_digit())
+        })
+        && components.next().is_none()
+}
+
+// Follow the interpreter's option boundary only. Script arguments, -c source,
+// shell strings and other modules are opaque to this recognizer.
+fn pytest_module(program: &str, args: &[String]) -> bool {
+    let program = program.strip_suffix(".exe").unwrap_or(program);
+    if program != "py"
+        && !program
+            .strip_prefix("python")
+            .is_some_and(|suffix| suffix.is_empty() || python_version(suffix))
+    {
+        return false;
+    }
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let Some(options) = arg.strip_prefix('-').filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        if program == "py" && python_version(options) {
+            continue;
+        }
+        if options == "-check-hash-based-pycs" {
+            args.next();
+            continue;
+        }
+        for (index, option) in options.bytes().enumerate() {
+            match option {
+                b'm' => {
+                    let suffix = &options[index + 1..];
+                    let module = if suffix.is_empty() {
+                        args.next().unwrap_or_default()
+                    } else {
+                        suffix
+                    };
+                    return matches!(module, "pytest" | "pytest.__main__");
+                }
+                b'W' | b'X' => {
+                    if index + 1 == options.len() {
+                        args.next();
+                    }
+                    break;
+                }
+                flag if b"bBdEiIOPqRsSuvx".contains(&flag) => {}
+                _ => return false,
+            }
+        }
+    }
+    false
+}
+
+// Only the selected subcommand is meaningful. In particular, "test" may be a
+// binary, a config path or an argument to a program launched by cargo run.
+fn cargo_test(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str).peekable();
+    args.next_if(|arg| arg.starts_with('+'));
+    while let Some(arg) = args.next() {
+        match arg {
+            "test" | "t" => return true,
+            "--config" | "--color" | "-C" | "-Z" => {
+                args.next();
+            }
+            "--version" | "-V" | "--help" | "-h" | "--list" | "--explain" => return false,
+            _ if arg.starts_with('-') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn go_test(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    let command = match args.next() {
+        Some("-C") => args.nth(1),
+        Some(arg) if arg.starts_with("-C=") => args.next(),
+        other => other,
+    };
+    command == Some("test")
+}
+
+fn gradle_test(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "-x"
+            | "--exclude-task"
+            | "-p"
+            | "--project-dir"
+            | "-g"
+            | "--gradle-user-home"
+            | "-I"
+            | "--init-script"
+            | "--include-build"
+            | "--project-cache-dir"
+            | "--group" => {
+                args.next();
+            }
+            _ if arg.starts_with('-') => {}
+            _ if matches!(arg.rsplit(':').next(), Some("test" | "verify")) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn node_test(args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--test" => return true,
+            "-r"
+            | "--require"
+            | "--import"
+            | "--loader"
+            | "--experimental-loader"
+            | "--test-reporter"
+            | "--test-reporter-destination"
+            | "--test-name-pattern"
+            | "--test-skip-pattern"
+            | "--conditions"
+            | "-C" => {
+                args.next();
+            }
+            "--" | "-" | "--help" | "--version" | "--eval" | "--print" => return false,
+            _ if arg.starts_with("-e") || arg.starts_with("-p") => return false,
+            _ if arg.starts_with('-') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+// Cover the package-manager forms emitted by project discovery without
+// executing or interpreting the project's script, shell or manifest.
+fn package_test(manager: &str, args: &[String]) -> bool {
+    let mut args = args.iter().map(String::as_str);
+    let mut run = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "test" => return true,
+            "t" | "tst" if !run && manager == "npm" => return true,
+            "run" if !run => run = true,
+            "run-script" | "rum" | "urn" if !run && manager == "npm" => run = true,
+            "-w" if manager == "pnpm" => {}
+            "-C" | "--dir" | "--cwd" | "--prefix" | "-w" | "--workspace" | "--filter" | "-F"
+            | "--userconfig" | "--cache" | "--registry" | "--loglevel" => {
+                args.next();
+            }
+            "--help" | "--version" => return false,
+            _ if arg.starts_with('-') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn maven_test(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "test" | "verify" | "surefire:test" | "failsafe:integration-test" | "failsafe:verify"
+        ) || (arg.starts_with("org.apache.maven.plugins:maven-surefire-plugin:")
+            && arg.ends_with(":test"))
+            || (arg.starts_with("org.apache.maven.plugins:maven-failsafe-plugin:")
+                && (arg.ends_with(":integration-test") || arg.ends_with(":verify")))
+    })
+}
+
 fn source(check: &CommandCheck) -> Source {
     if check
         .reports
@@ -42,54 +266,44 @@ fn source(check: &CommandCheck) -> Source {
     {
         return Source::None;
     }
-    let executable = check
-        .argv
-        .first()
-        .and_then(|name| Path::new(name).file_stem())
-        .and_then(|name| name.to_str())
+    let Some((program, args)) = check.argv.split_first() else {
+        return Source::None;
+    };
+    let path = Path::new(program);
+    let name = path
+        .file_name()
+        .and_then(|file| file.to_str())
         .unwrap_or("");
-    if executable == "cargo" && check.argv.iter().any(|arg| arg == "test") {
-        return Source::Cargo;
-    }
-    if ["pytest", "mvn", "mvnw", "gradle", "gradlew", "go"].contains(&executable)
-        && (executable == "pytest"
-            || check
-                .argv
-                .iter()
-                .any(|arg| ["test", "verify"].contains(&arg.as_str())))
-    {
+    #[cfg(windows)]
+    let lower = name.to_ascii_lowercase();
+    #[cfg(windows)]
+    let name = lower.as_str();
+    if matches!(name, "py.test" | "py.test.exe") || pytest_module(name, args) {
         return Source::MissingReport;
     }
-    Source::None
+    let executable = Path::new(name)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    match executable {
+        "cargo" if cargo_test(args) => Source::Cargo,
+        "pytest" => Source::MissingReport,
+        "mvn" | "mvnw" if maven_test(args) => Source::MissingReport,
+        "gradle" | "gradlew" if gradle_test(args) => Source::MissingReport,
+        "go" if go_test(args) => Source::MissingReport,
+        "node" if node_test(args) => Source::MissingReport,
+        "npm" | "pnpm" | "yarn" | "bun" if package_test(executable, args) => Source::MissingReport,
+        _ => Source::None,
+    }
 }
 
-fn count(source: Source, bytes: &[u8]) -> Result<Option<usize>> {
+fn count(source: Source, bytes: &[u8]) -> Result<Option<CargoCounts>> {
     match source {
         Source::None => Ok(None),
         Source::MissingReport => {
             bail!("Test commands require a configured test-count report (for example JUnit)")
         }
-        Source::Cargo => {
-            let text = std::str::from_utf8(bytes)?;
-            let pattern = regex::Regex::new(
-                r"(?m)^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; \d+ ignored; \d+ measured; \d+ filtered out; finished in [0-9.]+s\r?$",
-            )?;
-            let mut total = 0usize;
-            let mut matched = false;
-            for counts in pattern.captures_iter(text) {
-                matched = true;
-                total = total
-                    .checked_add(counts[1].parse()?)
-                    .and_then(|value| value.checked_add(counts[2].parse().ok()?))
-                    .ok_or_else(|| anyhow::anyhow!("Test count overflow"))?;
-            }
-            if !matched {
-                bail!(
-                    "Cargo test did not produce usable test counts; supply a structured test report for a custom runner"
-                );
-            }
-            Ok(Some(total))
-        }
+        Source::Cargo => Ok(Some(CargoCounts::parse(std::str::from_utf8(bytes)?)?)),
     }
 }
 
@@ -102,7 +316,7 @@ mod tests {
     }
 
     fn from_output(check: &CommandCheck, bytes: &[u8]) -> Result<Option<usize>> {
-        count(source(check), bytes)
+        Ok(count(source(check), bytes)?.map(|tests| tests.executed))
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -130,7 +344,13 @@ mod tests {
             let stdout_address = captured.stdout.as_ptr() as usize;
             let stderr_address = captured.stderr.as_ptr() as usize;
             let (captured, counts) = from_capture(&command(argv), captured).await;
-            assert_eq!(counts.ok(), expected, "{argv}");
+            assert_eq!(
+                counts
+                    .ok()
+                    .map(|summary| summary.map(|tests| tests.executed)),
+                expected,
+                "{argv}"
+            );
             assert_eq!(captured.stdout.as_ptr() as usize, stdout_address);
             assert_eq!(captured.stderr.as_ptr() as usize, stderr_address);
             assert_eq!(captured.stdout, stdout.as_bytes());
@@ -162,6 +382,36 @@ mod tests {
     }
 
     #[test]
+    fn every_cargo_suite_must_be_consistent_and_complete() {
+        let success = "test result: ok. 2 passed; 0 failed; 1 ignored; 2 measured; 3 filtered out; finished in 1s";
+        let failed = "test result: FAILED. 1 passed; 1 failed; 0 ignored; 1 measured; 1 filtered out; finished in 0.02s";
+        let tests = CargoCounts::parse(&format!("{failed}\r\n\r\n{success}\r\n")).unwrap();
+        assert_eq!(
+            serde_json::to_value(tests).unwrap(),
+            serde_json::json!({"executed":4,"failures":1,"skipped":1,"measured":3,"filtered_out":4,"suites":2})
+        );
+        for bad in [
+            success.replace("ok.", "FAILED."),
+            failed.replace("FAILED.", "ok."),
+            success.replace("1s", "1xs"),
+            success.replace("1s", "1s unexpected trailer"),
+            "test result: FAILED. 1 passed; 1 failed; 0 ignored;".into(),
+            "test result:".into(),
+        ] {
+            let err = CargoCounts::parse(&format!("{success}\n{bad}\n{success}")).unwrap_err();
+            assert!(err.to_string().contains("summary 2"), "{err}: {bad}");
+        }
+        for counter in ["2 passed", "1 ignored", "2 measured", "3 filtered"] {
+            let excessive = success.replace(
+                counter,
+                &counter.replace(['1', '2', '3'], &usize::MAX.to_string()),
+            );
+            let err = CargoCounts::parse(&format!("{excessive}\n{success}")).unwrap_err();
+            assert!(err.to_string().contains("overflow"), "{err}: {counter}");
+        }
+    }
+
+    #[test]
     fn recognized_test_tools_require_reports_while_builds_use_exit_status() {
         for argv in [
             "[pytest]",
@@ -177,5 +427,126 @@ mod tests {
             .reports
             .push(serde_norway::from_str("path: junit.xml\nformat: junit\n").unwrap());
         assert_eq!(from_output(&check, b"").unwrap(), None);
+    }
+
+    #[test]
+    fn cargo_subcommands_stop_before_another_commands_arguments() {
+        let counts = b"test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 3 filtered out; finished in 0.01s\n";
+        for argv in [
+            "[cargo, t]",
+            "[cargo.exe, +stable, --offline, --color, never, t, --locked]",
+            "[cargo, +nightly, -Z, unstable-options, -C, crates, test]",
+            "[cargo, --config, /opt/test.toml, --verbose, test, --lib]",
+        ] {
+            let check = command(argv);
+            assert_eq!(from_output(&check, counts).unwrap(), Some(5), "{argv}");
+            assert!(from_output(&check, b"").is_err());
+        }
+        for argv in [
+            "[cargo, run, --, test]",
+            "[cargo, build, --bin, test]",
+            "[cargo, --config, test, build]",
+            "[cargo, +stable, --help, test]",
+            "[cargo, check, -p, t]",
+        ] {
+            assert_eq!(from_output(&command(argv), counts).unwrap(), None, "{argv}");
+        }
+    }
+
+    #[test]
+    fn test_tasks_require_counts_without_interpreting_script_values_or_exclusions() {
+        for argv in [
+            "[node, --test, orders.js]",
+            "[node.exe, -r, setup, --test-reporter=junit, --test]",
+            "[node, --import, setup, --test-reporter, junit, --test]",
+            "[npm, run, test]",
+            "[npm.cmd, test]",
+            "[npm, --silent, t]",
+            "[npm, --prefix, app, tst]",
+            "[npm, run-script, --workspace, app, test]",
+            "[pnpm, -C, app, run, test]",
+            "[pnpm, -w, test]",
+            "[yarn, run, test]",
+            "[bun, test]",
+            "[go, -C, app, test, ./...]",
+            "[go, -C=app, test, ./...]",
+            "[./gradlew, --offline, ':orders:test']",
+            "[gradle, -g, cache, 'app:orders:test']",
+            "[gradlew.bat, ':test']",
+            "[mvn, surefire:test]",
+            "[mvnw.cmd, failsafe:integration-test]",
+            "[mvn, 'org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test']",
+            "[mvn, 'org.apache.maven.plugins:maven-failsafe-plugin:3.5.4:verify']",
+        ] {
+            let mut check = command(argv);
+            assert!(from_output(&check, b"ok").is_err(), "{argv}");
+            check
+                .reports
+                .push(serde_norway::from_str("path: tests.xml\nformat: junit\n").unwrap());
+            assert_eq!(from_output(&check, b"ok").unwrap(), None, "{argv}");
+        }
+        for argv in [
+            "[node, --, --test]",
+            "[node, script.js, --test]",
+            "[node, -e, code, --test]",
+            "[node, --import, --test, script.js]",
+            "[node, --test-reporter, junit, app.js]",
+            "[npm, run, build, --, test]",
+            "[npm, run, t]",
+            "[npm, --workspace, test, run, build]",
+            "[npm, --help, test]",
+            "[pnpm, --filter, test, run, lint]",
+            "[bun, run, file.js, test]",
+            "[go, mod, verify]",
+            "[go, run, ., test]",
+            "[go, -C, test, build]",
+            "[gradle, build, -x, test]",
+            "[gradle, assemble, --exclude-task, ':orders:test']",
+            "[gradle, -p, test, tasks]",
+            "[gradle, build, '--exclude-task=:test']",
+            "[mvn, 'custom:test', -Dgoal=test]",
+        ] {
+            assert_eq!(from_output(&command(argv), b"").unwrap(), None, "{argv}");
+        }
+    }
+
+    #[test]
+    fn pytest_module_launches_require_counts_without_guessing_script_arguments() {
+        for argv in [
+            "[py.test]",
+            "[py.test.exe]",
+            "[python, -m, pytest]",
+            "[python3.12, -B, -E, -P, -m, pytest, -q]",
+            "[/usr/local/bin/python3, -Impytest]",
+            "[./venv/python3.13.exe, -W, ignore, -Xdev, -m, pytest.__main__]",
+            "[py.exe, '-3.12', -m, pytest]",
+            "[python, --check-hash-based-pycs, default, -X, dev, -m, pytest]",
+        ] {
+            let mut check = command(argv);
+            assert!(from_output(&check, b"1 skipped").is_err(), "{argv}");
+            check
+                .reports
+                .push(serde_norway::from_str("path: result.xml\nformat: junit\n").unwrap());
+            assert_eq!(from_output(&check, b"").unwrap(), None);
+        }
+        for argv in [
+            "[]",
+            "[python]",
+            "[python3, -m]",
+            "[python3, -m, argparse, -m, pytest]",
+            "[python, -c, pass, -m, pytest]",
+            "[python, -cprint, -m, pytest]",
+            "[python, -, -m, pytest]",
+            "[python, --, -m, pytest]",
+            "[python, script.py, -m, pytest]",
+            "[python, -W, -m, pytest]",
+            "[python3.12.0, -m, pytest]",
+            "[python-tools, -m, pytest]",
+            "[python3.abc, -m, pytest]",
+            "[python2., -m, pytest]",
+            "[sh, -c, 'python -m pytest']",
+        ] {
+            assert_eq!(from_output(&command(argv), b"").unwrap(), None, "{argv}");
+        }
     }
 }

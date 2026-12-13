@@ -54,6 +54,12 @@ repository policy. Command acceptance must prove the intended test ran; zero
 selected tests are not a pass. Required manual acceptance needs external signed
 evidence as described in [policy, task and signed evidence](../02-reference/04-policy-task-and-signed-evidence.md).
 
+When the task names a regression, bind [the actual reported identity](../02-reference/03-projects-and-tool-reports.md)
+with `expected_cases`. A task description and a minimum count alone cannot
+select a specific test. To require that case to distinguish the old version,
+use a separate `test_effectiveness.required_counterexamples` check. Verify
+the promised behavior independently when the test itself can change.
+
 For a passing delivery report, require `profile: full`, `scope: delivery` or
 `task`, empty `plan.pending_delivery_checks`, `gate.complete: true` and
 `gate.decision: pass`. Preserve warnings and known limits.

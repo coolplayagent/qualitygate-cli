@@ -161,7 +161,7 @@ async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current
     let mut scoped = crate::config::policy_active::load(root.path())
         .unwrap()
         .unwrap();
-    let task=b"schema_version: 1\ntask_id: archived-task\nacceptance:\n  - id: unit\n    description: Verify behavior\n    verification: {check_id: unit, argv: [git, --version]}\n";
+    let task=b"schema_version: 1\ntask_id: archived-task\nacceptance:\n  - id: unit\n    description: Verify behavior\n    verification: {check_id: unit, argv: [git, --version], tools: [{id: version, argv: [git, --version], inputs: [tools/input.pdf]}]}\n";
     let task_digest = Store::transaction(root.path(), |store| store.put_blob(task)).unwrap();
     scoped.version.files.insert(
         "tasks/unit.yaml".into(),
@@ -185,12 +185,28 @@ async fn active_policy_requires_live_trust_and_rollback_authorizes_exact_current
     input.scope_evidence.exclude = resolved.exclude.clone();
     input.scope_evidence.resource_exclusions.policy = resolved.unstructured_documents.clone();
     input.scope_evidence.resource_exclusions.protected_paths =
-        crate::check_planning::snapshot_inputs::resolved(
+        crate::check_planning::snapshot_inputs::resolved_with_task(
             &resolved,
             &catalog,
             &task_options.config,
             task_options.task.as_deref(),
+            Some(&crate::config::parse_task(task).unwrap()),
         );
+    assert!(
+        input
+            .scope_evidence
+            .resource_exclusions
+            .protected_paths
+            .iter()
+            .any(|path| path == "tools/input.pdf")
+    );
+    crate::check_inputs::prepare(&mut task_options, Some(&scoped))
+        .await
+        .unwrap();
+    assert_eq!(
+        task_options.snapshot_options.protected_paths,
+        input.scope_evidence.resource_exclusions.protected_paths
+    );
     let mut invalid = vec![];
     let mut mismatched = input.clone();
     mismatched

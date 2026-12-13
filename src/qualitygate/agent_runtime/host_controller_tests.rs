@@ -47,6 +47,87 @@ fn files_are_bounded() {
 }
 
 #[test]
+fn usage_preview_keeps_the_latest_completed_turn_separate_from_failed_and_large_events() {
+    let completed = r#"{"type":"turn.completed","usage":{"input_tokens":7}}"#.to_owned();
+    let mut lines = format!("{}\n{}\n", "progress\n".repeat(5000), completed);
+    assert_eq!(
+        latest_usage(lines.as_bytes()),
+        (Some(json!({"input_tokens":7})), "reported")
+    );
+    for (event, status) in [
+        (json!({"type":"turn.started"}), "not_completed"),
+        (json!({"type":"turn.failed"}), "not_completed"),
+        (json!({"type":"turn.completed"}), "not_reported"),
+        (
+            json!({"type":"turn.completed","usage":"invalid"}),
+            "invalid",
+        ),
+        (
+            json!({"type":"turn.completed","usage":{"raw":"a".repeat(65536)}}),
+            "event_too_large",
+        ),
+    ] {
+        assert_eq!(
+            latest_usage(format!("{lines}{event}\n").as_bytes()),
+            (None, status)
+        );
+    }
+    lines.push_str(r#"{"type":"turn.completed","usage":{"input_tokens":9}}"#);
+    lines.push_str("\n{\"type\":\"other\"}\n");
+    assert_eq!(
+        latest_usage(lines.as_bytes()),
+        (Some(json!({"input_tokens":9})), "reported")
+    );
+    assert_eq!(latest_usage(b"status only"), (None, "not_reported"));
+    assert_eq!(
+        latest_usage(br#"["turn.completed"]"#),
+        (None, "not_reported")
+    );
+}
+
+#[test]
+fn rejected_and_stale_replacement_messages_leave_the_original_file_untouched() {
+    let root = tempfile::tempdir().unwrap();
+    let path = Path::new("src/lib.rs");
+    std::fs::create_dir(root.path().join("src")).unwrap();
+    std::fs::write(root.path().join(path), b"before").unwrap();
+    let valid = json!({"type":"item.completed","item":{"type":"agent_message",
+        "text":json!({"path":"src/lib.rs","content":"after"}).to_string()}});
+    for response in [
+        r#"{"path":"other","path":"src/lib.rs","content":"after"}"#.into(),
+        r#"{"path":"src/lib.rs","content":"first","content":"after"}"#.into(),
+        r#"["src/lib.rs","after"]"#.into(),
+        format!("{valid}\n{{"),
+        format!("{valid}\n[]"),
+        format!("{valid}\n{{\"type\":\"turn.started\"}}"),
+        format!("{{\"type\":\"turn.started\"}}\n{valid}"),
+        format!("{valid}\n{{\"type\":\" \"}}"),
+        format!("{valid}\n{{\"type\":\"turn.failed\"}}"),
+        format!("{valid}\n{{\"type\":\"item.completed\"}}"),
+        format!("{valid}\n{{\"type\":\"item.completed\",\"item\":{{\"type\":\"\"}}}}"),
+        json!({"type":"item.completed","item":["agent_message",valid["item"]["text"]]}).to_string(),
+        format!("{valid}\n{{\"type\":\"turn.completed\",\"content\":null}}"),
+        format!("{valid}\n{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\"}}}}"),
+        format!(
+            "{valid}\n{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"[]\"}}}}"
+        ),
+        format!("{valid}\n{{\"type\":\"turn.completed\",\"path\":\"other\"}}"),
+    ] {
+        assert!(
+            apply_replacement(root.path(), path, b"before", &response).is_err(),
+            "{response}"
+        );
+        assert_eq!(std::fs::read(root.path().join(path)).unwrap(), b"before");
+    }
+    let stale = json!({"type":"item.completed","item":{"type":"agent_message","text":"invalid"}});
+    let response = format!(
+        "{stale}\n{{\"type\":\"turn.started\"}}\n{stale}\n{valid}\n{{\"type\":\"turn.completed\"}}\n"
+    );
+    apply_replacement(root.path(), path, b"before", &response).unwrap();
+    assert_eq!(std::fs::read(root.path().join(path)).unwrap(), b"after");
+}
+
+#[test]
 fn read_only_proposals_cannot_redirect_or_overwrite_changed_inputs() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();

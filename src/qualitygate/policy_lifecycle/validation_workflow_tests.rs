@@ -264,7 +264,11 @@ async fn preparation_rejects_changed_parent_unauthorized_evaluator_and_resource_
     assert!(prepare(&options, &evaluator).is_err());
     options.baseline = original;
     let prepared = prepare(&options, &evaluator).unwrap();
-    let capture = policy_capture(&snapshot::CaptureOptions::default(), &prepared.candidate);
+    let capture = policy_capture(
+        &snapshot::CaptureOptions::default(),
+        &prepared.candidate,
+        &prepared.inputs.suite.cases[0].task,
+    );
     assert!(
         capture
             .protected_paths
@@ -278,6 +282,31 @@ async fn preparation_rejects_changed_parent_unauthorized_evaluator_and_resource_
     )
     .unwrap();
     assert_eq!(loaded.evidence.source, "policy-ref");
+    assert_eq!(loaded.protected_paths, capture.protected_paths);
+    let mut with_asset = prepared.inputs.suite.cases[0].task.clone();
+    with_asset.acceptance[0].verification.tools.push(
+        serde_json::from_value(
+            json!({"id":"asset", "argv":["git","--version"], "inputs":["examples/fixture.png"]}),
+        )
+        .unwrap(),
+    );
+    let protected = policy_capture(
+        &snapshot::CaptureOptions::default(),
+        &prepared.candidate,
+        &with_asset,
+    );
+    assert!(
+        protected
+            .protected_paths
+            .iter()
+            .any(|p| p == "examples/fixture.png")
+    );
+    assert_eq!(
+        protected.protected_paths,
+        prepare_check(&prepared.candidate, &with_asset, "policy-ref")
+            .unwrap()
+            .protected_paths
+    );
     assert_eq!(
         loaded.evidence.task_contract_source.as_deref(),
         Some("replay")

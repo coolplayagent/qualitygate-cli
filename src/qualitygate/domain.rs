@@ -19,6 +19,7 @@ pub(crate) use crate::policy_lifecycle::policy_input;
 pub use crate::policy_lifecycle::rollback_contracts as policy_rollback;
 pub(crate) use crate::policy_lifecycle::source_review;
 pub use crate::repair_feedback::feedback_projection as feedback;
+pub use crate::repair_feedback::feedback_verification;
 pub use crate::report_evidence::coverage;
 pub use crate::report_evidence::decision_envelope;
 pub use crate::report_evidence::ratchet;

@@ -2,7 +2,7 @@
 use crate::check_planning::{check_request::CheckOptions, snapshot_inputs};
 use crate::snapshot_scope::exclusions;
 use crate::{config, domain::PolicyInputError, snapshot};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 /// Init's advisory metadata view uses the same resolved source protection as check.
 pub async fn initialization_preflight(
@@ -52,10 +52,24 @@ pub(crate) async fn prepare(
 ) -> Result<(Option<crate::domain::MergeRequest>, config::Config)> {
     let mut comparison = None;
     let mut bootstrap = options.snapshot_options.clone();
-    bootstrap.include = Some(vec![globset::escape(&options.config)]);
+    let mut include = vec![globset::escape(&options.config)];
+    include.extend(options.task.as_deref().map(globset::escape));
+    bootstrap.include = Some(include);
     bootstrap.exclude.clear();
-    let config = if let Some(config) = active {
-        config.config.clone()
+    // Read the selected task in the same bounded bootstrap as the policy.
+    // Its tool inputs can themselves have default-excluded suffixes.
+    let (config, contract) = if let Some(active) = active {
+        let contract = if let Some(path) = &options.task {
+            let selected = active.retained_task(path)?;
+            let root = options.root.clone();
+            Some(
+                tokio::task::spawn_blocking(move || config::parse_task(&selected.read(&root)?))
+                    .await??,
+            )
+        } else {
+            None
+        };
+        (active.config.clone(), contract)
     } else {
         let files = if let Some(reference) = &options.policy_ref {
             snapshot::read_commit_with_options(&options.root, reference, &bootstrap).await?
@@ -66,14 +80,27 @@ pub(crate) async fn prepare(
             comparison = captured.identity.merge_request;
             captured.files
         };
-        let bytes = files
-            .get(&options.config)
-            .ok_or_else(|| PolicyInputError::SnapshotConfigurationMissing {
-                path: options.config.clone(),
-            })?
-            .bytes
-            .clone();
-        tokio::task::spawn_blocking(move || config::parse(&bytes)).await??
+        let configuration = options.config.clone();
+        let task = options.task.clone();
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let file = files.get(&configuration).ok_or(
+                PolicyInputError::SnapshotConfigurationMissing {
+                    path: configuration,
+                },
+            )?;
+            let config = config::parse(&file.bytes)?;
+            let contract = task
+                .as_ref()
+                .map(|path| {
+                    let file = files.get(path).with_context(|| {
+                        format!("Task contract missing from selected policy snapshot: {path}")
+                    })?;
+                    config::parse_task(&file.bytes)
+                })
+                .transpose()?;
+            Ok((config, contract))
+        })
+        .await??
     };
     let matcher = exclusions::matcher(&config.exclude)?;
     ensure!(
@@ -123,12 +150,23 @@ pub(crate) async fn prepare(
         })
         .await??
     };
-    let (config, catalog) = tokio::task::spawn_blocking(move || {
-        Ok::<_, anyhow::Error>((catalog.resolve(&config)?, catalog))
+    let configuration = active
+        .map_or(&options.config, |active| &active.version.config_path)
+        .clone();
+    let task = options.task.clone();
+    let (config, protected_paths) = tokio::task::spawn_blocking(move || {
+        let config = catalog.resolve(&config)?;
+        let protected = snapshot_inputs::resolved_with_task(
+            &config,
+            &catalog,
+            &configuration,
+            task.as_deref(),
+            contract.as_ref(),
+        );
+        Ok::<_, anyhow::Error>((config, protected))
     })
     .await??;
-    options.snapshot_options.protected_paths =
-        snapshot_inputs::resolved(&config, &catalog, &options.config, options.task.as_deref());
+    options.snapshot_options.protected_paths = protected_paths;
     options.snapshot_options.unstructured_documents = config.unstructured_documents.clone();
     options.snapshot_options.exclude = config.exclude.clone();
     options.snapshot_options.include = None;

@@ -6,6 +6,8 @@ mod architecture;
 mod documentation;
 #[path = "quality/gates.rs"]
 mod gates;
+#[path = "quality/miri_inventory.rs"]
+mod miri_inventory;
 #[path = "quality/rust_references.rs"]
 mod rust_references;
 #[path = "quality/site.rs"]

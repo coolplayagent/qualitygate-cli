@@ -19,7 +19,8 @@ fn native_suite_tracks_actual_compilation_execution_and_failures() {
             .success()
     );
     fs::create_dir_all(root.join("tools/asan")).unwrap();
-    fs::write(root.join("CMakeLists.txt"), "cmake_minimum_required(VERSION 3.29)\nproject(sample LANGUAGES CXX)\nenable_testing()\nadd_executable(native owner.cpp reader.cpp)\nadd_test(NAME memory COMMAND native)\n").unwrap();
+    let project = "cmake_minimum_required(VERSION 3.29)\nproject(sample LANGUAGES CXX)\nenable_testing()\nadd_executable(native owner.cpp reader.cpp)\nadd_test(NAME memory COMMAND native)\n";
+    fs::write(root.join("CMakeLists.txt"), project).unwrap();
     fs::write(
         root.join("tools/asan/suites.json"),
         include_str!("../suites.json"),
@@ -59,6 +60,35 @@ fn native_suite_tracks_actual_compilation_execution_and_failures() {
         assert_eq!(report["tests"]["executed"], json!(1));
         assert_eq!(report["issues"][0]["rule"].as_str(), rule);
     }
+    // CTest can report success even when ASan made the program exit nonzero.
+    // An ordinary expected failure must still work. Exercise both sides of the
+    // observation limit with the same declared test and executable.
+    let noisy = |count, body| {
+        format!(
+            "#include <cstdio>\nint read_value(int*); int main(){{fputs(\"started\\n\",stderr);static char noise[{count}];for(auto &c:noise)c='x';fwrite(noise,1,sizeof noise,stderr);fputc(10,stderr);{body}}}"
+        )
+    };
+    for property in ["WILL_FAIL TRUE", "PASS_REGULAR_EXPRESSION started"] {
+        fs::write(
+            root.join("CMakeLists.txt"),
+            format!("{project}set_tests_properties(memory PROPERTIES {property})\n"),
+        )
+        .unwrap();
+        let expected_failure = run(&noisy(48_000, "return 1;"));
+        assert_eq!(expected_failure.status.code(), Some(0), "{property}");
+        let failure = run(&noisy(
+            48_000,
+            "int *p=new int(0); delete p; return read_value(p);",
+        ));
+        assert_eq!(failure.status.code(), Some(10), "{property}");
+        let report: Value = serde_json::from_slice(&failure.stdout).unwrap();
+        assert_eq!(report["issues"][0]["rule"], "asan");
+        assert_eq!(report["tests"]["failures"], 1);
+        let truncated = run(&noisy(1_120_000, "return 1;"));
+        assert_eq!(truncated.status.code(), Some(2), "{property}");
+        assert!(truncated.stdout.is_empty());
+    }
+    fs::write(root.join("CMakeLists.txt"), project).unwrap();
     fs::write(
         root.join("tools/asan/suites.json"),
         r#"{"native":{"objects":["unverified.o"],"tests":{"memory":"native"}}}"#,

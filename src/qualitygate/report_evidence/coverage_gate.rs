@@ -205,7 +205,7 @@ pub(crate) fn map_source(
     sources: &mut Sources<'_>,
 ) -> Result<String> {
     if data.coverage_roots.is_empty() || Path::new(file).is_absolute() {
-        return sources.map(file, false);
+        return sources.map(file, false).map(str::to_owned);
     }
     let mut candidates = BTreeSet::new();
     for root in &data.coverage_roots {

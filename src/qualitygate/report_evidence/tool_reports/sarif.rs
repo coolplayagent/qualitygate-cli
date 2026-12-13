@@ -78,6 +78,26 @@ fn invocations(run: &Value) -> Result<()> {
     Ok(())
 }
 
+// Older Qualitygate exports can have empty results and successful execution
+// even when the gate failed. Only this producer owns the extension contract.
+fn qualitygate_failed(run: &Value, count: usize) -> Result<bool> {
+    let view = &run["properties"]["qualitygate"];
+    if array(run, "invocations")?.is_empty()
+        || view["complete"] != true
+        || view["diagnostics_filtered"] != 0
+        || view["diagnostics_total"].as_u64() != Some(count as u64)
+    {
+        bail!(
+            "Qualitygate SARIF requires a complete, unfiltered check with matching diagnostic counts. Regenerate it with reports.sarif-reimport.v1"
+        );
+    }
+    match view["decision"].as_str() {
+        Some("pass") => Ok(false),
+        Some("fail") => Ok(true),
+        _ => bail!("Qualitygate SARIF is missing a completed gate decision"),
+    }
+}
+
 fn message(run: &Value, issue: &Value, rule: Option<&Value>) -> Result<String> {
     let message = issue
         .get("message")
@@ -166,6 +186,9 @@ pub(super) fn sarif(text: &str) -> Result<Data> {
             bail!("SARIF requires an explicit results array from a completed run");
         }
         let results = array(run, "results")?;
+        let expected_failure = (tool == "qualitygate")
+            .then(|| qualitygate_failed(run, results.len()))
+            .transpose()?;
         if results.len() > 50_000 {
             bail!("SARIF run exceeds 50000 results");
         }
@@ -184,6 +207,7 @@ pub(super) fn sarif(text: &str) -> Result<Data> {
             non_violations: 0,
             suppressed_results: 0,
         };
+        let mut blocking = false;
         for issue in results {
             object(issue)?;
             if issue.get("baselineState").is_some() {
@@ -214,7 +238,7 @@ pub(super) fn sarif(text: &str) -> Result<Data> {
             };
             expanded.charge(&normalized)?;
             match kind {
-                "fail" => {}
+                "fail" => blocking |= level == Some("error"),
                 "pass" | "notApplicable" | "informational" => {
                     summary.non_violations += 1;
                     continue;
@@ -237,6 +261,10 @@ pub(super) fn sarif(text: &str) -> Result<Data> {
             summary.suppressed_results += usize::from(!suppressions.is_empty());
             summary.violations += 1;
             data.issues.push(normalized);
+        }
+        if expected_failure.is_some_and(|failed| failed != blocking || summary.non_violations != 0)
+        {
+            bail!("Qualitygate SARIF results contradict the gate decision");
         }
         data.sarif_runs.push(summary);
     }

@@ -78,6 +78,18 @@ and stops after two attempts without a strictly reduced diagnostic set.
 checks. A changed Agent command records a handoff. Neither uses old completion
 evidence. `stdin_provided` records supplied bytes, not model understanding.
 
+With `agent.host.strict-replacement.v1`, `--replacement-file` accepts a UTF-8 object with exactly one
+`path` and one `content`, or the last completed agent message in the current
+JSON Lines turn. Explicitly started turns must finish. Duplicate fields, mixed
+formats, malformed events and failed turns prevent the write. The editable
+file must still match the original bytes. Its content is limited to 1 MiB.
+The ledger records `usage_status` separately from the original stdout. A
+completion event over 64 KiB stays in the log without a usage preview.
+
+Before using a captured report the host checks the actual delivery selection,
+task mappings, execution order, required checks, summary and recomputed gate.
+This also applies to the report used for compact repair feedback.
+
 A lower-level `check --export-delivery` returns an envelope with `report` and
 `delivery`; failed or incomplete checks have no delivery object. Quick or
 path-filtered checks cannot export. The ZIP is bounded by snapshot limits,

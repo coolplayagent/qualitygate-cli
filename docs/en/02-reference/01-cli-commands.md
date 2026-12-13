@@ -116,6 +116,9 @@ See the [language adapter capabilities](02-rules.md#language-adapter-capabilitie
 ```bash
 qualitygate check --staged --profile full --format json
 qualitygate check --worktree --profile quick --feedback --format json
+qualitygate verify-feedback --feedback saved.json --report report.json --format json
+qualitygate check --worktree --profile full --envelope --delivery-eligibility --format json
+qualitygate check --worktree --profile full --format sarif
 qualitygate check --diff BASE..HEAD --profile full --task task.yaml --format json
 qualitygate check --mr URL --profile full --format markdown
 ```
@@ -126,10 +129,37 @@ its approval. `--trust-store` and `--evidence-dir` supply caller-controlled sign
 evidence. Check commands execute the project tools selected by policy.
 [Exit codes and limits](05-exit-codes-and-resource-limits.md) define outcomes.
 
+For a plain unfiltered `check --format json`, remove the final stdout newline
+to get the bytes saved at `context.report_path`. Display filters leave this
+file intact. Snapshot capture and evaluator hashing run concurrently. Both
+must succeed before checks run.
+
+Use the [delivery decision](04-policy-task-and-signed-evidence.md) for export
+eligibility. With `reports.sarif-output.v1`, `--format sarif` is exclusive to
+`check` and conflicts with `--feedback`, `--envelope` and `--export-delivery`.
+SARIF 2.1.0 results carry confirmed fingerprints and repository-relative URIs.
+Read invocation notifications for execution gaps. An optional gap can set
+`executionSuccessful` to false even when required execution completed. See
+`runs[0].properties.qualitygate` for the original decision, `diagnostics_total`
+and `diagnostics_filtered`.
+Keep the full JSON report for verification. A severity filter never changes the gate.
+With `reports.sarif-reimport.v1`, a SARIF run from the `qualitygate` driver
+needs successful invocation evidence, a complete gate, zero filtering, the
+original diagnostic count and a consistent set of blocking results. Regenerate
+older exports missing this metadata before using them as evidence. The adapter
+cannot distinguish a filtered empty legacy view from a clean run. Other drivers
+keep their own completion conventions. These checks do not authenticate the
+producer or bind a run to the intended comparison. `%SRCROOT%` names
+the checked source tree. A description-only declaration of that name avoids
+embedding a machine path. Literal braces in messages are doubled. See
+[SARIF 2.1.0 with Errata 01](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html),
+sections 3.4.4, 3.11.5 and 3.14.14.
+
 ## Schemas and Agent integration
 
 ```bash
 qualitygate schema capabilities --format json
+qualitygate schema feedback-verification --format json
 qualitygate schema doctor --format json
 qualitygate schema constraint --format json
 qualitygate schema operator-rule --format json

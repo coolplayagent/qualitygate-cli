@@ -60,6 +60,15 @@ qualitygate --root <isolated-checkout> agent-run
 `--resume <previous-index.json>` 开始新的调用，使用新预算和新检查；Agent 命令变化时记录切换。
 两者均不复用旧完成证据。`stdin_provided` 记录提供的字节，不证明模型理解。
 
+宿主声明 `agent.host.strict-replacement.v1` 时，`--replacement-file` 只接受各含一个
+`path` 和 `content` 的 UTF-8 对象，或 JSON Lines
+中当前轮最后一条已完成的 Agent 消息。显式开始的轮次必须结束。字段重复、格式混用、
+事件损坏或轮次失败时不写文件。写入前复核原文件字节，内容上限 1 MiB。
+台账单独记录 `usage_status`。完成事件超过 64 KiB 时保留原始日志，省略用量预览。
+
+宿主在使用所捕获的报告前核对实际交付范围、任务映射、执行顺序、必需检查和汇总，
+并根据检查结果重算门禁。生成紧凑修复反馈时也做相同核对。
+
 底层 `check --export-delivery` 返回含 `report` 和 `delivery` 的 envelope；失败或未完成时没有交付
 对象，quick 或路径过滤检查不能导出。ZIP 受快照预算、2 GiB 输出和 120 秒导出/摘要操作限制。
 接收者使用前核对摘要，后续工作区编辑不属于该工件。

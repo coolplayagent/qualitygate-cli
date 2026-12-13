@@ -88,6 +88,9 @@ qualitygate rules generate --input candidate.yaml --format json
 ```bash
 qualitygate check --staged --profile full --format json
 qualitygate check --worktree --profile quick --feedback --format json
+qualitygate verify-feedback --feedback saved.json --report report.json --format json
+qualitygate check --worktree --profile full --envelope --delivery-eligibility --format json
+qualitygate check --worktree --profile full --format sarif
 qualitygate check --diff BASE..HEAD --profile full --task task.yaml --format json
 qualitygate check --mr URL --profile full --format markdown
 ```
@@ -96,10 +99,28 @@ qualitygate check --mr URL --profile full --format markdown
 但不证明它已获批准。`--trust-store` 和 `--evidence-dir` 提供调用方控制的签名证据输入。
 检查命令会执行策略选中的项目工具。结果含义见[退出码与限制](05-exit-codes-and-resource-limits.md)。
 
+普通 `check --format json` 未过滤时，去掉标准输出最后的换行，即为 `context.report_path`
+保存的原件。过滤展示不改写该文件。运行时并行读取快照和计算评估器摘要，两项都成功后才执行检查。
+
+导出前查看[交付资格](04-policy-task-and-signed-evidence.md)。有 `reports.sarif-output.v1` 时，
+`--format sarif` 仅支持 `check`，与 `--feedback`、`--envelope`、`--export-delivery` 互斥。
+SARIF 2.1.0 的 results 保留已确认诊断的指纹和仓库相对 URI。执行缺口记录在 invocation 通知中。
+即使必需项完整，可选缺口也会使 `executionSuccessful` 为 false。可从
+`runs[0].properties.qualitygate` 读取原门禁结论、诊断总数 `diagnostics_total` 和
+展示过滤数 `diagnostics_filtered`。严重级别过滤不改变判定。
+复核时请保留未过滤的 JSON 报告。
+具备 `reports.sarif-reimport.v1` 的运行时重新导入 `qualitygate` 的 SARIF 时，要求有成功的调用记录、
+完整的门禁结论、零过滤、与原诊断总数相等的记录数和一致的阻塞结果。旧版导出若缺少这些字段，
+须重新生成，因为无法区分过滤后的空视图和确实无诊断的运行。其他生产者沿用各自的完成约定。
+这些校验无法确认生产者真实性或实际比较范围。`%SRCROOT%` 表示选定源码根目录，可只声明描述以避免嵌入机器路径。消息正文中的
+花括号通过双写保留原意。参见 [SARIF 2.1.0 勘误版](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+第 3.4.4、3.11.5、3.14.14 节。
+
 ## Schema 与 Agent 集成
 
 ```bash
 qualitygate schema capabilities --format json
+qualitygate schema feedback-verification --format json
 qualitygate schema doctor --format json
 qualitygate schema constraint --format json
 qualitygate schema operator-rule --format json

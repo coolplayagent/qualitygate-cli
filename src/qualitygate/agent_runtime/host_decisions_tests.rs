@@ -5,6 +5,14 @@ use serde_json::json;
 fn digest(c: char) -> String {
     format!("sha256:{}", c.to_string().repeat(64))
 }
+
+fn record_boundary(report: &mut Report) {
+    report.verification =
+        crate::domain::VerificationBoundary::for_check(&report.gate, &report.checks, "full", false);
+    report
+        .verification
+        .record_selection(report.selection.as_ref().unwrap(), false);
+}
 fn fixture() -> (Projection, Receipt, Report, Delivery) {
     let snapshot: SnapshotIdentity =
         serde_json::from_value(json!({"mode":"worktree","base":"base","head":"head",
@@ -52,9 +60,16 @@ fn fixture() -> (Projection, Receipt, Report, Delivery) {
     };
     let mut check = CheckResult::pending("check", true, Severity::Error);
     check.complete();
-    let report: Report = serde_json::from_value(json!({"schema_version":1,"run_id":"run","scope":"task","profile":"full",
-        "snapshot":snapshot,"policy":policy,"plan":{"task_id":"task","required_checks":["check"],"pending_delivery_checks":[],"acceptance":{}},
-        "gate":{"complete":true,"decision":"pass","blockers":[]},"checks":[check],"summary":crate::domain::Summary::default()})).unwrap();
+    let mut report: Report = serde_json::from_value(json!({"schema_version":1,"run_id":"run","scope":"task","profile":"full",
+        "selection":crate::domain::check_scope::ScopeEvidence {
+            mode:crate::domain::check_scope::CheckScope::Delivery,
+            changed_files:vec!["src/lib.rs".into()], changed_lines:1,
+            execution_context_digest:snapshot.content_digest.clone(), ..Default::default()
+        },
+        "snapshot":snapshot,"policy":policy,"plan":{"task_id":"task","execution_order":["check"],"required_checks":["check"],"pending_delivery_checks":[],"acceptance":{"behavior":"check"}},
+        "gate":{"complete":true,"decision":"pass","blockers":[]},"checks":[check],
+        "summary":crate::domain::Summary::from_checks(std::slice::from_ref(&check))})).unwrap();
+    record_boundary(&mut report);
     let delivery = Delivery {
         schema_version: 1,
         format: "qualitygate-snapshot-zip-v1".into(),
@@ -73,7 +88,7 @@ fn fixture() -> (Projection, Receipt, Report, Delivery) {
 fn delivery_requires_current_receipt_policy_scope_snapshot_and_recomputed_complete_checks() {
     let (projection, receipt, report, delivery) = fixture();
     assert!(authorize(&projection, &projection, &receipt, &report, &delivery).allowed);
-    for case in 0..12 {
+    for case in 0..31 {
         let (mut current, mut receipt, mut report, mut delivery) = fixture();
         match case {
             0 => receipt.prompt_digest = digest('5'),
@@ -88,6 +103,40 @@ fn delivery_requires_current_receipt_policy_scope_snapshot_and_recomputed_comple
             9 => report.policy.rules_digest = digest('5'),
             10 => receipt.input_digest.clear(),
             11 => delivery.artifact.bytes = 0,
+            12 => report.selection = None,
+            13 => report.selection = Some(Default::default()),
+            14 => report.summary.diagnostics_filtered = 1,
+            15 => report.gate.blockers.push("undisclosed".into()),
+            16 => report.scope = "delivery".into(),
+            17 => report.plan.required_checks.clear(),
+            18 => report.plan.execution_order.clear(),
+            19 => report.plan.acceptance.clear(),
+            20 => report.plan.acceptance = [("behavior".into(), "unseen".into())].into(),
+            21 => {
+                report
+                    .plan
+                    .acceptance
+                    .insert("other".into(), "check".into());
+            }
+            22 => report.plan.acceptance_descriptions = [("other".into(), "missing".into())].into(),
+            23 => report.plan.acceptance_descriptions = [("behavior".into(), " ".into())].into(),
+            24 => report.verification.conclusion.clear(),
+            25 => report
+                .verification
+                .verified_shapes
+                .push("unobserved".into()),
+            26 => report.verification.known_limits.clear(),
+            27 => report.verification.unverified_assumptions.clear(),
+            28 => report
+                .selection
+                .as_mut()
+                .unwrap()
+                .execution_context_digest
+                .clear(),
+            29 => report.selection.as_mut().unwrap().empty_delivery = true,
+            30 => {
+                report.verification.known_limits.pop();
+            }
             _ => unreachable!(),
         }
         let result = authorize(&current, &projection, &receipt, &report, &delivery);
@@ -124,8 +173,13 @@ fn unsupported_controls_and_required_warning_failures_cannot_be_silently_downgra
     };
     report.checks[0].severity = Severity::Warning;
     report.checks[0].verdict = Some(Verdict::Fail);
+    report.summary = crate::domain::Summary::from_checks(&report.checks);
+    record_boundary(&mut report);
+    report.validate_recorded_results().unwrap();
     assert!(!authorize(&projection, &projection, &receipt, &report, &delivery).allowed);
     report.checks[0].complete();
+    report.summary = crate::domain::Summary::from_checks(&report.checks);
+    record_boundary(&mut report);
     projection.obligations[0].obligation.enforcement = Enforcement::Instruction;
     let instruction = authorize(&projection, &projection, &receipt, &report, &delivery);
     assert!(instruction.allowed);

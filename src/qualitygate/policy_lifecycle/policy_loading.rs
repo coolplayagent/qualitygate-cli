@@ -70,11 +70,6 @@ async fn load_inner(
                 .map(|(path, file)| (path.as_str(), file.bytes.as_slice())),
         )?;
         let config = catalog.resolve(&config)?;
-        let protected_paths =
-            snapshot_inputs::resolved(&config, &catalog, &options.config, options.task.as_deref());
-        if validate_inputs {
-            validate_capture(&config, &candidate, &protected_paths)?;
-        }
         let task_file = options
             .task
             .as_ref()
@@ -97,6 +92,16 @@ async fn load_inner(
                 Compiled::load(settings, &file.bytes)
             })
             .transpose()?;
+        let protected_paths = snapshot_inputs::resolved_with_task(
+            &config,
+            &catalog,
+            &options.config,
+            options.task.as_deref(),
+            task.as_ref(),
+        );
+        if validate_inputs {
+            validate_capture(&config, &candidate, &protected_paths)?;
+        }
         let plan = Plan::build(&config, task.as_ref(), &options.profile)?;
         let mut changes = BTreeSet::new();
         if trusted.is_some() && validate_inputs {

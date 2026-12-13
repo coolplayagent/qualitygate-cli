@@ -44,6 +44,17 @@ base and HEAD stay fixed. For a check of a previously selected candidate, append
 `--expect-content-digest` with its independently retained `snapshot.content_digest`
 (`sha256:` followed by 64 lowercase hexadecimal digits).
 
+```bash
+qualitygate check --worktree --profile full --format json \
+  --expect-base "$BASE_COMMIT" --expect-content-digest "$CANDIDATE_DIGEST"
+```
+
+Preserve applicable options such as `--base`, `--task` and `--policy-ref`.
+If the argv already specifies the digest, replay the complete array unchanged.
+A malformed or mismatched digest exits 2 before running project tools or
+exporting a ZIP. Compare the expected and observed identities. Never replace
+the expectation automatically. Restored bytes still require a new check.
+
 In this example, the caller saved their own unpinned path-check envelope as
 `path-receipt.json` and retained a plain report as `candidate-A-report.json`
 when selecting A. Keep both outside the worktree. Append the expected digest
@@ -101,11 +112,11 @@ the configured delivery decision.
 | `gate.complete` and `gate.decision` | Whether validation finished and whether blockers remain. |
 
 By default, line findings apply to changed lines. Findings without line
-positions apply to changed files, including deletions, renames, binary and mode
-changes. A diagnostic report with `mode: project` can also report unchanged
-locations within its producer scope. Unlocated command failures, timeouts and
-missing evidence remain gate inputs. An empty delivery does not prove
-repository-wide quality.
+positions apply to changed files, including deletions, renames, binary and
+mode changes. Explicit `mode: project` reports can retain findings on unchanged
+files even with an empty delivery. Review the [producer and report mode](../02-reference/03-projects-and-tool-reports.md). Unlocated
+command failures, timeouts and missing evidence remain gate inputs. An empty
+delivery does not prove repository-wide quality.
 
 Exact-content renames pair removed paths with new paths one-to-one in lexical
 path order. Each old path can supply only one rename: surplus identical copies

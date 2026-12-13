@@ -12,17 +12,38 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
 };
 
-pub(crate) fn apply(
+#[cfg(test)]
+fn apply(
+    result: &mut CheckResult,
+    spec: &ReportSpec,
+    data: Data,
+    baseline: Option<Data>,
+    snapshot: &Snapshot,
+    workspace: &Path,
+) -> Result<()> {
+    apply_with_budget(
+        result,
+        spec,
+        data,
+        baseline,
+        snapshot,
+        workspace,
+        &mut Default::default(),
+    )
+}
+
+pub(crate) fn apply_with_budget(
     result: &mut CheckResult,
     spec: &ReportSpec,
     mut data: Data,
     baseline: Option<Data>,
     snapshot: &Snapshot,
     workspace: &Path,
+    budget: &mut crate::adapters::diagnostic_budget::ReportBudget,
 ) -> Result<()> {
     let project = spec.mode == IncrementMode::Project;
     let delivery_lines = snapshot.delivery() && !project;
@@ -35,11 +56,18 @@ pub(crate) fn apply(
             serde_json::to_value(&data.sarif_runs)?,
         );
     }
+    let mut failure_summary = None;
+    if let Some(retries) = &data.junit_retries {
+        result.metadata.insert(
+            format!("{}:junit_retries", spec.path),
+            serde_json::to_value(retries)?,
+        );
+    }
     if let Some(tests) = &data.tests {
         let minimum = spec.minimum_tests.unwrap_or(1);
         result
             .metadata
-            .insert("tests".into(), serde_json::to_value(tests)?);
+            .insert(format!("{}:tests", spec.path), serde_json::to_value(tests)?);
         result.matched_entities = result
             .matched_entities
             .checked_add(tests.executed)
@@ -53,20 +81,33 @@ pub(crate) fn apply(
                     "Only {} tests executed; at least {minimum} required",
                     tests.executed
                 ),
-                serde_json::to_value(tests)?,
+                test_evidence(tests, &spec.path)?,
                 "Ensure the intended test suite executes and does not only skip tests",
-                "test-count",
+                &format!("test-count:{}", spec.path),
             ));
         }
-        if tests.failures > 0 {
+        if let Some(limit) = spec.maximum_flaky_tests
+            && tests.flaky > limit
+        {
             result.diagnostics.push(diagnostic(
                 &result.id,
                 None,
                 None,
+                format!("{} tests passed only after retry in {} (maximum {limit})", tests.flaky, spec.path),
+                serde_json::json!({"report":spec.path, "flaky":tests.flaky, "maximum_flaky_tests":limit}),
+                "Inspect the failed attempts in the JUnit artifact and rerun the affected tests",
+                &format!("flaky-tests:{}", spec.path),
+            ));
+        }
+        if tests.failures > 0 {
+            failure_summary = Some(diagnostic(
+                &result.id,
+                None,
+                None,
                 format!("{} executed tests failed", tests.failures),
-                serde_json::to_value(tests)?,
+                test_evidence(tests, &spec.path)?,
                 "Repair the failing test behavior and rerun the suite",
-                "test-failures",
+                &format!("test-failures:{}", spec.path),
             ));
         }
     } else if spec.minimum_tests.is_some() {
@@ -77,7 +118,8 @@ pub(crate) fn apply(
     if spec.format == ReportFormat::Javac {
         sources = sources.with_exact_cwd(result.execution.cwd.as_deref().unwrap_or("."));
     }
-    let scope = snapshot.scope_index();
+    // Empty reports and coverage-only gates need no rename index.
+    let scope = std::cell::LazyCell::new(|| snapshot.scope_index());
     if !data.coverage.is_empty() || !data.coverage_files.is_empty() {
         effective_mode = crate::report_evidence::coverage_gate::apply(
             result,
@@ -94,8 +136,8 @@ pub(crate) fn apply(
     } else if spec.minimum_coverage.is_some() || !spec.coverage_paths.is_empty() {
         bail!("Configured coverage gate requires a source inventory and coverage records");
     }
+    budget.charge_batch(result)?;
     let mut previous = BTreeMap::new();
-    let mut line_counts = BTreeMap::new();
     let mut baseline_counts = BTreeMap::new();
     let mut current_counts = BTreeMap::new();
     let mut increased = BTreeSet::new();
@@ -107,7 +149,7 @@ pub(crate) fn apply(
             require_diagnostics(&data, "ratchet")?;
         }
         for mut issue in baseline.issues {
-            normalize_issue(&mut issue, snapshot, &mut sources, true, &mut line_counts)?;
+            normalize_issue(&mut issue, &mut sources, true)?;
             if delivery_lines {
                 let selected = if is_ratchet {
                     delivery_issue(&issue, snapshot, &scope, true)
@@ -130,27 +172,26 @@ pub(crate) fn apply(
             }
         }
     }
+    // Validate even locations outside a path filter. Resolve each input once
+    // before selecting the diagnostics that apply to this check.
+    for issue in &mut data.issues {
+        normalize_issue(issue, &mut sources, false)?;
+    }
     if delivery_lines {
-        for issue in &mut data.issues {
-            normalize_issue(issue, snapshot, &mut sources, false, &mut line_counts)?;
-        }
         // Retained historical occurrences must consume baseline credit before
         // filtering, regardless of producer order. Otherwise an identical new
         // occurrence can consume that credit and disappear from the delivery.
-        if spec.mode == IncrementMode::NewDiagnostics {
-            for issue in data
-                .issues
-                .iter()
-                .filter(|issue| !delivery_issue(issue, snapshot, &scope, false))
-            {
-                if let Some(count) = previous.get_mut(&fingerprint(issue)) {
-                    *count = count.saturating_sub(1);
-                }
-            }
-        }
         let before = data.issues.len();
-        data.issues
-            .retain(|issue| delivery_issue(issue, snapshot, &scope, false));
+        data.issues.retain(|issue| {
+            let selected = delivery_issue(issue, snapshot, &scope, false);
+            if !selected
+                && spec.mode == IncrementMode::NewDiagnostics
+                && let Some(count) = previous.get_mut(&fingerprint(issue))
+            {
+                *count = count.saturating_sub(1);
+            }
+            selected
+        });
         result.metadata.insert(
             format!("{}:delivery_filtered", spec.path),
             (before - data.issues.len()).into(),
@@ -179,25 +220,25 @@ pub(crate) fn apply(
                 .context("Analyzer did not supply affected_files")?
                 .iter()
                 .map(|file| sources.map(file, false))
-                .collect::<Result<Vec<_>>>()?,
+                .collect::<Result<HashSet<_>>>()?,
         )
     } else {
         None
     };
     let mut filtered = 0;
-    for mut issue in data.issues {
-        normalize_issue(&mut issue, snapshot, &mut sources, false, &mut line_counts)?;
-        let identity = fingerprint(&issue);
-        let mut displayed = IssueLocation {
-            file: issue.file.clone(),
-            line: issue.line,
-            end_line: None,
-            symbol: issue.symbol.clone(),
-        };
-        if let Some(first) = issue.locations.first() {
-            displayed = first.clone();
-        }
-        if delivery_lines {
+    for issue in data.issues {
+        let identity = std::cell::LazyCell::new(|| fingerprint(&issue));
+        let mut displayed = issue
+            .locations
+            .first()
+            .cloned()
+            .unwrap_or_else(|| IssueLocation {
+                file: issue.file.clone(),
+                line: issue.line,
+                end_line: None,
+                symbol: issue.symbol.clone(),
+            });
+        if delivery_lines && !issue.locations.is_empty() {
             select_location(&issue, &mut displayed, |location| {
                 Ok(scope.selects_diagnostic(
                     location.file.as_deref(),
@@ -219,7 +260,7 @@ pub(crate) fn apply(
                     .as_deref()
                     .is_none_or(|file| snapshot.feedback_includes(file)))
             })?,
-            IncrementMode::ChangedLines if snapshot.delivery() => true,
+            IncrementMode::ChangedLines if delivery_lines => true,
             IncrementMode::ChangedLines => select_location(&issue, &mut displayed, |location| {
                 let file = location
                     .file
@@ -241,9 +282,11 @@ pub(crate) fn apply(
                     .file
                     .as_ref()
                     .context("Cannot map diagnostic to affected scope")?;
-                Ok(affected.as_ref().is_some_and(|files| files.contains(file)))
+                Ok(affected
+                    .as_ref()
+                    .is_some_and(|files| files.contains(file.as_str())))
             })?,
-            IncrementMode::NewDiagnostics => match previous.get_mut(&identity) {
+            IncrementMode::NewDiagnostics => match previous.get_mut(&*identity) {
                 Some(count) if *count > 0 => {
                     *count -= 1;
                     false
@@ -276,7 +319,11 @@ pub(crate) fn apply(
             &identity,
         );
         normalized.file = displayed.file;
-        result.diagnostics.push(normalized);
+        budget.push(result, normalized)?;
+    }
+    // The first retained repair should describe a concrete failure when available.
+    if let Some(summary) = failure_summary {
+        budget.push(result, summary)?;
     }
     result.metadata.insert(
         format!("{}:mode", spec.path),
@@ -286,6 +333,12 @@ pub(crate) fn apply(
         .metadata
         .insert(format!("{}:filtered", spec.path), filtered.into());
     Ok(())
+}
+
+fn test_evidence(tests: &crate::adapters::reports::Tests, path: &str) -> Result<serde_json::Value> {
+    let mut evidence = serde_json::to_value(tests)?;
+    evidence["report"] = path.into();
+    Ok(evidence)
 }
 
 fn delivery_issue(
@@ -342,6 +395,7 @@ fn count_key(issue: &Issue) -> ratchet::Key {
 
 fn require_diagnostics(data: &Data, mode: &str) -> Result<()> {
     if data.tests.is_some()
+        || data.junit_retries.is_some()
         || !data.coverage.is_empty()
         || !data.coverage_files.is_empty()
         || !data.coverage_roots.is_empty()
@@ -373,81 +427,26 @@ fn fingerprint(issue: &Issue) -> String {
                 .as_bytes(),
         );
     }
-    snapshot::digest(
-        format!(
-            "{}\0{}\0{}\0{}",
-            issue.rule,
-            issue.file.as_deref().unwrap_or(""),
-            issue.symbol.as_deref().unwrap_or(""),
-            issue.message
-        )
-        .as_bytes(),
-    )
+    let fields = [
+        issue.rule.as_str(),
+        issue.file.as_deref().unwrap_or(""),
+        issue.symbol.as_deref().unwrap_or(""),
+        issue.message.as_str(),
+    ];
+    // Preserve historical identities where NUL unambiguously separates
+    // fields. JSON can also encode NUL inside a field. A JSON string array
+    // has no raw NUL and cannot alias the location-set tuple above.
+    if fields.iter().any(|field| field.contains('\0')) {
+        return snapshot::digest(&serde_json::to_vec(&fields).expect("serializable fields"));
+    }
+    snapshot::digest(fields.join("\0").as_bytes())
 }
 
-fn normalize_issue(
-    issue: &mut Issue,
-    snapshot: &Snapshot,
-    sources: &mut Sources<'_>,
-    base: bool,
-    line_counts: &mut BTreeMap<(bool, String), usize>,
-) -> Result<()> {
+fn normalize_issue(issue: &mut Issue, sources: &mut Sources<'_>, base: bool) -> Result<()> {
     for location in &mut issue.locations {
-        normalize_location(location, snapshot, sources, base, line_counts)?;
+        sources.normalize_location(&mut location.file, location.line, location.end_line, base)?;
     }
-    let mut location = IssueLocation {
-        file: issue.file.clone(),
-        line: issue.line,
-        end_line: None,
-        symbol: issue.symbol.clone(),
-    };
-    normalize_location(&mut location, snapshot, sources, base, line_counts)?;
-    issue.file = location.file;
-    Ok(())
-}
-
-fn normalize_location(
-    location: &mut IssueLocation,
-    snapshot: &Snapshot,
-    sources: &mut Sources<'_>,
-    base: bool,
-    line_counts: &mut BTreeMap<(bool, String), usize>,
-) -> Result<()> {
-    if let Some(file) = &location.file {
-        let mapped = sources.map(file, base)?;
-        if let Some(line) = location.line {
-            let key = (base, mapped.clone());
-            let count = if let Some(count) = line_counts.get(&key) {
-                *count
-            } else {
-                let files = if base {
-                    &snapshot.base_files
-                } else {
-                    &snapshot.files
-                };
-                let count = std::str::from_utf8(&files[&mapped].bytes)?
-                    .lines()
-                    .count()
-                    .max(1);
-                line_counts.insert(key, count);
-                count
-            };
-            if line == 0
-                || line > count
-                || location
-                    .end_line
-                    .is_some_and(|end| end < line || end > count)
-            {
-                bail!("Report location is outside the selected source: {file}");
-            }
-        }
-        location.file = Some(if base {
-            sources.remap_baseline(mapped)
-        } else {
-            mapped
-        });
-    }
-    Ok(())
+    sources.normalize_location(&mut issue.file, issue.line, None, base)
 }
 
 fn select_location(
@@ -455,14 +454,11 @@ fn select_location(
     displayed: &mut IssueLocation,
     matches: impl Fn(&IssueLocation) -> Result<bool>,
 ) -> Result<bool> {
-    let fallback = [displayed.clone()];
-    let locations = if issue.locations.is_empty() {
-        &fallback[..]
-    } else {
-        &issue.locations
-    };
+    if issue.locations.is_empty() {
+        return matches(displayed);
+    }
     let mut unresolved = None;
-    for location in locations {
+    for location in &issue.locations {
         match matches(location) {
             Ok(true) => {
                 *displayed = location.clone();

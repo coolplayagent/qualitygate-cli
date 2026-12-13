@@ -112,6 +112,7 @@ fn matched_entity_totals_reject_overflow_across_test_and_coverage_reports() {
                 executed,
                 failures,
                 skipped: 0,
+                ..Default::default()
             }),
             ..Data::default()
         };
@@ -317,6 +318,9 @@ fn affected_scope_includes_unchanged_files_and_requires_explicit_impact_evidence
     assert_eq!(result.diagnostics[0].file.as_deref(), Some("src/b.rs"));
 }
 
+#[path = "project_diagnostics_tests.rs"]
+mod project_diagnostics;
+
 #[test]
 fn report_locations_must_map_uniquely_to_checked_sources() {
     let snapshot = snapshot();
@@ -354,6 +358,7 @@ fn test_statistics_cannot_claim_success_with_failures_or_missing_counts() {
                 executed,
                 failures,
                 skipped: 0,
+                ..Default::default()
             }),
             ..Data::default()
         };
@@ -638,6 +643,38 @@ fn unresolved_locations_and_impossible_source_ranges_cannot_disappear() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn embedded_separators_cannot_shift_baseline_credit_across_fields() {
+    let mut historical = issue("src/a.rs", 1);
+    assert_eq!(
+        fingerprint(&historical),
+        snapshot::digest(b"rule\0src/a.rs\0symbol\0real finding")
+    );
+    historical.message = "key\0value".into();
+    let mut current = historical.clone();
+    current.symbol = Some("symbol\0key".into());
+    current.message = "value".into();
+    assert_ne!(fingerprint(&historical), fingerprint(&current));
+    let mut moved = historical.clone();
+    moved.line = Some(2);
+    assert_eq!(fingerprint(&historical), fingerprint(&moved));
+    let mut result = pending();
+    apply_data(
+        &mut result,
+        &spec("new_diagnostics"),
+        data(vec![current, moved]),
+        Some(data(vec![historical])),
+    )
+    .unwrap();
+    assert_eq!(result.metadata["report:filtered"], 1);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(result.diagnostics[0].message, "value");
+    assert_eq!(
+        data_from_evidence(&result).symbol.as_deref(),
+        Some("symbol\0key")
+    );
 }
 
 #[test]

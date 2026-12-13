@@ -2,6 +2,30 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:qualitygate:feedback:1",
   "title": "Qualitygate bounded feedback v1",
+  "$defs": {
+    "replay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["omitted", "argv", "report_pointer"],
+      "properties": {
+        "report_pointer": {"type": "string"},
+        "omitted": {"type": "boolean"},
+        "argv": {"type": ["array", "null"]}
+      },
+      "if": {"properties": {"omitted": {"const": true}}},
+      "then": {"properties": {"argv": {"type": "null"}}},
+      "else": {
+        "properties": {
+          "argv": {
+            "type": "array",
+            "minItems": 1,
+            "prefixItems": [{"type": "string", "minLength": 1}],
+            "items": {"type": "string"}
+          }
+        }
+      }
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -40,8 +64,8 @@
       "type": "string"
     },
     "max_bytes": {"type": "integer", "minimum": 4096, "maximum": 262144},
-    "scope": {"type": "string"},
-    "profile": {"type": "string"},
+    "scope": {"enum": ["task", "delivery", "repository", "path"]},
+    "profile": {"enum": ["full", "quick"]},
     "snapshot": {
       "type": "object",
       "properties": {
@@ -49,7 +73,18 @@
       }
     },
     "policy": {"type": "object"},
-    "task": {"type": "object"},
+    "task": {
+      "type": "object",
+      "required": ["id", "report_pointer"],
+      "properties": {
+        "id": {
+          "type": ["object", "null"],
+          "required": ["text", "truncated"],
+          "properties": {"text": {"type": "string", "minLength": 1}, "truncated": {"type": "boolean"}}
+        },
+        "report_pointer": {"const": "/plan"}
+      }
+    },
     "delivery_ready": {"type": "boolean"},
     "full_report": {
       "type": "object",
@@ -128,8 +163,14 @@
       ]
     },
     "acceptance": {"type": "object"},
-    "recheck": {"type": "object"},
-    "delivery_recheck": {"type": "object"},
+    "recheck": {
+      "$ref": "#/$defs/replay",
+      "properties": {"report_pointer": {"const": "/context/recheck"}}
+    },
+    "delivery_recheck": {
+      "$ref": "#/$defs/replay",
+      "properties": {"report_pointer": {"const": "/context/delivery_recheck"}}
+    },
     "verification": {"type": "object"},
     "evidence_availability": {"type": "string"},
     "diagnostic_evidence": {"type": "string"},
@@ -138,6 +179,31 @@
     }
   },
   "allOf": [
+    {
+      "if": {"properties": {"delivery_ready": {"const": true}}},
+      "then": {
+        "properties": {
+          "profile": {"const": "full"},
+          "scope": {"const": "task"},
+          "gate": {"properties": {"complete": {"const": true}, "decision": {"const": "pass"}}},
+          "pending_delivery_checks": {"properties": {"total": {"const": 0}}},
+          "task": {"properties": {"id": {"type": "object"}}},
+          "policy": {
+            "required": ["task_contract_digest"],
+            "properties": {"task_contract_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {"properties": {"recheck": {"properties": {"omitted": {"const": true}}}}},
+          {"properties": {"delivery_recheck": {"properties": {"omitted": {"const": true}}}}}
+        ]
+      },
+      "then": {"properties": {"truncated": {"const": true}}}
+    },
     {
       "if": {"properties": {"gate": {"properties": {"complete": {"const": false}}}}},
       "then": {"properties": {"gate": {"properties": {"decision": {"const": "incomplete"}}}, "delivery_ready": {"const": false}}}

@@ -2,7 +2,7 @@
 
 use crate::domain::check_scope::CheckScope;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Retained diagnostics per check; byte size uses compact UTF-8 JSON with replay arguments.
 pub const MAX_DIAGNOSTICS: usize = 10_000;
@@ -154,6 +154,109 @@ impl DeliveryEligibility {
 }
 
 impl Report {
+    /// Check a persisted, unfiltered result before using it across a process
+    /// boundary. Acquisition or policy gaps can only prefix the blockers that
+    /// can be independently recovered from the planned results.
+    pub fn validate_recorded_results(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        let plan = &self.plan;
+        let required: HashSet<_> = plan.required_checks.iter().collect();
+        let mut seen = HashSet::with_capacity(self.checks.len());
+        let mut mapped = HashSet::with_capacity(plan.acceptance.len());
+        ensure!(
+            required.len() == plan.required_checks.len()
+                && plan.task_id.is_none() == plan.acceptance.is_empty()
+                && plan
+                    .execution_order
+                    .iter()
+                    .eq(self.checks.iter().map(|check| &check.id))
+                && self.checks.iter().all(|check| {
+                    !check.id.trim().is_empty()
+                        && seen.insert(&check.id)
+                        && required.contains(&check.id) == check.required
+                })
+                && required.is_subset(&seen)
+                // All task checks (including optional ones) enter the full
+                // plan. Quick profiles may omit them while keeping the map.
+                && plan.acceptance.iter().all(|(criterion, check)| {
+                    !criterion.trim().is_empty()
+                        && !check.trim().is_empty()
+                        && mapped.insert(check)
+                        && (self.profile == "quick" || seen.contains(check))
+                })
+                && (plan.acceptance_descriptions.is_empty()
+                    || (plan.acceptance_descriptions.keys().eq(plan.acceptance.keys())
+                        && plan.acceptance_descriptions.values().all(|text| !text.trim().is_empty())))
+                && plan
+                    .pending_delivery_checks
+                    .iter()
+                    .all(|id| !id.trim().is_empty() && seen.insert(id))
+                && self.summary == Summary::from_checks(&self.checks),
+            "Report summary or planned check inventory does not match the unfiltered results"
+        );
+        let recovered = crate::domain::evaluate(&self.checks, &plan.required_checks, &[]);
+        let gate = &self.gate;
+        let exact = gate.decision == recovered.decision && gate.blockers == recovered.blockers;
+        let extra_gaps = gate.decision == crate::domain::Decision::Incomplete
+            && gate.blockers.len() > recovered.blockers.len()
+            && gate.blockers.ends_with(&recovered.blockers)
+            && gate
+                .blockers
+                .iter()
+                .all(|blocker| !blocker.trim().is_empty());
+        ensure!(
+            gate.complete == (gate.decision != crate::domain::Decision::Incomplete)
+                && (!gate.complete || self.policy.changes.is_empty())
+                && (exact || extra_gaps),
+            "Report gate contradicts the recorded check results"
+        );
+        ensure!(
+            self.selection.as_ref().is_some_and(|selection| selection
+                .matches_context(&self.snapshot.content_digest)
+                && self.verification.matches_selection(selection, &self.checks)),
+            "Report selection or limits contradict the recorded snapshot"
+        );
+        ensure!(
+            self.verification.matches_check(
+                gate,
+                &self.checks,
+                &self.profile,
+                self.scope == "path"
+            ),
+            "Report verification claims contradict the recorded checks, gate or scope"
+        );
+        Ok(())
+    }
+
+    /// Task-specific feedback flag. Explicit repository or path selection
+    /// cannot satisfy delivery. Legacy reports may lack selection evidence.
+    pub fn task_delivery_ready(&self) -> bool {
+        self.scope == "task"
+            && self
+                .plan
+                .task_id
+                .as_ref()
+                .is_some_and(|id| !id.trim().is_empty())
+            && self
+                .policy
+                .task_contract_digest
+                .as_ref()
+                .is_some_and(|digest| !digest.is_empty())
+            && DeliveryEligibility::assess(
+                &self.profile,
+                &self.scope,
+                Some(
+                    self.selection
+                        .as_ref()
+                        .map_or(CheckScope::Delivery, |s| s.mode),
+                ),
+                self.gate.decision,
+                self.gate.complete,
+                self.plan.pending_delivery_checks.len(),
+            )
+            .eligible
+    }
+
     /// Whether the verified delivery exporter can use this exact check.
     pub fn delivery_eligibility(&self) -> DeliveryEligibility {
         DeliveryEligibility::assess(
@@ -273,7 +376,7 @@ pub struct Execution {
     pub artifacts: Vec<Artifact>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     pub path: String,
     pub digest: String,
@@ -289,7 +392,7 @@ pub struct CheckResult {
     pub applicability: Applicability,
     pub execution: Execution,
     pub verdict: Option<Verdict>,
-    /// All retained diagnostics were independently classified before a coverage gap was recorded.
+    /// Retained findings were classified independently of the missing evidence.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub independent_findings: bool,
     pub matched_entities: usize,
@@ -300,13 +403,24 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
-    pub fn has_confirmed_findings(&self) -> bool {
+    pub fn is_completed(&self) -> bool {
         self.execution.status == ExecutionStatus::Completed
             && self.applicability == Applicability::Applicable
             && matches!(self.verdict, Some(Verdict::Pass | Verdict::Fail))
+    }
+
+    pub fn has_confirmed_findings(&self) -> bool {
+        self.is_completed()
             || self.independent_findings
                 && self.execution.status == ExecutionStatus::Blocked
+                && self.applicability != Applicability::NotApplicable
+                && self
+                    .execution
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| !reason.trim().is_empty())
                 && self.verdict.is_none()
+                && !self.diagnostics.is_empty()
     }
 
     pub fn finding_severity(&self, diagnostic: &Diagnostic) -> Severity {
@@ -383,6 +497,12 @@ impl CheckResult {
         self.execution.status = status;
         self.execution.reason = Some(reason.into());
         self.verdict = None;
+    }
+
+    /// Only for a coverage gap after classification of all available inputs.
+    pub fn block_with_findings(&mut self, reason: impl Into<String>) {
+        self.block(ExecutionStatus::Blocked, reason);
+        self.independent_findings = !self.diagnostics.is_empty();
     }
 
     /// A skip requires a positive non-applicability explanation.

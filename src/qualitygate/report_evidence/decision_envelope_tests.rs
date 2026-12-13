@@ -319,28 +319,215 @@ fn validation_and_selfcheck_outcomes_bind_their_own_sources() {
 
 fn feedback(report: &Report) -> Value {
     let mut payload = json!({"kind": "agent_feedback", "run_id": report.run_id,
-        "gate": report.gate, "snapshot": report.snapshot, "full_report": artifact()});
-    for key in [
-        "findings",
-        "execution_gaps",
-        "blockers",
-        "pending_delivery_checks",
-        "acceptance",
-    ] {
-        payload[key] = json!({"items": [{"report_pointer": "/checks/0"}], "omitted": 0});
+        "gate": report.gate, "snapshot": report.snapshot, "full_report": artifact(),
+        "profile":report.profile, "scope":report.scope, "policy":report.policy,
+        "task":crate::domain::feedback::task_reference(report),
+        "delivery_ready":report.task_delivery_ready(),
+        "recheck":{"argv":null,"report_pointer":"/context/recheck","omitted":true},
+        "delivery_recheck":{"argv":null,"report_pointer":"/context/delivery_recheck","omitted":true},
+        "truncated":true});
+    payload["policy"]["changes"] = json!(report.policy.changes.len());
+    for key in FEEDBACK_SECTIONS {
+        payload[key] = json!({"items": [], "omitted": 0, "total": 0, "filtered": 0});
     }
     payload
 }
 
+fn report_with_findings(count: usize) -> Report {
+    let mut source = report();
+    let mut check = CheckResult::pending("tests", true, Severity::Warning);
+    check.diagnostics = vec![diagnostic(); count];
+    check.complete();
+    source.checks.push(check);
+    source.gate = evaluate(&source.checks, &[], &[]);
+    source
+}
+
+#[test]
+fn bounded_feedback_discloses_the_first_omission_and_keeps_the_timeout_visible() {
+    use crate::domain::check_scope::{CheckScope, ScopeEvidence};
+    let mut source = report_with_findings(3);
+    source.policy.task_contract_digest = None;
+    source.selection = Some(ScopeEvidence {
+        mode: CheckScope::Delivery,
+        ..ScopeEvidence::default()
+    });
+    source.context = Some(crate::domain::ReportContext {
+        report_path: artifact().path,
+        recheck: Recheck {
+            argv: vec!["qualitygate".into(), "check".into()],
+        },
+        delivery_recheck: Recheck {
+            argv: vec!["qualitygate".into(), "check".into(), "--worktree".into()],
+        },
+    });
+    let mut timeout = CheckResult::pending("slow", true, Severity::Error);
+    timeout.block(ExecutionStatus::TimedOut, "deadline reached");
+    source.checks.push(timeout);
+    source.plan.required_checks = vec!["tests".into(), "slow".into()];
+    source.plan.execution_order = source.plan.required_checks.clone();
+    source.summary = Summary::from_checks(&source.checks);
+    source.gate = evaluate(&source.checks, &source.plan.required_checks, &[]);
+    source.verification.conclusion = VerificationBoundary::conclusion(source.gate.decision).into();
+    let payload: Value = serde_json::from_str(
+        &crate::domain::feedback::render(&source, artifact(), 32768, None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload["truncated"], false);
+    let full =
+        DecisionEnvelope::from_feedback_with_eligibility(&source, payload.clone(), true).unwrap();
+
+    // One byte short including LF. Changing "false" to "true" alone must not
+    // claim truncation while leaving every row, shape and command untouched.
+    let limit = serde_json::to_vec(&full).unwrap().len();
+    let mut preview = full.clone();
+    let output = preview.bounded_feedback_json(limit).unwrap();
+    assert!(output.len() < limit);
+    assert_eq!(preview.execution.omissions, ["findings"]);
+    assert_eq!(preview.payload["findings"]["omitted"], 1);
+    assert_eq!(
+        preview.payload["findings"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(preview.payload["execution_gaps"], payload["execution_gaps"]);
+    assert_eq!(preview.bounded_feedback_json(limit).unwrap(), output);
+    DecisionEnvelope::parse(output.as_bytes()).unwrap();
+
+    source.verification.verified_shapes =
+        vec!["tests: checked".repeat(12), "slow: timed out".into()];
+    let mut with_shapes =
+        DecisionEnvelope::from_feedback_with_eligibility(&source, payload.clone(), true).unwrap();
+    let output = with_shapes.bounded_feedback_json(limit + 64).unwrap();
+    let parsed = DecisionEnvelope::parse(output.as_bytes()).unwrap();
+    assert_eq!(parsed.execution.omissions, ["verification_shapes"]);
+    assert!(parsed.verification.verified_shapes.is_empty());
+    assert_eq!(parsed.payload["findings"], payload["findings"]);
+
+    // Set the tight limit independently, keeping exactly one gap and no other
+    // preview rows or argv. All evidence pointers and the gate must survive.
+    let mut minimal = full.clone();
+    minimal.compact_feedback().unwrap();
+    minimal
+        .execution
+        .omissions
+        .retain(|key| key != "execution_gaps");
+    minimal.payload["execution_gaps"] = payload["execution_gaps"].clone();
+    for key in ["recheck", "delivery_recheck"] {
+        minimal.payload[key]["argv"] = Value::Null;
+        minimal.payload[key]["omitted"] = json!(true);
+    }
+    let bytes = serde_json::to_vec(&minimal).unwrap().len() + 1;
+    let mut reduced = full.clone();
+    let output = reduced.bounded_feedback_json(bytes).unwrap();
+    assert_eq!(output.len() + 1, bytes);
+    let parsed = DecisionEnvelope::parse(output.as_bytes()).unwrap();
+    assert_eq!(parsed.payload, minimal.payload);
+    assert_eq!(parsed.gate.route, Route::InspectGap);
+    assert_eq!(
+        parsed.payload["execution_gaps"]["items"][0]["report_pointer"],
+        "/checks/1"
+    );
+}
+
+#[test]
+fn bounded_feedback_removes_only_the_rows_needed_and_never_splits_argv() {
+    let mut source = report_with_findings(21);
+    source
+        .verification
+        .known_limits
+        .push("Scope still applies".into());
+    source
+        .verification
+        .unverified_assumptions
+        .push("Desktop only".into());
+    let mut payload = feedback(&source);
+    payload["findings"]["items"] = Value::Array(
+        (0..12)
+            .map(|i| json!({"message":"错\n\"".repeat(80),"index":i}))
+            .collect(),
+    );
+    payload["findings"]["omitted"] = json!(9);
+    payload["findings"]["total"] = json!(21);
+    payload["truncated"] = json!(true);
+    let argv = json!(["qualitygate", "check", "x".repeat(2000)]);
+    let command = Recheck {
+        argv: serde_json::from_value(argv.clone()).unwrap(),
+    };
+    source.context = Some(crate::domain::ReportContext {
+        report_path: artifact().path,
+        recheck: command.clone(),
+        delivery_recheck: command,
+    });
+    for key in ["recheck", "delivery_recheck"] {
+        payload[key] =
+            json!({"argv":argv, "omitted":false, "report_pointer":format!("/context/{key}")});
+    }
+    let full = DecisionEnvelope::from_feedback(&source, payload).unwrap();
+    let bytes = serde_json::to_vec(&full).unwrap().len() + 1;
+    let mut exact = full.clone();
+    assert_eq!(exact.bounded_feedback_json(bytes).unwrap().len() + 1, bytes);
+    assert_eq!(exact.decision_id, full.decision_id);
+    let mut small = full.clone();
+    let output = small.bounded_feedback_json(bytes - 1).unwrap();
+    assert!(output.len() + 1 < bytes);
+    assert_eq!(
+        small.payload["findings"]["items"].as_array().unwrap().len(),
+        11
+    );
+    assert_eq!(small.payload["findings"]["omitted"], 10);
+    assert_eq!(small.payload["recheck"]["argv"], argv);
+    assert_eq!(small.payload["delivery_recheck"]["argv"], argv);
+    assert_eq!(small.bounded_feedback_json(bytes - 1).unwrap(), output);
+    let output = small.bounded_feedback_json(4096).unwrap();
+    let small = DecisionEnvelope::parse(output.as_bytes()).unwrap();
+    assert!(output.len() < 4096);
+    assert_eq!(small.payload["findings"]["items"][0]["index"], 0);
+    for key in ["recheck", "delivery_recheck"] {
+        assert_eq!(small.payload[key]["argv"], Value::Null);
+        assert_eq!(small.payload[key]["omitted"], true);
+        assert_eq!(
+            small.payload[key]["report_pointer"],
+            format!("/context/{key}")
+        );
+    }
+    assert_eq!(
+        small.verification.known_limits,
+        source.verification.known_limits
+    );
+    assert_eq!(
+        small.verification.unverified_assumptions,
+        source.verification.unverified_assumptions
+    );
+    assert!(small.clone().bounded_feedback_json(8).is_err());
+    assert!(
+        DecisionEnvelope::from_check(&source)
+            .unwrap()
+            .bounded_feedback_json(8192)
+            .is_err()
+    );
+}
+
 #[test]
 fn compact_feedback_preserves_full_evidence_and_counts_removed_previews_once() {
-    let mut source = report();
+    let mut source = report_with_findings(3);
+    source
+        .plan
+        .acceptance
+        .insert("behavior".into(), "tests".into());
     source
         .verification
         .verified_shapes
         .push("checked source".into());
     let mut payload = feedback(&source);
+    payload["findings"]["items"] = json!([{"report_pointer":"/checks/0/diagnostics/0"}]);
+    payload["findings"]["total"] = json!(3);
+    payload["acceptance"]["items"] = json!([{"report_pointer":"/plan/acceptance"}]);
+    payload["acceptance"]["total"] = json!(1);
     payload["findings"]["omitted"] = json!(2);
+    payload["truncated"] = json!(true);
     let mut envelope = DecisionEnvelope::from_feedback(&source, payload).unwrap();
     let original_id = envelope.decision_id.clone();
     envelope.compact_feedback().unwrap();
@@ -418,6 +605,170 @@ fn retained_v1_envelope_keeps_its_original_identity_without_a_summary_field() {
     assert!(DecisionEnvelope::parse(&serde_json::to_vec(&altered).unwrap()).is_err());
     envelope.protocol_version = PROTOCOL_VERSION.into();
     rejects_rebound(envelope, "Decision summary conflicts");
+}
+
+#[test]
+fn feedback_task_identity_ready_flag_and_retained_commands_must_match_the_source() {
+    use crate::domain::check_scope::{CheckScope, ScopeEvidence};
+    let mut source = report();
+    source.scope = "task".into();
+    source.selection = Some(ScopeEvidence {
+        mode: CheckScope::Delivery,
+        ..ScopeEvidence::default()
+    });
+    source.plan.task_id = Some("功能".repeat(64));
+    source.context = Some(crate::domain::ReportContext {
+        report_path: artifact().path,
+        recheck: Recheck {
+            argv: vec!["qualitygate".into(), "check".into()],
+        },
+        delivery_recheck: Recheck {
+            argv: vec!["qualitygate".into(), "check".into(), "--worktree".into()],
+        },
+    });
+    let payload: Value = serde_json::from_str(
+        &crate::domain::feedback::render(&source, artifact(), 32768, None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload["delivery_ready"], true);
+    assert_eq!(payload["task"]["id"]["truncated"], true);
+    let sealed = DecisionEnvelope::from_feedback(&source, payload.clone()).unwrap();
+    for (pointer, value) in [
+        ("/task/id/text", json!("other")),
+        ("/delivery_ready", json!(false)),
+        ("/recheck/argv/1", json!("different")),
+        ("/delivery_recheck/argv", json!(["qualitygate", "check"])),
+    ] {
+        let mut changed = payload.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            DecisionEnvelope::from_feedback(&source, changed).is_err(),
+            "{pointer}"
+        );
+    }
+    for (pointer, value) in [
+        ("/scope", json!("path")),
+        ("/profile", json!("quick")),
+        ("/task/id", Value::Null),
+        ("/delivery_ready", json!("yes")),
+    ] {
+        let mut changed = sealed.clone();
+        *changed.payload.pointer_mut(pointer).unwrap() = value;
+        rejects_rebound(changed, "Feedback task readiness");
+    }
+    for (pointer, value) in [
+        (
+            "/recheck/report_pointer",
+            json!("/context/delivery_recheck"),
+        ),
+        ("/recheck/omitted", json!(true)),
+        ("/recheck/argv", json!(["", "check"])),
+        ("/delivery_recheck/argv/1", json!(2)),
+        ("/delivery_recheck/omitted", Value::Null),
+    ] {
+        let mut changed = sealed.clone();
+        *changed.payload.pointer_mut(pointer).unwrap() = value;
+        rejects_rebound(changed, "Feedback replay");
+    }
+    let mut changed = sealed;
+    changed.payload["truncated"] = json!(false);
+    changed.payload["recheck"]["omitted"] = json!(true);
+    changed.payload["recheck"]["argv"] = Value::Null;
+    rejects_rebound(changed, "Feedback replay");
+    source.selection = Some(ScopeEvidence::default());
+    let mut blocked =
+        DecisionEnvelope::from_feedback_with_eligibility(&source, feedback(&source), true).unwrap();
+    assert_eq!(blocked.payload["delivery_ready"], false);
+    blocked.payload["delivery_ready"] = json!(true);
+    rejects_rebound(blocked, "Feedback task readiness");
+}
+
+#[test]
+fn feedback_rejects_inconsistent_sources_invalid_artifacts_and_rebound_counts() {
+    let mut source = report_with_findings(1);
+    source.context = Some(crate::domain::ReportContext {
+        report_path: artifact().path,
+        recheck: Recheck::default(),
+        delivery_recheck: Recheck::default(),
+    });
+    let mut payload = feedback(&source);
+    payload["findings"] = json!({"items":[],"omitted":1,"total":1,"filtered":0});
+    payload["truncated"] = json!(true);
+    let original = DecisionEnvelope::from_feedback(&source, payload.clone()).unwrap();
+    for (pointer, replacement) in [
+        ("/scope", json!("path")),
+        ("/profile", json!("quick")),
+        ("/full_report/path", json!("another-report.json")),
+        (
+            "/snapshot/content_digest",
+            json!(digest(b"another content")),
+        ),
+        ("/policy/changes", json!(1)),
+        ("/policy/rules_digest", json!(digest(b"another rule set"))),
+        ("/findings/total", json!(0)),
+        ("/acceptance/total", json!(1)),
+        ("/blockers/total", json!(1)),
+    ] {
+        let mut changed = payload.clone();
+        *changed.pointer_mut(pointer).unwrap() = replacement;
+        assert!(
+            DecisionEnvelope::from_feedback(&source, changed).is_err(),
+            "{pointer}"
+        );
+    }
+    for key in ["config_digest", "task_contract_digest", "trust"] {
+        let mut changed = original.clone();
+        changed.payload["policy"][key] = json!(digest(b"another policy"));
+        rejects_rebound(changed, "Feedback payload conflicts");
+    }
+    for (key, value) in [
+        ("total", json!(2)),
+        ("items", json!(null)),
+        ("filtered", json!(u64::MAX)),
+        ("filtered", json!(null)),
+    ] {
+        let mut changed = original.clone();
+        changed.payload["findings"][key] = value;
+        rejects_rebound(changed, "Feedback inventory total");
+    }
+    for item in ["unknown", "findings", "verification_shapes"] {
+        let mut changed = original.clone();
+        changed.execution.omissions.push(item.into());
+        changed
+            .verification
+            .verified_shapes
+            .push("still here".into());
+        rejects_rebound(changed, "Feedback omission inventory");
+    }
+    let mut changed = original;
+    changed.payload["truncated"] = json!(false);
+    rejects_rebound(changed, "Feedback truncation conflicts");
+    let mut invalid = artifact();
+    invalid.digest = "bad".into();
+    source.checks[0].execution.artifacts.push(invalid);
+    assert!(
+        DecisionEnvelope::from_feedback(&source, payload)
+            .unwrap_err()
+            .to_string()
+            .contains("evidence reference")
+    );
+}
+
+#[test]
+fn sealed_identity_keeps_the_original_empty_id_wire_format() {
+    let source = report_with_findings(2);
+    for include_eligibility in [false, true] {
+        let envelope =
+            DecisionEnvelope::from_check_with_eligibility(&source, include_eligibility).unwrap();
+        let mut empty_id = envelope.clone();
+        empty_id.decision_id.clear();
+        let expected = digest(&serde_json::to_vec(&empty_id).unwrap());
+        assert_eq!(envelope.decision_id, expected);
+        let parsed =
+            DecisionEnvelope::parse(&serde_json::to_vec_pretty(&envelope).unwrap()).unwrap();
+        assert_eq!(parsed.decision_id, expected);
+        parsed.validate().unwrap();
+    }
 }
 
 #[test]

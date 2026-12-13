@@ -59,6 +59,114 @@ fn main() {
 }
 
 #[test]
+fn project_diagnostics_on_unchanged_files_block_export_and_malformed_reports_stop_the_check() {
+    let checkout = fixture();
+    let root = checkout.path();
+    let (_external, producer) = driver();
+    let destination = tempfile::tempdir().unwrap();
+    let source = root.join("input.txt");
+    let issue = json!({"rule":"consumer","file":"hello.txt","line":1,"message":"obsolete API"});
+    let policy = json!({"schema_version":1,
+        "requires":{"capabilities":["reports.project-diagnostics.v1"]},
+        "checks":[{
+            "id":"project","argv":[producer],"tools":[{"id":"lint","argv":[producer,"--version"]}],
+            "reports":[{"path":"report.out","format":"diagnostics","mode":"project"}]
+        }]
+    });
+    fs::write(root.join("qualitygate.yaml"), policy.to_string()).unwrap();
+    fs::write(&source, json!({"issues":[issue]}).to_string()).unwrap();
+    let export = |exit| {
+        report(
+            &cli(
+                root,
+                &[
+                    "check",
+                    "--worktree",
+                    "--profile",
+                    "full",
+                    "--export-delivery",
+                    destination.path().to_str().unwrap(),
+                    "--format",
+                    "json",
+                ],
+            ),
+            exit,
+        )
+    };
+    let blocked = export(1);
+    assert_eq!(
+        blocked["report"]["checks"][0]["diagnostics"][0]["file"],
+        "hello.txt"
+    );
+    assert_eq!(
+        blocked["report"]["checks"][0]["metadata"]["report.out:mode"],
+        "project"
+    );
+    assert!(blocked["delivery"].is_null());
+    let partial = report(
+        &cli(
+            root,
+            &[
+                "check",
+                "--path",
+                "input.txt",
+                "--profile",
+                "full",
+                "--format",
+                "json",
+            ],
+        ),
+        0,
+    );
+    assert_eq!(partial["scope"], "path");
+    assert_eq!(partial["checks"][0]["metadata"]["report.out:filtered"], 1);
+    assert_eq!(
+        partial["snapshot"]["content_digest"],
+        blocked["report"]["snapshot"]["content_digest"]
+    );
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["commit", "-qm", "keep the diagnostic with no new changes"],
+    );
+    let empty = export(1);
+    assert_eq!(empty["report"]["selection"]["empty_delivery"], true);
+    assert_eq!(
+        empty["report"]["checks"][0]["diagnostics"][0]["file"],
+        "hello.txt"
+    );
+    assert!(
+        empty["report"]["verification"]["known_limits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message.as_str().unwrap().contains("mode project"))
+    );
+    assert!(empty["delivery"].is_null());
+    for broken in [
+        json!({"issues":[],"tests":{"executed":1,"failures":0,"skipped":0}}),
+        json!({"issues":[],"coverage_files":["hello.txt"]}),
+        json!({"issues":[{"rule":"R","file":"absent.txt","line":1,"message":"lost"}]}),
+    ] {
+        let raw = broken.to_string();
+        fs::write(&source, &raw).unwrap();
+        let gap = export(2);
+        assert_eq!(gap["report"]["gate"]["decision"], "incomplete");
+        assert!(gap["report"]["checks"][0]["verdict"].is_null());
+        common::assert_artifact_contains(
+            &gap["report"]["checks"][0]["execution"],
+            "report-0",
+            &raw,
+        );
+        assert!(gap["delivery"].is_null());
+    }
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+    fs::write(&source, r#"{"issues":[]}"#).unwrap();
+    let clear = export(0);
+    assert!(clear["delivery"]["artifact"]["bytes"].as_u64().unwrap() > 0);
+}
+
+#[test]
 fn diagnostics_and_coverage_share_unique_source_resolution_and_recover_from_ambiguity() {
     let root = fixture();
     let (_external, driver) = driver();
@@ -135,6 +243,86 @@ fn diagnostics_and_coverage_share_unique_source_resolution_and_recover_from_ambi
     )
     .unwrap();
     assert_eq!(run(0)["gate"]["decision"], "pass");
+}
+
+#[test]
+fn different_symbol_and_message_boundaries_cannot_borrow_a_pass_from_the_base() {
+    let checkout = fixture();
+    let root = checkout.path();
+    let (_external, producer) = driver();
+    let destination = tempfile::tempdir().unwrap();
+    let config = json!({"schema_version":1,"checks":[{
+        "id":"lint","argv":[producer],"tools":[{"id":"scan","argv":[producer,"--version"]}],
+        "reports":[{"path":"report.out","baseline":"report.out","format":"diagnostics","mode":"new_diagnostics"}]
+    }]});
+    let raw = |symbol: &str, message: &str| {
+        json!({"issues":[{
+            "rule":"diagnostic","file":"hello.txt","line":1,"symbol":symbol,"message":message
+        }]})
+        .to_string()
+    };
+    let old = raw("header", "key\0value");
+    fs::write(root.join("qualitygate.yaml"), config.to_string()).unwrap();
+    fs::write(root.join("input.txt"), &old).unwrap();
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["commit", "-qm", "diagnostic with an embedded separator"],
+    );
+    fs::write(root.join("hello.txt"), "changed\n").unwrap();
+    let export = |code| {
+        report(
+            &cli(
+                root,
+                &[
+                    "check",
+                    "--worktree",
+                    "--profile",
+                    "full",
+                    "--export-delivery",
+                    destination.path().to_str().unwrap(),
+                    "--format",
+                    "json",
+                ],
+            ),
+            code,
+        )
+    };
+    let current = raw("header\0key", "value");
+    fs::write(root.join("input.txt"), &current).unwrap();
+    let blocked = export(1);
+    let check = &blocked["report"]["checks"][0];
+    assert_eq!(blocked["report"]["gate"]["decision"], "fail");
+    assert_eq!(check["metadata"]["report.out:filtered"], 0);
+    assert_eq!(check["diagnostics"][0]["evidence"]["symbol"], "header\0key");
+    assert_eq!(check["diagnostics"][0]["message"], "value");
+    common::assert_artifact_contains(&check["execution"], "baseline-report-0", &old);
+    let retained = check["execution"]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|artifact| {
+            let path = artifact["path"].as_str().unwrap();
+            path.ends_with("report-0") && !path.ends_with("baseline-report-0")
+        })
+        .unwrap();
+    assert_eq!(
+        retained["digest"],
+        qualitygate::snapshot::digest(current.as_bytes())
+    );
+    assert_eq!(
+        fs::read_to_string(retained["path"].as_str().unwrap()).unwrap(),
+        current
+    );
+    assert!(blocked["delivery"].is_null());
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+    fs::write(root.join("input.txt"), &old).unwrap();
+    let unchanged = export(0);
+    assert_eq!(
+        unchanged["report"]["checks"][0]["metadata"]["report.out:filtered"],
+        1
+    );
+    assert!(unchanged["delivery"].is_object());
 }
 
 #[test]
