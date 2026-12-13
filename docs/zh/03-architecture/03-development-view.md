@@ -168,6 +168,10 @@ CLI 根路径解析委托给 `check_preflight::repository_root`，通过 `spawn_
 builtin 定义提供，执行器无需按规则 ID 分支。依据与边界见
 [Clean contract 评审](../../../knowledge/best-practices/engineering-standards/guides/clean-contracts.md)。
 
+`rule_catalog::catalog` 在每个进程中只校验一次编译进程序的标准注册表、生命周期矩阵和补充文件。
+每次加载规则目录仍会读取并校验安装目录里的规则，按配置选择规则包，再解析本次快照的项目规则。
+同一路径的规则内容发生变化时必须重新通过校验。
+
 架构门禁禁止 domain 依赖 Clap，并在 domain/interfaces 保留路径 I/O 方法名：`canonicalize`、
 `try_exists`、`exists`、`metadata`、`symlink_metadata`、`read_dir`、`read_link`、`is_file`、`is_dir`。
 普通方法调用、宏 token 和显式 `std::path::Path`/`PathBuf` 调用均在检查范围内。这是保守的语法约束，
@@ -198,8 +202,9 @@ builtin 定义提供，执行器无需按规则 ID 分支。依据与边界见
 
 Miri 使用工作流中已审查的纯模块清单，架构门禁要求该清单与所有纯模块的能力归属表
 完全一致。五个任务各列出一次完整的 Miri 测试清单，由宿主侧 Rust 程序按模块前缀选择测试并
-拒绝空组。反馈投影测试由独立的 `feedback` 任务执行。它与 `pilot-versions` 和
-`other-domain` 一样，在 40 分钟时限内按名称排序，轮流分配给最多两个进程。
+拒绝空组。`evolution` 使用单进程，其他任务在 40 分钟时限内各使用最多两个进程。
+`feedback` 运行反馈投影测试，最大字节预算单独成例。`pilot-versions` 在分配测试前
+对相邻版本模块交替使用名称正序与逆序，让两个进程分担排在开头的审计用例。
 按完整名称精确执行可减少解释器内反复搜索子串的开销。每个任务分别上传发现清单、所选清单和
 进程的实际输出。核对任务状态时，命令必须成功，所选用例也必须恰好通过一次。
 Miri 和 ASan 各自独立于稳定工具链检查。

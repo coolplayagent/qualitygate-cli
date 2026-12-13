@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::LazyLock,
 };
 use url::Url;
 
@@ -466,7 +467,7 @@ fn coverage_is_valid(coverage: &ArchiveCoverage) -> bool {
 /// rather than accepting a self-consistent but narrower future bibliography.
 /// Fixture registries use `standards_from` directly and deliberately do not
 /// inherit this product-level contract.
-fn required_archive_coverage_is_valid(registry_yaml: &str) -> Result<()> {
+fn reviewed_registry(registry_yaml: &str) -> Result<StandardRegistry> {
     let registry: StandardRegistry =
         serde_norway::from_str(registry_yaml).context("Invalid bundled standards registry")?;
     if !exact_labels(
@@ -478,7 +479,19 @@ fn required_archive_coverage_is_valid(registry_yaml: &str) -> Result<()> {
     {
         bail!("Built-in standards registry no longer covers the required research lanes");
     }
-    Ok(())
+    Ok(registry)
+}
+
+// Only the archive embedded in this binary is immutable. Keep installed
+// rule files, package selection and snapshot inputs outside this cache.
+fn bundled_standards() -> Result<&'static Standards> {
+    static ARCHIVE: LazyLock<Result<Standards>> = LazyLock::new(|| {
+        let registry = reviewed_registry(STANDARD_REGISTRY)?;
+        build_standards(registry, LIFECYCLE_MATRIX, LIFECYCLE_SUPPLEMENTS)
+    });
+    ARCHIVE
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
 /// Declared archive breadth is only meaningful when it reaches the lifecycle
@@ -573,6 +586,7 @@ fn supported_enforced_input(input: &LifecycleInput) -> bool {
                 .any(|item| item == "selected-snapshot" || item == "snapshot-digest"))
 }
 
+#[cfg(test)]
 fn standards_from(
     registry_yaml: &str,
     matrix_yaml: &str,
@@ -580,6 +594,14 @@ fn standards_from(
 ) -> Result<Standards> {
     let registry: StandardRegistry =
         serde_norway::from_str(registry_yaml).context("Invalid built-in standards registry")?;
+    build_standards(registry, matrix_yaml, supplements)
+}
+
+fn build_standards(
+    registry: StandardRegistry,
+    matrix_yaml: &str,
+    supplements: &[&str],
+) -> Result<Standards> {
     if registry.schema_version != 5
         || registry.sources.is_empty()
         || !valid_date(&registry.reviewed_on)
@@ -709,7 +731,7 @@ pub(crate) fn validate_standard_inputs(registry_yaml: &str, matrix_yaml: &str) -
 
 #[cfg(test)]
 pub(crate) fn validate_required_archive_coverage(registry_yaml: &str) -> Result<()> {
-    required_archive_coverage_is_valid(registry_yaml)
+    reviewed_registry(registry_yaml).map(|_| ())
 }
 
 fn validate_builtin_standards(rule: &Builtin, standards: &Standards) -> Result<BTreeSet<String>> {
@@ -809,8 +831,7 @@ fn validate_builtin_standards(rule: &Builtin, standards: &Standards) -> Result<B
 #[cfg(test)]
 pub(crate) fn validate_builtin_mapping(rule_yaml: &str) -> Result<()> {
     let rule: Builtin = crate::config::parse_yaml(rule_yaml.as_bytes())?;
-    let standards = standards_from(STANDARD_REGISTRY, LIFECYCLE_MATRIX, LIFECYCLE_SUPPLEMENTS)?;
-    validate_builtin_standards(&rule, &standards).map(|_| ())
+    validate_builtin_standards(&rule, bundled_standards()?).map(|_| ())
 }
 
 /// Local discovery for config/list/enable; checks use `load` with immutable files.
@@ -830,8 +851,7 @@ impl Catalog {
         config: &Config,
         files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<Self> {
-        required_archive_coverage_is_valid(STANDARD_REGISTRY)?;
-        let standards = standards_from(STANDARD_REGISTRY, LIFECYCLE_MATRIX, LIFECYCLE_SUPPLEMENTS)?;
+        let standards = bundled_standards()?;
         let mut entries = BTreeMap::new();
         let mut mapped_inputs = BTreeSet::new();
         for packaged in packaged_rules()? {
@@ -841,7 +861,7 @@ impl Catalog {
                     packaged.package, packaged.path
                 )
             })?;
-            mapped_inputs.extend(validate_builtin_standards(&rule, &standards)?);
+            mapped_inputs.extend(validate_builtin_standards(&rule, standards)?);
             if !["core", "shared"].contains(&packaged.package.as_str())
                 && !config.rulesets.iter().any(|name| name == &packaged.package)
             {

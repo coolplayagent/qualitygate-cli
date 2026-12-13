@@ -91,16 +91,28 @@ impl<'a> Plan<'a> {
         }
         let tests = inventory(all)?;
         let total = tests.len();
-        let names: Vec<_> = tests
+        let mut names: Vec<_> = tests
             .into_iter()
             .filter(|name| shard_for(name) == shard && prefixes.iter().any(|p| name.starts_with(p)))
             .collect();
         if names.is_empty() {
             return Err(Error::other("unknown or empty Miri shard"));
         }
-        // Split the expensive suites deterministically without assigning a
-        // test to two shards or starting an empty lane.
-        let lanes = if matches!(shard, "pilot-versions" | "feedback" | "other-domain") {
+        // Adjacent version modules often start with a costly audit and end
+        // with cheap rejection cases. Alternate direction before striping to
+        // avoid assigning all first cases in even-sized modules to one lane.
+        if shard == "pilot-versions" {
+            let modules = names.chunk_by_mut(|left, right| {
+                left.rsplit_once("::").unwrap().0 == right.rsplit_once("::").unwrap().0
+            });
+            for module in modules.skip(1).step_by(2) {
+                module.reverse();
+            }
+        }
+        let lanes = if matches!(
+            shard,
+            "pilot-base" | "pilot-versions" | "feedback" | "other-domain"
+        ) {
             names.len().min(2)
         } else {
             1
@@ -343,6 +355,23 @@ repair_feedback::feedback_projection::tests::budget: test
         let pilot = Plan::select(&versions, MODULES, "pilot-versions").unwrap();
         assert_eq!(pilot.lane(0).unwrap(), [pilot.names[0], pilot.names[2]]);
         assert_eq!(pilot.lane(1).unwrap(), [pilot.names[1]]);
+    }
+
+    #[test]
+    fn miri_distributes_leading_audits_without_changing_version_membership() {
+        let cases = ["v9::reject", "v8::audit", "v9::audit", "v8::reject"];
+        let list = cases.map(|case| format!("{PILOT}{case}: test\n")).concat()
+            + "\n4 tests, 0 benchmarks\n";
+        let pilot = Plan::select(&list, MODULES, "pilot-versions").unwrap();
+        assert_eq!(pilot.lanes, 2);
+        let mut assigned = BTreeSet::new();
+        for i in 0..pilot.lanes {
+            let lane = pilot.lane(i).unwrap();
+            assert_eq!(lane.iter().filter(|s| s.ends_with("::audit")).count(), 1);
+            assert!(lane.into_iter().all(|name| assigned.insert(name)));
+        }
+        assert_eq!(assigned, inventory(&list).unwrap());
+        assert!(pilot.lane(2).is_err());
     }
 
     #[test]

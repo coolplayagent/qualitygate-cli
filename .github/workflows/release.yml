@@ -25,7 +25,7 @@ env:
 
 jobs:
   verify:
-    name: Verify release inputs and quality gates
+    name: Verify release inputs
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -40,10 +40,12 @@ jobs:
       - name: Validate release version
         id: version
         shell: bash
+        env:
+          DRY_RUN_TAG: ${{ inputs.dry_run_tag }}
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            tag="${{ inputs.dry_run_tag }}"
+            tag="$DRY_RUN_TAG"
           else
             tag="${GITHUB_REF_NAME}"
           fi
@@ -68,16 +70,25 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Format gate
         run: cargo fmt --all -- --check
+      - name: Verify checks did not rewrite repository inputs
+        run: git diff --exit-code
+
+  quality:
+    name: Check, lint and verify packages
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup show
       - name: Compilation gate
         run: cargo check --locked --all-targets --all-features
       - name: Clippy gate
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - name: Test gate
-        run: cargo test --locked --all-targets --all-features
-      - name: Coverage gate
-        run: |
-          cargo install cargo-llvm-cov --locked
-          cargo llvm-cov --locked --all-targets --all-features --fail-under-lines 90
       - name: Validate source skill package
         run: cargo test --locked --test quality skill_package_contract_is_complete_and_matches_the_cli_version --all-features
       - name: Package crate
@@ -85,9 +96,41 @@ jobs:
       - name: Verify checks did not rewrite repository inputs
         run: git diff --exit-code
 
+  tests:
+    name: All-target tests
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup show
+      - name: Test gate
+        run: cargo test --locked --all-targets --all-features
+      - name: Verify checks did not rewrite repository inputs
+        run: git diff --exit-code
+
+  coverage:
+    name: All-target coverage
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup show
+      - name: Coverage gate
+        run: |
+          cargo install cargo-llvm-cov --locked
+          cargo llvm-cov --locked --all-targets --all-features --fail-under-lines 90
+      - name: Verify checks did not rewrite repository inputs
+        run: git diff --exit-code
+
   build:
     name: Build ${{ matrix.target }}
-    needs: verify
+    needs: [verify, quality, tests, coverage]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -279,53 +322,58 @@ jobs:
             grep -F "\"id\": \"$rule\"" "dist/rules-list.json"
           done
           tar -C dist -czf "dist/$package.tar.gz" "$package"
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/SKILL.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/README.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/operations.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/builtin-rules.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/clippy-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rust-deprecation.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/eslint-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/golangci-lint-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/ruff-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/gcc-analyzer-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/clang-static-analyzer-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/spotbugs-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/pmd-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/checkstyle-ratchet.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rule-authoring.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/pilot-evidence.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/review-pack.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/examples/review-obligations.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/design-review.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/examples/design-review-obligations.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/pilot/observation-v7.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/pilot/observation-v8.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/pilot/observation-v9.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/pilot/observation-v10.json" >/dev/null
+          archive_entries="$RUNNER_TEMP/skill-archive-entries.txt"
+          tar -tzf "dist/$package.tar.gz" > "$archive_entries"
+          require_archive_member() {
+            grep -Fx -- "$package/$1" "$archive_entries" >/dev/null
+          }
+          require_archive_member "SKILL.md"
+          require_archive_member "README.md"
+          require_archive_member "references/operations.md"
+          require_archive_member "references/builtin-rules.md"
+          require_archive_member "references/clippy-ratchet.yaml"
+          require_archive_member "references/rust-deprecation.yaml"
+          require_archive_member "references/eslint-ratchet.yaml"
+          require_archive_member "references/golangci-lint-ratchet.yaml"
+          require_archive_member "references/ruff-ratchet.yaml"
+          require_archive_member "references/gcc-analyzer-ratchet.yaml"
+          require_archive_member "references/clang-static-analyzer-ratchet.yaml"
+          require_archive_member "references/spotbugs-ratchet.yaml"
+          require_archive_member "references/pmd-ratchet.yaml"
+          require_archive_member "references/checkstyle-ratchet.yaml"
+          require_archive_member "references/rule-authoring.md"
+          require_archive_member "references/pilot-evidence.md"
+          require_archive_member "references/review-pack.md"
+          require_archive_member "references/examples/review-obligations.yaml"
+          require_archive_member "references/design-review.md"
+          require_archive_member "references/examples/design-review-obligations.yaml"
+          require_archive_member "assets/pilot/observation-v7.json"
+          require_archive_member "assets/pilot/observation-v8.json"
+          require_archive_member "assets/pilot/observation-v9.json"
+          require_archive_member "assets/pilot/observation-v10.json"
           for reference in file-contracts diagnostic-ratchets junit-evidence test-effectiveness agent-feedback decision-protocol rule-management selfcheck runtime-compatibility runtime-startup verification; do
-            tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/$reference.md" >/dev/null
+            require_archive_member "references/$reference.md"
           done
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/project-rule.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/decision.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/feedback.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/feedback-verification.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/capabilities.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/schemas/doctor.schema.json" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/runtime-compatibility.md" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rules/shared/security-sensitive-api.yaml" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rules/shared/todo-marker.yaml" >/dev/null
+          require_archive_member "references/schemas/project-rule.schema.json"
+          require_archive_member "references/schemas/decision.schema.json"
+          require_archive_member "references/schemas/feedback.schema.json"
+          require_archive_member "references/schemas/feedback-verification.schema.json"
+          require_archive_member "references/schemas/capabilities.schema.json"
+          require_archive_member "references/schemas/doctor.schema.json"
+          require_archive_member "references/runtime-compatibility.md"
+          require_archive_member "references/rules/shared/security-sensitive-api.yaml"
+          require_archive_member "references/rules/shared/todo-marker.yaml"
           for rule in lang-cpp/cpp-disabled-test lang-c/c-ignored-atomic-cas shared/workaround-marker; do
-            tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rules/$rule.yaml" >/dev/null
+            require_archive_member "references/rules/$rule.yaml"
           done
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rules/shared/import-boundary.yaml" >/dev/null
+          require_archive_member "references/rules/shared/import-boundary.yaml"
           for rule in core/commit-message-convention core/commit-message-format shared/test-naming-strict shared/test-annotation-dependency shared/no-hardcoded-secrets shared/no-printf-log shared/no-unsafe-string shared/no-test-sleep shared/no-bare-except shared/no-os-path shared/no-print shared/no-emoji shared/python-test-naming lang-shell/shell-hardcoded-secret lang-shell/shell-debug-mode lang-shell/shell-env-dump lang-shell/shell-weak-crypto lang-shell/shell-password-echo lang-shell/shell-sql-injection lang-shell/shell-exec-terminates lang-shell/shell-assignment-spaces lang-shell/shell-comparison-spaces lang-shell/shell-line-start-operator lang-shell/shell-stream-merge-position lang-shell/shell-trap-uncapturable lang-shell/shell-trap-numeric-signal lang-shell/shell-trap-double-quotes lang-shell/shell-tilde-path lang-shell/shell-temp-file-hardcoded lang-shell/shell-missing-shebang lang-shell/shell-commented-dead-code lang-rust/rust-extern-without-abi lang-rust/rust-untrusted-dynamic-library-loading lang-rust/rust-unsafe-block-in-macro-definition lang-typescript/ts-no-eval lang-typescript/ts-no-debugger lang-typescript/ts-no-alert lang-typescript/ts-no-implied-eval lang-typescript/ts-no-new-function lang-typescript/ts-eqeqeq lang-typescript/ts-no-extend-native lang-typescript/ts-no-prototype-builtins lang-typescript/ts-secure-randomness lang-typescript/ts-no-unsafe-postmessage lang-typescript/ts-no-commented-code lang-typescript/ts-no-personal-info-in-comments lang-go/go-sql-injection lang-go/go-insecure-randomness lang-go/go-tls-insecure-skip-verify lang-go/go-hardcoded-credentials lang-go/go-ssh-insecure-ignore-host-key lang-go/go-file-permission-creation lang-go/go-panic-in-exported-function lang-go/go-cgo-cstring-without-defer-free lang-go/go-relative-import-path lang-go/go-dot-import lang-go/go-sensitive-info-in-log lang-go/go-float-loop-counter lang-python/py-eval-exec lang-python/py-shell-equals-true lang-python/py-insecure-randomness lang-python/py-tls-verify-disabled lang-python/py-yaml-unsafe-load lang-python/py-sql-string-format lang-python/py-hardcoded-credentials lang-python/py-tempfile-mktemp lang-python/py-bare-except lang-python/py-mutable-default-argument lang-python/py-assert-in-production lang-python/py-sensitive-info-in-log lang-python/py-pickle-load lang-python/py-jsonpickle lang-c/c-array-safety lang-c/c-assertion-discipline lang-c/c-control-flow lang-c/c-expression-safety lang-c/c-file-security lang-c/c-function-safety lang-c/c-numeric-literal lang-cpp/cpp-no-realloc lang-cpp/cpp-no-alloca lang-cpp/cpp-no-unsafe-memfunc lang-cpp/cpp-throw-by-value lang-cpp/cpp-catch-by-reference lang-cpp/cpp-no-direct-mutex lang-cpp/cpp-no-std-move-local-return lang-cpp/cpp-no-unsafe-rand lang-cpp/cpp-no-throw-spec lang-cpp/cpp-no-reinterpret-cast lang-cpp/cpp-no-const-cast lang-cpp/cpp-no-delete-this lang-cpp/cpp-prefer-make-smart-pointer lang-cpp/cpp-use-nullptr lang-cpp/cpp-no-macro-constant lang-cpp/cpp-no-using-namespace-in-header lang-python/py-none-comparison lang-python/py-walrus-operator lang-python/py-lambda-assignment lang-go/go-unsafe-package lang-go/go-os-exit lang-go/go-import-alias lang-shell/shell-eval lang-shell/shell-alias lang-shell/shell-chmod-read lang-typescript/ts-no-with lang-typescript/ts-no-var lang-typescript/ts-no-arguments lang-c/c-no-atoi lang-c/c-no-goto lang-c/c-no-process-launch lang-java/java-thread-stop lang-java/java-thread-yield lang-java/java-manual-gc lang-java/java-finalizer lang-java/java-implicit-charset lang-java/java-implicit-locale lang-java/java-insecure-random lang-java/java-weak-crypto lang-java/java-empty-catch lang-java/java-finally-exit lang-java/java-sql-concat lang-java/java-runtime-exec; do
-            tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/references/rules/$rule.yaml" >/dev/null
+            require_archive_member "references/rules/$rule.yaml"
           done
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/linux-x86_64/qualitygate" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/linux-aarch64/qualitygate" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/windows-x86_64/qualitygate.exe" >/dev/null
-          tar -tzf "dist/$package.tar.gz" | grep -Fx "$package/assets/windows-aarch64/qualitygate.exe" >/dev/null
+          require_archive_member "assets/linux-x86_64/qualitygate"
+          require_archive_member "assets/linux-aarch64/qualitygate"
+          require_archive_member "assets/windows-x86_64/qualitygate.exe"
+          require_archive_member "assets/windows-aarch64/qualitygate.exe"
       - name: Upload skill archive
         uses: actions/upload-artifact@v6
         with:
