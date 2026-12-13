@@ -45,7 +45,7 @@ checks:
     depends_on: [check]
   - id: selfcheck
     kind: command
-    argv: [cargo, run, --locked, --, selfcheck, --format, json]
+    argv: [cargo, run, --locked, --profile, test, --, selfcheck, --format, json]
     tools:
       - {id: cargo, argv: [cargo, --version]}
     timeout_seconds: 180

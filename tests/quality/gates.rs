@@ -1,4 +1,5 @@
 use globset::Glob;
+use serde_norway::Value;
 use std::{path::Path, time::Duration};
 
 #[tokio::test]
@@ -82,4 +83,109 @@ async fn documentation_repository_integration_gate_covers_cargo_targets() {
         missing.is_empty(),
         "Unselected integration targets: {missing:?}"
     );
+    check_native_partition(&targets);
+}
+
+fn workflow(file: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".github/workflows")
+        .join(file);
+    serde_norway::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn check_native_partition(targets: &[&str]) {
+    let ci = workflow("pr-checks.yml");
+    let job = &ci["jobs"]["cross-platform"];
+    let matrix = &job["strategy"]["matrix"];
+    assert_eq!(job["timeout-minutes"].as_u64(), Some(30));
+    assert_eq!(job["strategy"]["fail-fast"].as_bool(), Some(false));
+    let platforms = matrix["os"].as_sequence().unwrap();
+    for os in ["windows-latest", "macos-latest"] {
+        assert!(platforms.iter().any(|value| value == os), "{os}");
+    }
+    let mut core = 0;
+    let mut groups = Vec::new();
+    for suite in matrix["suite"].as_sequence().unwrap() {
+        let args = suite["targets"].as_str().unwrap();
+        if args == "--lib --bins --examples --benches" {
+            core += 1;
+            continue;
+        }
+        let pattern = args
+            .strip_prefix("--test '")
+            .and_then(|arg| arg.strip_suffix('\''))
+            .expect("Expected one quoted Cargo integration target glob");
+        let group = Glob::new(pattern).unwrap().compile_matcher();
+        assert!(targets.iter().any(|t| group.is_match(t)), "Empty {args}");
+        groups.push(group);
+    }
+    assert_eq!(core, 1);
+    for name in targets
+        .iter()
+        .copied()
+        .chain(["NewTarget", "_future", "z_future"])
+    {
+        let count = groups.iter().filter(|group| group.is_match(name)).count();
+        assert_eq!(count, 1, "{name} must run in exactly one native suite");
+    }
+    let steps = job["steps"].as_sequence().unwrap();
+    for condition in ["runner.os == 'Windows'", "runner.os != 'Windows'"] {
+        assert!(steps.iter().any(|step| {
+            step["if"] == condition
+                && step["run"] == "cargo test --locked --all-features ${{ matrix.suite.targets }}"
+        }));
+    }
+}
+
+#[test]
+fn release_builds_wait_for_every_parallel_gate_and_only_pushes_publish() {
+    let release = workflow("release.yml");
+    let jobs = &release["jobs"];
+    let build_inputs = jobs["build"]["needs"].as_sequence().unwrap();
+    for (name, commands) in [
+        (
+            "quality",
+            &[
+                "cargo check --locked",
+                "cargo clippy --locked",
+                "cargo package --locked",
+                "skill_package_contract_is_complete_and_matches_the_cli_version",
+            ][..],
+        ),
+        (
+            "tests",
+            &["cargo test --locked --all-targets --all-features"][..],
+        ),
+        (
+            "coverage",
+            &["cargo llvm-cov --locked --all-targets --all-features --fail-under-lines 90"][..],
+        ),
+    ] {
+        let job = &jobs[name];
+        assert_eq!(job["needs"], "verify");
+        assert!(build_inputs.iter().any(|input| input == name), "{name}");
+        let steps = job["steps"].as_sequence().unwrap();
+        for command in commands.iter().copied().chain(["git diff --exit-code"]) {
+            assert!(
+                steps.iter().any(|step| {
+                    step["run"]
+                        .as_str()
+                        .is_some_and(|run| run.contains(command))
+                        && step["continue-on-error"].is_null()
+                }),
+                "{name} must enforce {command}"
+            );
+        }
+    }
+    for (name, dependency) in [
+        ("skill", "build"),
+        ("release", "skill"),
+        ("publish-skill", "release"),
+    ] {
+        let inputs = jobs[name]["needs"].as_sequence().unwrap();
+        assert!(inputs.iter().any(|input| input == dependency));
+        if name != "skill" {
+            assert_eq!(jobs[name]["if"], "github.event_name == 'push'");
+        }
+    }
 }

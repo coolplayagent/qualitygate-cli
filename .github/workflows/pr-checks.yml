@@ -21,6 +21,9 @@ jobs:
     name: ${{ matrix.gate }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -66,25 +69,33 @@ jobs:
         run: git diff --exit-code
 
   cross-platform:
-    name: ${{ matrix.os }} / ${{ matrix.suite }}
+    name: ${{ matrix.os }} / ${{ matrix.suite.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_TEST_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_DEV_OVERFLOW_CHECKS: "true"
+      CARGO_PROFILE_TEST_OVERFLOW_CHECKS: "true"
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            suite: core
+        os: [windows-latest, macos-latest]
+        # Complementary Cargo globs cover new targets without a hand-maintained list.
+        suite:
+          - name: core
             targets: --lib --bins --examples --benches
-          - os: windows-latest
-            suite: integration-a-m
-            targets: --test '[a-m]*'
-          - os: windows-latest
-            suite: integration-other
+          - name: integration-a-c
+            targets: --test '[a-c]*'
+          - name: integration-d-h
+            targets: --test '[d-h]*'
+          - name: integration-i-m
+            targets: --test '[i-m]*'
+          - name: integration-other
             targets: --test '[!a-m]*'
-          - os: macos-latest
-            suite: all
-            targets: --all-targets
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
@@ -93,16 +104,9 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-          # Avoid PDB generation/linking costs while keeping debug-time checks.
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"
-          CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "true"
-          CARGO_PROFILE_TEST_DEBUG_ASSERTIONS: "true"
-          CARGO_PROFILE_DEV_OVERFLOW_CHECKS: "true"
-          CARGO_PROFILE_TEST_OVERFLOW_CHECKS: "true"
-        run: cargo test --locked --all-features ${{ matrix.targets }}
+        run: cargo test --locked --all-features ${{ matrix.suite.targets }}
       - name: Native PowerShell preflight in a path with spaces
-        if: runner.os == 'Windows' && matrix.suite == 'integration-a-m'
+        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-c'
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'qualitygate preflight powershell'
@@ -117,7 +121,7 @@ jobs:
           & $bin doctor --root $root --worktree --probe-tools --format json
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell doctor failed' }
       - name: Native Git Bash preflight with explicit path conversion
-        if: runner.os == 'Windows' && matrix.suite == 'integration-a-m'
+        if: runner.os == 'Windows' && matrix.suite.name == 'integration-a-c'
         shell: bash
         run: |
           qualitygate_root="$(cygpath -u "$RUNNER_TEMP")/qualitygate preflight git bash"
@@ -133,7 +137,7 @@ jobs:
             "$qualitygate_bin" doctor --root "$(cygpath -m "$qualitygate_root")" --worktree --probe-tools --format json
       - name: Run macOS gates
         if: runner.os != 'Windows'
-        run: cargo test --locked --all-features ${{ matrix.targets }}
+        run: cargo test --locked --all-features ${{ matrix.suite.targets }}
 
   coverage:
     runs-on: ubuntu-latest
@@ -358,6 +362,7 @@ jobs:
 
   miri:
     env:
+      CARGO_PROFILE_TEST_DEBUG: "2"
       PURE_DOMAIN_MODULES: |
         agent_runtime::obligation_contracts::
         agent_runtime::host_decisions::
@@ -470,6 +475,7 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: AddressSanitizer native gate
         env:
+          CARGO_PROFILE_TEST_DEBUG: "2"
           ASAN_OPTIONS: detect_leaks=1
           RUSTFLAGS: -Zsanitizer=address
           RUSTDOCFLAGS: -Zsanitizer=address

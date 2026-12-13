@@ -39,18 +39,32 @@ benchmark、文档与架构门禁仍分别报告结果。仓库质量测试通�
 输出核对策略选择器，拒绝漏选目标、混入单元目标或按测试名过滤。默认运行仍跳过忽略测试，
 这些测试需要在文档规定的环境中单独执行。现有 live producer CI 作业继续提供各自工具的执行证据。
 
-Windows 原生 CI 将完整 Cargo 目标清单分成三个作业：`--lib --bins --examples --benches`、
-`--test '[a-m]*'` 和 `--test '[!a-m]*'`。带引号的互补 Cargo glob 自动纳入新增集成目标，
-无需维护名称列表。各作业保留 `--locked --all-features` 和 30 分钟预算。PowerShell/Git Bash
-预检随第一组集成测试执行，该组也会构建原生 CLI。macOS 与本地检查仍使用 `--all-targets`。
-调整分组时，逐目标比较各组与完整命令的 `cargo test ... -- --list` 清单，包含空目标与忽略的
-测试；并集必须相等，且目标不得重复。
+Windows 和 macOS 各用五个并行作业执行相同的三组目标。耗时最长的 a–m 组拆为三个作业。
+Cargo 展开带引号的互补 glob，自动纳入新增集成目标。
+
+| 分组 | Cargo 选择器 |
+| --- | --- |
+| 核心目标 | `--lib --bins --examples --benches` |
+| 集成目标 a–m | `--test '[a-c]*'`、`--test '[d-h]*'`、`--test '[i-m]*'` |
+| 其余集成目标 | `--test '[!a-m]*'` |
+
+每个作业使用 `cargo test --locked --all-features` 和对应选择器，保留 30 分钟预算。
+Windows 的 a–c 作业还执行 PowerShell 和 Git Bash 原生预检。所有作业均须通过。
+调整分组时，逐目标比较各组与本地 `--all-targets` 的 `-- --list` 和
+`-- --ignored --list` 清单，包含空目标。每个目标必须恰好出现一次。
 详见 [Cargo 目标选择](https://doc.rust-lang.org/cargo/commands/cargo-test.html#target-selection)。
 
-Windows 步骤的 dev/test profile 关闭调试符号生成以减少 PDB 生成和链接开销，同时显式启用
-调试断言与溢出检查。这些独立的
-[Cargo profile 设置](https://doc.rust-lang.org/cargo/reference/profiles.html)只作用于该 Windows
-步骤；本地默认配置、测试清单、优化级别、Miri 和 ASan 保持不变。作业中断仍属于未完成。
+[Cargo 测试配置](https://doc.rust-lang.org/cargo/reference/profiles.html)关闭调试符号生成，
+减少链接和反复计算可执行文件摘要的开销。调试断言与溢出检查仍显式启用。
+测试构建对反复校验规则用到的三个 YAML 依赖（`saphyr-parser`、`serde_norway` 和
+`unsafe-libyaml-norway`）使用 2 级优化。
+仓库自检使用同一测试配置。需要完整调试信息时可设置 `CARGO_PROFILE_TEST_DEBUG=2`，
+与 CI 中的 Miri 和 ASan 一致。本地 dev 和 release 配置保持不变。
+
+发布流程先核验版本和格式，再并行执行三项作业。编译、Clippy 与包校验共用一个作业，
+全目标测试和覆盖率分别独立运行。每项作业都检查受跟踪输入是否被改写。全部通过后才开始
+各平台构建。打包时只读取一次压缩包清单，再逐项核对必需路径。手动运行 `workflow_dispatch`
+并将 `dry_run_tag` 设为与清单一致的版本，即可验证构建与打包流程，且不会发布。
 
 ESLint 验收与 ClawHub 发布步骤使用 action 运行时为 Node 24 的 `actions/setup-node@v7`，
 并为工具选择 Node 24。两处均显式设置 `package-manager-cache: false`，保留 v4 关闭工作流

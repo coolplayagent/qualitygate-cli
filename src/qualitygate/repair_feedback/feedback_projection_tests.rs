@@ -113,8 +113,7 @@ fn confirmed_partial_finding_and_uncovered_input_have_independent_feedback() {
     assert_eq!(filtered["execution_gaps"], output["execution_gaps"]);
 }
 
-#[test]
-fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_truncation() {
+fn dense_report() -> Report {
     let mut report = report();
     let mut failed = CheckResult::pending("unmapped", true, Severity::Error);
     failed.diagnostics = (0..400).map(diagnostic).collect();
@@ -122,6 +121,23 @@ fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_trunc
     failed.complete();
     report.checks.push(failed);
     report.gate = evaluate(&report.checks, &[], &[]);
+    report
+}
+
+#[test]
+fn bounded_output_at_the_maximum_budget_preserves_the_full_inventory_count() {
+    let output = decode(&dense_report(), MAX_BYTES, None);
+    let findings = &output["findings"];
+    assert_eq!(findings["total"], 400);
+    assert_eq!(
+        findings["items"].as_array().unwrap().len() as u64 + findings["omitted"].as_u64().unwrap(),
+        400
+    );
+}
+
+#[test]
+fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_truncation() {
+    let mut report = dense_report();
     let output = decode(&report, 32768, None);
     let items = output["findings"]["items"].as_array().unwrap();
     assert!(items.len() > 1 && items.len() < 400);
@@ -131,7 +147,7 @@ fn bounded_output_retains_member_references_and_reports_utf8_and_inventory_trunc
     assert_ne!(items[0]["report_pointer"], items[1]["report_pointer"]);
     assert_eq!(items[0]["fingerprint"], items[1]["fingerprint"]);
     assert_eq!(output["truncated"], true);
-    for bytes in [4096, 8192, 65536, MAX_BYTES] {
+    for bytes in [4096, 8192, 65536] {
         decode(&report, bytes, None);
     }
     report.context.as_mut().unwrap().recheck.argv = vec!["unsafe-partial-command".repeat(5000)];

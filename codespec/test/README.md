@@ -173,9 +173,12 @@ selection (`miri-tests-<shard>.txt`) and bounded stdout for each finished
 process (`miri-run-<shard>-<lane>.log`) independently from stable and ASan.
 A partial log or a plan alone does not prove successful execution.
 
-The `pilot-versions`, `feedback` and `other-domain` jobs alternate sorted test names
-between at most two processes within the same 40-minute budget. The other two
-jobs run in one process each.
+The `evolution` job runs in one process. The other jobs distribute names
+round-robin between at most two processes within the same 40-minute budget.
+In `pilot-versions`, alternate modules reverse their sorted name order first
+so leading audits in even-sized modules can run in parallel. The feedback
+suite exercises the maximum byte budget in its own test using the same dense
+report as the smaller budgets.
 Each process receives a nonempty `--exact` selection and runs one test thread.
 The host checks the individual names, passing outcomes, totals and filtered
 count against the plan. Shell `pipefail` and explicit waits propagate failures

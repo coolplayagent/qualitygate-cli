@@ -2,6 +2,34 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn only_embedded_standards_are_shared_across_catalog_loads() {
+    let archive = bundled_standards().unwrap();
+    let config = Config {
+        custom_rules: Some(PROJECT_RULES_DIR.into()),
+        ..Config::default()
+    };
+    let path = "qualitygate/rules/local.yaml";
+    let rule = json!({
+        "id": "local", "version": 1,
+        "source": {
+            "document": "AGENTS.md", "section": "Rules",
+            "content_hash": crate::config::policy_store::digest(b"rule")
+        },
+        "requires_capabilities": ["files"], "when": {"entity": "file"},
+        "then": {"forbid_pattern": "danger"}, "fix": "Review the matched source"
+    });
+    let mut bytes = serde_json::to_vec(&rule).unwrap();
+    let first = Catalog::load(&config, [(path, bytes.as_slice())]).unwrap();
+    assert_eq!(first.entries["local"].version(), 1);
+
+    // Same path and byte count, different contents in the next snapshot.
+    bytes[0] = b']';
+    let error = Catalog::load(&config, [(path, bytes.as_slice())]).unwrap_err();
+    assert_eq!(error.to_string(), format!("Invalid custom rule: {path}"));
+    assert!(std::ptr::eq(archive, bundled_standards().unwrap()));
+}
+
+#[test]
 fn project_defaults_and_lifecycle_are_resolved_without_erasing_explicit_overrides() {
     let source = json!({"document":"AGENTS.md","section":"Rules","content_hash":crate::config::policy_store::digest(b"rule")});
     let rule:CustomRule=serde_json::from_value(json!({"id":"scenario","version":2,"source":source,"language":["rust"],"requires_capabilities":["test_methods"],"when":{"entity":"test_method"},"then":{"min_count":1},"fix":"Add behavior tests","required":false,"severity":"warning"})).unwrap();

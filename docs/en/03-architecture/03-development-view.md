@@ -228,6 +228,12 @@ the builtin definition; the evaluator consumes it without rule-ID branches.
 The [clean contract review](../../../knowledge/best-practices/engineering-standards/guides/clean-contracts.md)
 explains these ownership decisions and their limits.
 
+`rule_catalog::catalog` validates the embedded standards registry, lifecycle
+matrix and supplements once per process. Each catalog load still reads and
+validates installed rule assets, applies the selected packages and parses
+project rules from that load's snapshot. A changed rule at the same path must
+pass validation again.
+
 Documentation, examples, tests, and build metadata may exercise the public
 surface but do not create another production owner. When module ownership or
 imports change, run the architecture gate and inspect its reported edges rather
@@ -261,9 +267,11 @@ Miri selects the pure modules from a reviewed inventory in the workflow. The
 architecture gate requires that inventory to match every pure module in the
 ownership table. Each of the five jobs discovers the full Miri test list once.
 A Rust helper on the host selects by module prefix and rejects empty groups.
-The feedback job runs the projection tests. It shares the same strategy as
-pilot-versions and other-domain. Each assigns sorted names alternately to at
-most two processes within the existing 40-minute limit. Exact selectors avoid
+The `evolution` job uses one process. Each other job distributes cases across
+at most two processes within the 40-minute limit. The `feedback` job runs the
+projection tests, including a separate maximum-budget case. In `pilot-versions`,
+the host reverses every other version module's name list before distributing
+tests so that the two processes share the leading audit cases. Exact selectors avoid
 repeated substring searches inside the interpreter. The upload separates
 discovery, selection and actual libtest output. Both the commands and the
 per-name checks must pass. Miri and ASan remain separate from stable checks.

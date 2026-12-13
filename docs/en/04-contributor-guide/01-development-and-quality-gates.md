@@ -48,22 +48,39 @@ filters. Ignored tests remain excluded from the default run and require separate
 execution in their documented environments. Existing live producer CI jobs
 continue to provide their tool-specific evidence.
 
-Native Windows CI partitions the complete Cargo target inventory into three jobs:
-`--lib --bins --examples --benches`, `--test '[a-m]*'`, and `--test '[!a-m]*'`.
-The complementary, quoted Cargo globs include new integration targets without a
-maintained name list. Every job retains `--locked --all-features` and a 30-minute
-budget. PowerShell/Git Bash preflights run with the first integration group, which
-also builds the native CLI. macOS and local checks retain `--all-targets`.
-When changing the partition, compare each target's `cargo test ... -- --list`
-inventory against the complete command, including empty targets and ignored
-tests; their union must be identical and contain no duplicate targets.
+Windows and macOS run the same three groups in five parallel jobs per platform.
+The largest group, integration targets starting with a through m, uses three
+jobs. Cargo expands the quoted globs, including newly added targets.
+
+| Group | Cargo selectors |
+| --- | --- |
+| Core | `--lib --bins --examples --benches` |
+| Integration a–m | `--test '[a-c]*'`, `--test '[d-h]*'`, `--test '[i-m]*'` |
+| Other integration | `--test '[!a-m]*'` |
+
+Each job runs `cargo test --locked --all-features` with its selectors and a
+30-minute budget. The Windows a–c job also runs both native shell preflights.
+All jobs must pass. When changing the split, compare each target's `-- --list`
+and `-- --ignored --list` output with the local `--all-targets` run. Include empty
+targets and check that every target occurs exactly once.
 See [Cargo target selection](https://doc.rust-lang.org/cargo/commands/cargo-test.html#target-selection).
 
-Windows dev/test profiles omit debug symbols to reduce PDB generation and linking
-costs; debug assertions and overflow checks remain explicitly enabled.
-These independent [Cargo profile settings](https://doc.rust-lang.org/cargo/reference/profiles.html)
-apply only to those Windows steps. Local defaults, test selection, optimization
-levels, Miri and ASan stay unchanged. An interrupted job remains incomplete.
+The [test profile](https://doc.rust-lang.org/cargo/reference/profiles.html)
+omits debug information to reduce linking and repeated executable hashing.
+Debug assertions and overflow checks stay enabled. Test builds optimize the
+three YAML dependencies used for repeated rule validation (`saphyr-parser`,
+`serde_norway` and `unsafe-libyaml-norway`) at level 2. The repository selfcheck
+uses the same profile. For full debugger information set
+`CARGO_PROFILE_TEST_DEBUG=2`, as Miri and ASan do in CI. Local dev and release
+profiles keep their existing settings.
+
+For a release, version and formatting checks run first. Compilation, linting
+and packaging share one job while all-target tests and coverage run on separate
+runners. Each job checks for changes to tracked inputs. All must pass before
+platform builds start. Packaging reads the compressed archive directory once
+and checks every required path against it. Use `workflow_dispatch` with a
+`dry_run_tag` matching the manifest version to exercise the entire build and
+archive validation without publishing.
 
 The ESLint acceptance and ClawHub release steps use `actions/setup-node@v7`,
 whose action runtime is Node 24, and select Node 24 for their tools. Both set

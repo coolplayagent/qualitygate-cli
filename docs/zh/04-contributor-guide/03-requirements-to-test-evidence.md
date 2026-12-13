@@ -171,6 +171,7 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | XML-DISCOVERY-01 有界 Maven 建议性发现、独立元数据缺口及策略保留 | `check_planning::discovery::maven_manifest::tests`：精确 32 层/100,000 节点边界、字面标记、XML 格式与命名空间；`tests/init/maven_xml.rs`：输入摘要、缺失策略时创建候选、已有策略字节保留、其他项目发现和修复恢复 |
 | CONFIG-FILE-01 配置与发现输入限于有界普通文件，保留缺失策略语义，非法输入后不发布候选 | `config::tests::configuration_file_size_budget_is_inclusive_and_precedes_parsing`；`tests/init.rs::fifo_configuration_is_rejected_without_initialization_or_replacement`、`fifo_ignore_file_blocks_discovery_before_candidate_publication`（Unix）；既有不可读/格式错误策略回归 |
 | RULE-ASSET-01：实际读取总量、文件/字节包含边界值、普通资产目标 | `rule_catalog::catalog_assets::tests`：1 MiB/256 边界、稳定顺序、普通/特殊文件符号链接及元数据长度为零的反例；`tests/selfcheck.rs::underestimated_asset_lengths_are_incomplete_before_parsing_and_recover_after_repair`：Linux procfs 实际字节在解析前触发额度、结构化未完成及修复后的规则/语料身份恢复 |
+| 仅复用编译期内嵌的标准，逐次校验快照内容 | `rule_catalog::catalog::scenario_tests::only_embedded_standards_are_shared_across_catalog_loads` 验证同一路径、相同字节数的非法新规则会被拒绝。 |
 | 大文件测试 overlay、受保护容量授权、人读引导转义 | `tests/test_effectiveness.rs::raised_file_budget_reaches_both_test_effectiveness_executions`；`tests/policy_validation.rs::protected_file_capacity_is_bounded_authorized_and_used_for_both_policies`；`report_evidence::render::tests::preflight_guidance_escapes_controls_without_changing_json_paths` |
 | 超大文件采集仍为 incomplete，并报告实际字节数与最小重试预算 | `fixtures/golden/stress.json` 的 `snapshot-oversized` 精确约束 采集诊断；incomplete 结论与默认 2 MiB 限制不变 |
 | 首次错误格式、HEAD/工作区建议性预检、大文件显式容量和策略约束 | `tests/init.rs::first_run_errors_honor_formats_and_show_an_action`、`init_preflights_tracked_ignored_and_untracked_large_files_without_reading_content`、`init_retains_incomplete_preflight_and_cannot_recommend_an_unsupported_budget`；`tests/large_repository.rs::legacy_large_blobs_are_acquired_explicitly_without_hiding_policy_or_source_changes`、`raised_file_budget_preserves_full_snapshot_bytes_and_digest_under_path_filtering`；`snapshot::git::tests::explicitly_permitted_large_blobs_use_nonempty_bounded_batches` |
@@ -244,7 +245,8 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | 需求领域 | 主要可重复证据 |
 | --- | --- |
 | CI-NODE-01：Node 24 action 运行时，显式关闭 npm 自动缓存 | `.github/workflows/pr-checks.yml` 的 `eslint-project` 实际执行 ESLint ratchet 与修复测试；`.github/workflows/release.yml` 使用相同 setup 输入。`tests/quality/skill_package.rs` 验证发布打包，不执行发布。 |
-| CI-WINDOWS-01：在原有作业预算内完整分组 Windows 目标 | `.github/workflows/pr-checks.yml` 在原生作业分别执行核心目标与互补的集成 glob；逐目标比较各组与 `--all-targets` 的 `cargo test ... -- --list` 清单，包含忽略测试。三组与 PowerShell/Git Bash 预检均须通过，取消仍属未完成。 |
+| CI-WINDOWS-01 与 macOS 目标覆盖 | `tests/quality/gates.rs::documentation_repository_integration_gate_covers_cargo_targets` 按 Cargo 元数据核对原生分组。对照 `--all-targets` 逐目标核对完整及仅忽略用例的 `--list` 清单。每个平台的五个作业与 Windows 两种原生 Shell 预检均须通过，取消仍属未完成。 |
+| DIST-01 发布顺序 | `tests/quality/gates.rs::release_builds_wait_for_every_parallel_gate_and_only_pushes_publish` 验证依赖关系。手动试运行发布工作流，并用完整、缺少成员和被截断的归档验证清单检查。 |
 | CI-ARTIFACT-01：Node 24 证据上传与静态 Pages 交付 | `tests/quality/site.rs::pages_workflow_deploys_only_the_static_site_from_main` 绑定站点路径及隐藏文件排除；`tests/quality/skill_package.rs` 校验打包。架构/覆盖率实际上传、`.github/workflows/selfcheck.yml` 三平台产物及 `.github/workflows/pages.yml` 部署需分别保留执行证据。 |
 | CI-INVENTORY-01：由 Cargo 发现集成目标 | `tests/quality/gates.rs::documentation_repository_integration_gate_covers_cargo_targets` 使用有界、离线的 Cargo 元数据核对仓库策略，拒绝目标遗漏或过滤。`qualitygate.yaml` 与 CI `rust-integration` 作业使用字面量 `*` 目标选择器；实际执行与 `--list` 清单验证所选测试。忽略测试仍需在文档规定的环境中单独执行。 |
 | 架构、文档、站点与 Skill 发布 | `tests/quality/architecture.rs`、`documentation.rs`、`site.rs`、`skill_package.rs` |
