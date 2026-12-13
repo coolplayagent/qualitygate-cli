@@ -62,7 +62,8 @@ qualitygate --root <isolated-checkout> agent-run
 
 宿主声明 `agent.host.strict-replacement.v1` 时，`--replacement-file` 只接受各含一个
 `path` 和 `content` 的 UTF-8 对象，或 JSON Lines
-中当前轮最后一条已完成的 Agent 消息。显式开始的轮次必须结束。字段重复、格式混用、
+中当前轮最后一条已完成的 Agent 消息。每个显式轮次只能结束一次，结束后才能开始下一轮。
+轮次结束后，只有新一轮开始才能接收新的替换消息。字段重复、格式混用、
 事件损坏或轮次失败时不写文件。写入前复核原文件字节，内容上限 1 MiB。
 台账单独记录 `usage_status`。完成事件超过 64 KiB 时保留原始日志，省略用量预览。
 

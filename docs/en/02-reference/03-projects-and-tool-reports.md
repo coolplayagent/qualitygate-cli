@@ -200,7 +200,7 @@ only its exit code, map its fresh output before relying on it for acceptance.
 | --- | --- |
 | `node --test`, `npm test`, `npm t` and `run test` with npm, pnpm, Yarn or Bun | Map the test reporter explicitly. `npm run build -- test` passes an argument to the build script. See [npm test](https://docs.npmjs.com/cli/v11/commands/npm-test/) and [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/). |
 | `gradle test`, `./gradlew :orders:test` and `verify` tasks | Recognize qualified [Gradle tasks](https://docs.gradle.org/current/userguide/command_line_interface.html). `build -x test` explicitly excludes the task. |
-| `mvn test`, `mvn verify`, direct `surefire:test`, `failsafe:integration-test` and `failsafe:verify` goals | Map every suite needed for the claim. The same applies to Maven wrappers. |
+| `mvn test`, `mvn verify`, direct `surefire:test`, `failsafe:integration-test` and `failsafe:verify` goals | Map every suite needed for the claim. The same applies to Maven wrappers. Option values such as the module in `mvn -pl test compile` do not select a test goal. |
 | `go test` and `go -C app test` | `go run . test` passes an argument. [go mod verify](https://go.dev/ref/mod#go-mod-verify) checks dependencies. |
 
 Check the actual XML. The [Node 24 JUnit reporter](https://nodejs.org/docs/latest-v24.x/api/test.html#test-reporters)

@@ -310,8 +310,15 @@ fn replacement(message: &str) -> Result<Replacement> {
         )]
         _mixed: (),
     }
+    // A stream may omit turn markers entirely. Once a turn closes, only
+    // another start can authorize a new replacement message.
+    enum Turn {
+        Implicit,
+        Open,
+        Closed,
+    }
     let mut last = None;
-    let mut turn_open = false;
+    let mut turn = Turn::Implicit;
     for line in message.lines().filter(|line| !line.trim().is_empty()) {
         if !line.trim_start().starts_with('{') {
             bail!("Expected a replacement object or a complete agent event stream");
@@ -322,11 +329,15 @@ fn replacement(message: &str) -> Result<Replacement> {
             bail!("Missing replacement event type");
         }
         match event.kind.as_str() {
+            "turn.started" if matches!(turn, Turn::Open) => bail!("Overlapping agent turns"),
             "turn.started" => {
-                turn_open = true;
+                turn = Turn::Open;
                 last = None;
             }
-            "turn.completed" => turn_open = false,
+            "turn.completed" if matches!(turn, Turn::Closed) => {
+                bail!("Duplicate agent turn completion");
+            }
+            "turn.completed" => turn = Turn::Closed,
             "turn.failed" => bail!("Agent turn failed before replacement"),
             "item.completed" => {
                 let item = event.item.context("Incomplete replacement event")?;
@@ -334,13 +345,16 @@ fn replacement(message: &str) -> Result<Replacement> {
                     bail!("Missing replacement item type");
                 }
                 if item.kind == "agent_message" {
+                    if matches!(turn, Turn::Closed) {
+                        bail!("Agent replacement message after turn completion");
+                    }
                     last = item.text;
                 }
             }
             _ => {}
         }
     }
-    if turn_open {
+    if matches!(turn, Turn::Open) {
         bail!("Agent turn did not complete");
     }
     let text = last.context("No final agent replacement message")?;

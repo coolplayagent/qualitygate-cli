@@ -148,7 +148,7 @@ JUnit 或带 `minimum_tests` 的报告。自动发现建议的 `python -E -P -m 
 | --- | --- |
 | `node --test`、`npm test`、`npm t` 和 npm、pnpm、Yarn、Bun 的 `run test` | 明确映射测试报告。`npm run build -- test` 只向构建脚本传参。参见 [npm test](https://docs.npmjs.com/cli/v11/commands/npm-test/) 与 [npm run](https://docs.npmjs.com/cli/v11/commands/npm-run/)。 |
 | `gradle test`、`./gradlew :orders:test` 和 `verify` 任务 | 识别带项目路径的 [Gradle 任务](https://docs.gradle.org/current/userguide/command_line_interface.html)。`build -x test` 显式排除该任务。 |
-| `mvn test`、`mvn verify`、直接选取 `surefire:test`、`failsafe:integration-test` 与 `failsafe:verify` | 映射验收所需的全部套件。Maven 包装器遵循同一要求。 |
+| `mvn test`、`mvn verify`、直接选取 `surefire:test`、`failsafe:integration-test` 与 `failsafe:verify` | 映射验收所需的全部套件。Maven 包装器遵循同一要求。`mvn -pl test compile` 中的 `test` 是模块名，这条命令只选择了编译目标。 |
 | `go test`、`go -C app test` | `go run . test` 向程序传参。[go mod verify](https://go.dev/ref/mod#go-mod-verify) 校验依赖。 |
 
 务必核对实际 XML。用 [Node 24 的 JUnit 报告器](https://nodejs.org/docs/latest-v24.x/api/test.html#test-reporters)

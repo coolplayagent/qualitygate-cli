@@ -25,13 +25,17 @@ fn main() {
         "duplicate" => {
             std::io::stdout().write_all(br#"{"path":"other","path":"src/lib.rs","content":"pub fn wrong() {}\n"}"#).unwrap();
         }
-        "incomplete-event" | "invalid-utf8" | "new-turn" => {
+        "incomplete-event" | "invalid-utf8" | "new-turn" | "nested-turn" => {
             let event = br#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"path\":\"src/lib.rs\",\"content\":\"pub fn stale() {}\\n\"}"}}"#;
             let mut out = std::io::stdout().lock();
+            if mode == "nested-turn" {
+                out.write_all(b"{\"type\":\"turn.started\"}\n{\"type\":\"turn.started\"}\n").unwrap();
+            }
             out.write_all(event).unwrap();
             out.write_all(match mode.as_str() {
                 "incomplete-event" => b"\n{\"type\":\"item.completed\"",
                 "invalid-utf8" => b"\n\xff",
+                "nested-turn" => b"\n{\"type\":\"turn.completed\"}\n",
                 _ => b"\n{\"type\":\"turn.started\"}\n",
             }).unwrap();
         }

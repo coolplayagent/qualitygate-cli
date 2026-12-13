@@ -93,7 +93,13 @@ fn rejected_and_stale_replacement_messages_leave_the_original_file_untouched() {
     std::fs::write(root.path().join(path), b"before").unwrap();
     let valid = json!({"type":"item.completed","item":{"type":"agent_message",
         "text":json!({"path":"src/lib.rs","content":"after"}).to_string()}});
+    let start = r#"{"type":"turn.started"}"#;
+    let end = r#"{"type":"turn.completed"}"#;
     for response in [
+        format!("{start}\n{start}\n{valid}\n{end}"),
+        format!("{start}\n{valid}\n{end}\n{end}"),
+        format!("{start}\n{valid}\n{end}\n{valid}"),
+        format!("{start}\n{valid}\n{end}\n{start}\n{end}"),
         r#"{"path":"other","path":"src/lib.rs","content":"after"}"#.into(),
         r#"{"path":"src/lib.rs","content":"first","content":"after"}"#.into(),
         r#"["src/lib.rs","after"]"#.into(),
@@ -120,11 +126,15 @@ fn rejected_and_stale_replacement_messages_leave_the_original_file_untouched() {
         assert_eq!(std::fs::read(root.path().join(path)).unwrap(), b"before");
     }
     let stale = json!({"type":"item.completed","item":{"type":"agent_message","text":"invalid"}});
-    let response = format!(
-        "{stale}\n{{\"type\":\"turn.started\"}}\n{stale}\n{valid}\n{{\"type\":\"turn.completed\"}}\n"
-    );
-    apply_replacement(root.path(), path, b"before", &response).unwrap();
-    assert_eq!(std::fs::read(root.path().join(path)).unwrap(), b"after");
+    for response in [
+        valid.to_string(),
+        format!("{stale}\n{start}\n{stale}\n{valid}\n{end}\n"),
+        format!("{start}\n{stale}\n{end}\n{start}\n{valid}\n{end}"),
+    ] {
+        std::fs::write(root.path().join(path), b"before").unwrap();
+        apply_replacement(root.path(), path, b"before", &response).unwrap();
+        assert_eq!(std::fs::read(root.path().join(path)).unwrap(), b"after");
+    }
 }
 
 #[test]

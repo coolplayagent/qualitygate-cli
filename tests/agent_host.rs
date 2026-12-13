@@ -301,7 +301,13 @@ fn ambiguous_or_stale_agent_output_cannot_mutate_the_target_or_authorize_a_deliv
     let path = root.path().join("src/lib.rs");
     let original = b"pub fn original() {}\r\n";
     std::fs::write(&path, original).unwrap();
-    for mode in ["duplicate", "incomplete-event", "invalid-utf8", "new-turn"] {
+    for mode in [
+        "duplicate",
+        "incomplete-event",
+        "invalid-utf8",
+        "new-turn",
+        "nested-turn",
+    ] {
         let output = tempfile::tempdir().unwrap();
         let (ledger, index) = run(root.path(), output.path(), mode, "1", None, true, 2);
         assert_eq!(

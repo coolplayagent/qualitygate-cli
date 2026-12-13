@@ -247,15 +247,61 @@ fn package_test(manager: &str, args: &[String]) -> bool {
 }
 
 fn maven_test(args: &[String]) -> bool {
-    args.iter().any(|arg| {
-        matches!(
-            arg.as_str(),
-            "test" | "verify" | "surefire:test" | "failsafe:integration-test" | "failsafe:verify"
-        ) || (arg.starts_with("org.apache.maven.plugins:maven-surefire-plugin:")
-            && arg.ends_with(":test"))
-            || (arg.starts_with("org.apache.maven.plugins:maven-failsafe-plugin:")
-                && (arg.ends_with(":integration-test") || arg.ends_with(":verify")))
-    })
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            // Only a separate option value consumes the next token. Attached
+            // forms such as -Pci and --projects=app leave the next goal intact.
+            "-pl"
+            | "--projects"
+            | "-P"
+            | "--activate-profiles"
+            | "-rf"
+            | "--resume-from"
+            | "-f"
+            | "--file"
+            | "-s"
+            | "--settings"
+            | "-gs"
+            | "--global-settings"
+            | "-t"
+            | "--toolchains"
+            | "-gt"
+            | "--global-toolchains"
+            | "-l"
+            | "--log-file"
+            | "-D"
+            | "--define"
+            | "-b"
+            | "--builder"
+            | "-T"
+            | "--threads"
+            | "--color"
+            | "-emp"
+            | "--encrypt-master-password"
+            | "-ep"
+            | "--encrypt-password" => {
+                args.next();
+            }
+            "test"
+            | "verify"
+            | "surefire:test"
+            | "failsafe:integration-test"
+            | "failsafe:verify" => return true,
+            _ if arg.starts_with("org.apache.maven.plugins:maven-surefire-plugin:")
+                && arg.ends_with(":test") =>
+            {
+                return true;
+            }
+            _ if arg.starts_with("org.apache.maven.plugins:maven-failsafe-plugin:")
+                && (arg.ends_with(":integration-test") || arg.ends_with(":verify")) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn source(check: &CommandCheck) -> Source {
@@ -507,6 +553,29 @@ mod tests {
             "[mvn, 'custom:test', -Dgoal=test]",
         ] {
             assert_eq!(from_output(&command(argv), b"").unwrap(), None, "{argv}");
+        }
+    }
+
+    #[test]
+    fn maven_options_cannot_select_or_hide_test_goals() {
+        for argv in [
+            "[mvn, -pl, test, compile]",
+            "[mvnw, --activate-profiles, verify, validate]",
+            "[mvn, -f, test, -s, verify, package]",
+            "[mvn, --resume-from, test, dependency:tree]",
+            "[mvn, -D, test, --log-file, verify, clean]",
+            "[mvn, '--projects=test', compile]",
+        ] {
+            assert_eq!(from_output(&command(argv), b"").unwrap(), None, "{argv}");
+        }
+        for argv in [
+            "[mvn, -pl, test, test]",
+            "[mvn, --projects, verify, surefire:test]",
+            "[mvnw.cmd, '-Ptest', verify]",
+            "[mvn, '-Dtest=Orders', '--projects=app', test]",
+            "[mvn, -V, test]",
+        ] {
+            assert!(from_output(&command(argv), b"ok").is_err(), "{argv}");
         }
     }
 

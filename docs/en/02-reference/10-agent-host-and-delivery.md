@@ -80,7 +80,8 @@ evidence. `stdin_provided` records supplied bytes, not model understanding.
 
 With `agent.host.strict-replacement.v1`, `--replacement-file` accepts a UTF-8 object with exactly one
 `path` and one `content`, or the last completed agent message in the current
-JSON Lines turn. Explicitly started turns must finish. Duplicate fields, mixed
+JSON Lines turn. Explicit turns must close once before another can start.
+A completed turn cannot accept a later message without a new start. Duplicate fields, mixed
 formats, malformed events and failed turns prevent the write. The editable
 file must still match the original bytes. Its content is limited to 1 MiB.
 The ledger records `usage_status` separately from the original stdout. A

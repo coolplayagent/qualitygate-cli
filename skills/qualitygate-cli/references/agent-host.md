@@ -76,7 +76,8 @@ For `--replacement-file src/<existing-file>`, check the host advertises
 exactly one `path` and one complete `content`. With JSON Lines, every nonblank
 line must be an event object with a type. The last `item.completed` whose
 `item.type` is `agent_message` must carry this object as JSON in `item.text`.
-`turn.started` resets the message and requires `turn.completed`. Failed turns,
+`turn.started` resets the message and requires one `turn.completed` before
+the next start. A message after completion needs a new start. Failed turns,
 duplicate proposal fields, positional arrays and mixed or truncated records
 prevent application. Preserve the existing file and review the original log
 on failure. The host rechecks the fixed, regular, non-symlink file's bytes
