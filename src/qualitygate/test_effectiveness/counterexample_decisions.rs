@@ -1,7 +1,7 @@
 //! Pure decisions over producer-attributed test cases in two immutable inputs.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
@@ -52,7 +52,17 @@ pub struct Comparison {
 }
 
 type Identity<'a> = (&'a str, &'a str, &'a str);
-type Inventory<'a> = HashMap<Identity<'a>, &'a TestCase>;
+#[derive(Default)]
+struct FileCounts {
+    executed: usize,
+    counterexamples: usize,
+}
+
+struct Inventory<'a> {
+    failed_by_case: HashMap<Identity<'a>, bool>,
+    files: HashMap<&'a str, FileCounts>,
+    passed: bool,
+}
 
 /// Exact names shared by ordinary report selectors and paired assertions.
 pub fn valid_case_field(field: &str) -> bool {
@@ -93,14 +103,20 @@ impl RequiredCounterexample {
 
 fn inventory<'a>(
     cases: &'a [TestCase],
-    selected: &BTreeSet<String>,
+    selected: &'a BTreeSet<String>,
     allowed: &HashSet<&str>,
 ) -> Result<Inventory<'a>, String> {
     // Validate uniqueness across the whole report. Index each identity once,
     // then compare only the cases from selected files. Output order comes
     // from the caller's selectors and the sorted file set.
-    let mut identities = HashMap::with_capacity(cases.len());
-    let mut covered = HashSet::new();
+    let mut failed_by_case = HashMap::with_capacity(cases.len());
+    // The selection index doubles as the per-file accumulator. Report order
+    // does not affect output order, which still follows the sorted selection.
+    let mut files: HashMap<_, _> = selected
+        .iter()
+        .map(|file| (file.as_str(), FileCounts::default()))
+        .collect();
+    let mut passed = true;
     let mut all_selected = true;
     for case in cases {
         let identity = (
@@ -108,13 +124,14 @@ fn inventory<'a>(
             case.classname.as_str(),
             case.name.as_str(),
         );
+        let failed = matches!(case.outcome, TestOutcome::Failure { .. });
         if case.file.is_empty()
             || case.name.trim().is_empty()
-            || identities.insert(identity, case).is_some()
+            || failed_by_case.insert(identity, failed).is_some()
         {
             return Err("Test report contains missing or duplicate case identities".into());
         }
-        let applies = selected.contains(&case.file);
+        let counts = files.get_mut(case.file.as_str());
         match &case.outcome {
             TestOutcome::Error => return Err("Test report contains an execution error".into()),
             TestOutcome::Failure { types }
@@ -123,26 +140,33 @@ fn inventory<'a>(
             {
                 return Err("Test failure has an unknown or missing assertion type".into());
             }
-            TestOutcome::Skipped if applies => {
+            TestOutcome::Skipped if counts.is_some() => {
                 return Err("Selected test case was skipped".into());
             }
             _ => {}
         }
-        if applies {
-            covered.insert(case.file.as_str());
+        // Any current failure prevents proof, including outside the selection.
+        passed &= !failed;
+        if let Some(counts) = counts {
+            counts.executed += 1;
+            counts.counterexamples += usize::from(failed);
         } else {
             all_selected = false;
         }
     }
     for file in selected {
-        if !covered.contains(file.as_str()) {
+        if files[file.as_str()].executed == 0 {
             return Err(format!("Selected test file was not executed: {file}"));
         }
     }
     if !all_selected {
-        identities.retain(|(file, _, _), _| covered.contains(*file));
+        failed_by_case.retain(|(file, _, _), _| files.contains_key(*file));
     }
-    Ok(identities)
+    Ok(Inventory {
+        failed_by_case,
+        files,
+        passed,
+    })
 }
 
 fn require_cases(
@@ -151,7 +175,7 @@ fn require_cases(
 ) -> Result<(), String> {
     RequiredCounterexample::validate_set(required)?;
     for target in required {
-        if !inventory.contains_key(&target.identity()) {
+        if !inventory.failed_by_case.contains_key(&target.identity()) {
             return Err(format!(
                 "Required counterexample was not executed in a selected changed test file: {} {}#{}",
                 target.file, target.classname, target.name
@@ -159,12 +183,6 @@ fn require_cases(
         }
     }
     Ok(())
-}
-
-fn passed(cases: &[TestCase]) -> bool {
-    !cases
-        .iter()
-        .any(|case| matches!(case.outcome, TestOutcome::Failure { .. }))
 }
 
 pub fn current_passes(
@@ -184,7 +202,7 @@ pub fn current_passes_with_required(
     let allowed = allowed.iter().map(String::as_str).collect();
     let current = inventory(cases, selected, &allowed)?;
     require_cases(&current, required)?;
-    Ok(passed(cases))
+    Ok(current.passed)
 }
 
 pub fn compare(
@@ -209,47 +227,37 @@ pub fn compare_with_required(
     let allowed = allowed.iter().map(String::as_str).collect();
     let observed = inventory(current, selected, &allowed)?;
     require_cases(&observed, required)?;
-    if !passed(current) {
+    if !observed.passed {
         return Err("Current tests did not pass".into());
     }
     let baseline = inventory(baseline, selected, &allowed)?;
-    if observed.len() != baseline.len() || observed.keys().any(|key| !baseline.contains_key(key)) {
+    if observed.failed_by_case.len() != baseline.failed_by_case.len()
+        || observed
+            .failed_by_case
+            .keys()
+            .any(|key| !baseline.failed_by_case.contains_key(key))
+    {
         return Err("Selected test case identities differ between snapshots".into());
     }
-    let mut proof: BTreeMap<_, _> = selected
+    let files = selected
         .iter()
         .map(|file| {
-            (
-                file.as_str(),
-                FileProof {
-                    file: file.clone(),
-                    executed: 0,
-                    counterexamples: 0,
-                },
-            )
+            let counts = &baseline.files[file.as_str()];
+            FileProof {
+                file: file.clone(),
+                executed: counts.executed,
+                counterexamples: counts.counterexamples,
+            }
         })
         .collect();
-    for case in baseline.values() {
-        let file = proof
-            .get_mut(case.file.as_str())
-            .expect("inventory only contains selected files");
-        file.executed += 1;
-        file.counterexamples += usize::from(matches!(case.outcome, TestOutcome::Failure { .. }));
-    }
     let cases = required
         .iter()
         .map(|target| CaseProof {
             target: target.clone(),
-            counterexample: matches!(
-                baseline[&target.identity()].outcome,
-                TestOutcome::Failure { .. }
-            ),
+            counterexample: baseline.failed_by_case[&target.identity()],
         })
         .collect();
-    Ok(Comparison {
-        files: proof.into_values().collect(),
-        cases,
-    })
+    Ok(Comparison { files, cases })
 }
 
 #[cfg(test)]
@@ -333,6 +341,39 @@ mod tests {
         current.push(current[2].clone());
         assert!(current_passes(&current, &selected, &allowed).is_err());
     }
+    #[test]
+    fn selected_file_counts_are_ordered_and_unselected_failures_still_block_current() {
+        let selected = BTreeSet::from(["a".into(), "b".into()]);
+        let allowed = vec!["AssertionError".into()];
+        let failure = TestOutcome::Failure {
+            types: allowed.clone(),
+        };
+        let mut current = [
+            case("b", TestOutcome::Passed),
+            case("other", TestOutcome::Passed),
+            case("a", TestOutcome::Passed),
+            case("b", TestOutcome::Passed),
+        ];
+        current[3].name = "second".into();
+        let mut baseline = current.clone();
+        for case in &mut baseline[..3] {
+            case.outcome = failure.clone();
+        }
+        baseline.reverse();
+        let proof = compare(&current, &baseline, &selected, &allowed).unwrap();
+        let counts: Vec<_> = proof
+            .iter()
+            .map(|p| (p.file.as_str(), p.executed, p.counterexamples))
+            .collect();
+        assert_eq!(counts, [("a", 1, 1), ("b", 2, 1)]);
+        current[1].outcome = failure;
+        assert!(!current_passes(&current, &selected, &allowed).unwrap());
+        assert_eq!(
+            compare(&current, &baseline, &selected, &allowed).unwrap_err(),
+            "Current tests did not pass"
+        );
+    }
+
     #[test]
     fn each_file_needs_its_own_counterexample_and_complete_comparable_cases() {
         let allowed = vec!["AssertionError".into()];

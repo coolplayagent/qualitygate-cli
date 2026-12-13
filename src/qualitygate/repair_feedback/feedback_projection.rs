@@ -67,18 +67,28 @@ fn section(total: usize, filtered: usize, reference: &str) -> Value {
         "report_pointer":reference,"items":[]})
 }
 
-fn append(section: &mut Value, item: impl Serialize, remaining: &mut usize) -> Result<()> {
+// Reuse the encoding buffer while scanning a section. Count the exact escaped
+// wire bytes before spending the budget or building a finding's JSON tree.
+fn encoded_len(value: &impl Serialize, buffer: &mut Vec<u8>) -> Result<usize> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, value)?;
+    Ok(buffer.len())
+}
+
+fn append(
+    section: &mut Value,
+    bytes: usize,
+    remaining: &mut usize,
+    item: impl FnOnce() -> serde_json::Result<Value>,
+) -> Result<()> {
     let omitted = section["omitted"].as_u64().unwrap();
     let comma = usize::from(!section["items"].as_array().unwrap().is_empty());
     // Crossing 10 -> 9 (and other decimal boundaries) frees one visible byte.
     let shrinks = omitted > 1 && omitted.ilog10() > (omitted - 1).ilog10();
-    let cost = serde_json::to_vec(&item)?.len() + comma - usize::from(shrinks);
+    let cost = bytes + comma - usize::from(shrinks);
     if cost <= *remaining {
         *remaining -= cost;
-        section["items"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::to_value(item)?);
+        section["items"].as_array_mut().unwrap().push(item()?);
         section["omitted"] = json!(omitted - 1);
     }
     Ok(())
@@ -90,14 +100,18 @@ fn inventory(
     allowance: usize,
     remaining: &mut usize,
 ) -> Result<()> {
-    // Every inventory row has at least one text object and a report pointer.
-    // Even a decimal counter transition can save at most one byte. Do not
-    // build thousands of rows when none could possibly fit.
-    const MIN_ROW: usize = br#"{"id":{"text":"","truncated":true},"report_pointer":""}"#.len() - 1;
+    // The shortest inventory row is a blocker. The pending-check pointer
+    // is longer, and gaps and acceptance entries include additional fields.
+    // Allow a byte for an omitted count crossing a decimal boundary.
+    const MIN_ROW: usize =
+        br#"{"message":{"text":"","truncated":true},"report_pointer":"/gate/blockers/0"}"#.len()
+            - 1;
+    let mut buffer = Vec::new();
     let mut available = allowance;
     while available >= MIN_ROW {
         let Some(row) = rows.next() else { break };
-        append(section, row, &mut available)?;
+        let bytes = encoded_len(&row, &mut buffer)?;
+        append(section, bytes, &mut available, || Ok(row))?;
     }
     *remaining -= allowance - available;
     Ok(())
@@ -257,19 +271,16 @@ pub fn render(
     if !(MIN_BYTES..=MAX_BYTES).contains(&max_bytes) {
         bail!("Feedback byte limit must be 4096..=262144");
     }
-    let findings = report
-        .checks
-        .iter()
-        .filter(|c| c.has_confirmed_findings())
-        .map(|c| c.diagnostics.len())
-        .sum();
-    let filtered = report
-        .checks
-        .iter()
-        .filter(|c| c.has_confirmed_findings())
-        .map(|c| severity.map_or(0, |s| c.diagnostics.len() - c.finding_count(s)))
-        .sum();
-    let gaps = report.checks.iter().filter(|c| is_gap(c)).count();
+    let (mut findings, mut filtered, mut gaps) = (0, 0, 0);
+    for check in &report.checks {
+        gaps += usize::from(is_gap(check));
+        if check.has_confirmed_findings() {
+            findings += check.diagnostics.len();
+            if let Some(level) = severity {
+                filtered += check.diagnostics.len() - check.finding_count(level);
+            }
+        }
+    }
     let pending = &report.plan.pending_delivery_checks;
     let mut result = json!({
         "schema_version":1,"kind":"agent_feedback","run_id":report.run_id,
@@ -389,7 +400,8 @@ fn add_findings(
     // and the shortest pointers is no larger than any actual item. Allow
     // for one byte reclaimed by a shrinking omitted count.
     let smallest = finding("", Severity::Info, "/checks/0", 0, None, true);
-    let lower_bound = serde_json::to_vec(&smallest)?.len() - 1;
+    let mut buffer = Vec::new();
+    let lower_bound = encoded_len(&smallest, &mut buffer)? - 1;
     if *remaining < lower_bound {
         return Ok(());
     }
@@ -408,17 +420,14 @@ fn add_findings(
         }
         let reference = format!("/checks/{index}");
         let linked = linked_checks.contains(check.id.as_str());
-        // append can reclaim one byte from the omitted count.
-        let minimum = serde_json::to_vec(&finding(
-            &check.id,
-            Severity::Info,
-            &reference,
-            0,
-            None,
-            linked,
-        ))?
-        .len()
-            - 1;
+        // A per-check bound can skip a long tail, but computing one for
+        // a single finding costs as much as measuring that finding directly.
+        let minimum = if check.diagnostics.len() == 1 {
+            lower_bound
+        } else {
+            let smallest = finding(&check.id, Severity::Info, &reference, 0, None, linked);
+            encoded_len(&smallest, &mut buffer)? - 1
+        };
         for (diagnostic_index, diagnostic) in check.diagnostics.iter().enumerate() {
             if *remaining < minimum {
                 break;
@@ -427,18 +436,16 @@ fn add_findings(
             if severity.is_some_and(|s| s != level) {
                 continue;
             }
-            append(
-                section,
-                finding(
-                    &check.id,
-                    level,
-                    &reference,
-                    diagnostic_index,
-                    Some(diagnostic),
-                    linked,
-                ),
-                remaining,
-            )?;
+            let item = finding(
+                &check.id,
+                level,
+                &reference,
+                diagnostic_index,
+                Some(diagnostic),
+                linked,
+            );
+            let bytes = encoded_len(&item, &mut buffer)?;
+            append(section, bytes, remaining, || serde_json::to_value(item))?;
         }
     }
     Ok(())
