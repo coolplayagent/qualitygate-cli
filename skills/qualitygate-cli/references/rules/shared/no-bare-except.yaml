@@ -1,8 +1,8 @@
 id: no-bare-except
-version: 1
-description: Flag bare except clauses in added Python files
+version: 2
+description: Flag untyped exception handlers in added Python files
 spec: "Catch specific exceptions and preserve failures the handler cannot resolve."
-implementation: file-pattern
+implementation: file-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,7 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [python]
-    pattern: '^\s*except\s*:'
 standard_refs:
   - {source_id: python-pep8, controls: [exception-handling]}
 lifecycle_inputs: [python-bare-except-review]

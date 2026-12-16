@@ -1,8 +1,8 @@
 id: ts-eqeqeq
-version: 1
-description: Review loose equality operators on changed lines
+version: 2
+description: Review changed loose equality operators in parsed expressions
 spec: "Use strict equality and make intentional type conversions explicit."
-implementation: source-pattern
+implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [typescript]
-    prohibited_patterns:
-      typescript: ['(?:[^=!<>]==[^=]|[^!]!=[^=])']
 standard_refs:
   - {source_id: eslint-rules, controls: [javascript-lints]}
 lifecycle_inputs: [ts-eqeqeq-review]

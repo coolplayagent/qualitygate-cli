@@ -24,20 +24,26 @@ pub(crate) struct FileView {
     pub tests: Vec<TestChange>,
 }
 
-/// Every source inherits its acquisition deadline; named selectors bypass feedback filtering.
+pub(crate) enum Discovery {
+    Tests,
+    Local,
+}
+
+/// Every source inherits its acquisition deadline. Named selectors bypass feedback filtering.
 pub(crate) fn collect_before(
     snapshot: &Snapshot,
     paths: &[String],
     languages: &[String],
     independent: bool,
+    discovery: Discovery,
     deadline: Instant,
     cache: Option<&syntax::Cache>,
 ) -> Result<Vec<FileView>> {
     analyze(
         (&snapshot.base_files, &snapshot.files),
         &snapshot.changes,
-        paths,
-        languages,
+        (paths, languages),
+        discovery,
         |path| independent || snapshot.includes(path),
         deadline,
         cache,
@@ -51,8 +57,8 @@ pub(crate) fn collect_between(
     analyze(
         (base, head),
         &snapshot::compare_files(base, head),
-        &[],
-        &[],
+        (&[], &[]),
+        Discovery::Tests,
         |_| true,
         crate::adapters::parallel::deadline(),
         None,
@@ -62,8 +68,8 @@ pub(crate) fn collect_between(
 fn analyze(
     inputs: (&BTreeMap<String, File>, &BTreeMap<String, File>),
     changes: &BTreeMap<String, snapshot::Change>,
-    paths: &[String],
-    languages: &[String],
+    (paths, languages): (&[String], &[String]),
+    discovery: Discovery,
     includes: impl Fn(&str) -> bool,
     deadline: Instant,
     cache: Option<&syntax::Cache>,
@@ -91,20 +97,24 @@ fn analyze(
             })
         })
         .collect();
+    let current_sources = syntax::TestSources::new(files, cache);
+    let previous_sources = syntax::TestSources::new(base_files, cache);
+    let parse = |sources: &syntax::TestSources<'_>, path: &str, bytes: &[u8]| match discovery {
+        Discovery::Tests => sources.parse(path, bytes, deadline),
+        Discovery::Local => syntax::parse_cached(cache, path, bytes, deadline),
+    };
     for chunk in selected.chunks(64) {
         let parsed = crate::adapters::parallel::map(chunk, deadline, |(path, change)| {
-            let current = files
-                .get(*path)
-                .map(|file| syntax::parse_cached(cache, path, &file.bytes, deadline))
+            // Missing inputs cannot establish an addition or the absence of
+            // tests. Both sides are needed for matching across file moves.
+            let current = change
+                .current_file(path, files)?
+                .map(|file| parse(&current_sources, path, &file.bytes))
                 .transpose()?
                 .flatten();
             let previous = change
-                .old_path
-                .as_ref()
-                .and_then(|old_path| base_files.get(old_path).map(|file| (old_path, file)))
-                .map(|(old_path, file)| {
-                    syntax::parse_cached(cache, old_path, &file.bytes, deadline)
-                })
+                .previous_file(path, base_files)?
+                .map(|(old_path, file)| parse(&previous_sources, old_path, &file.bytes))
                 .transpose()?
                 .flatten();
             Ok(((*path).clone(), change.old_path.clone(), current, previous))

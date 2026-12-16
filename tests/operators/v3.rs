@@ -346,6 +346,24 @@ fn packaged_correspondence_example_is_source_bound_and_executable() {
     )
     .unwrap();
     check(root, 0);
+    std::fs::create_dir_all(root.join("src/nested/src")).unwrap();
+    std::fs::write(
+        root.join("src/nested/src/types.rs.backup.rs"),
+        "fn types() {}",
+    )
+    .unwrap();
+    let missing = check(root, 1);
+    assert_eq!(
+        missing["checks"][0]["metadata"]["expression"]["missing_items"]["samples"][0]["expected_path"],
+        "tests/nested/src/types.rs.backup_test.rs"
+    );
+    std::fs::create_dir_all(root.join("tests/nested/src")).unwrap();
+    std::fs::write(
+        root.join("tests/nested/src/types.rs.backup_test.rs"),
+        "#[test] fn types_test() {}",
+    )
+    .unwrap();
+    check(root, 0);
 }
 
 #[test]
@@ -383,4 +401,230 @@ fn v3_acquisition_exhaustion_keeps_prior_violations_and_never_claims_complete_in
     value["then"] = json!({});
     install(root, &value);
     check(root, 0);
+}
+
+fn anchored_comparison(version: u32, operation: &str) -> Value {
+    let mut expression = correspondence();
+    expression["left"]["input"]["body"]["op"] = json!("replace_suffix");
+    expression["left"]["input"]["body"]["value"]["op"] = json!("replace_prefix");
+    if operation == "difference" {
+        expression["op"] = json!("difference");
+        expression["left"] = expression["left"]["input"].take();
+        expression = json!({"op":"compare","relation":"eq","left":{"op":"count","input":expression},"right":{"op":"number","value":0}});
+    }
+    let mut candidate = rule(expression);
+    if version == 4 {
+        candidate["schema_version"] = json!(4);
+        candidate["assertion"] = candidate
+            .as_object_mut()
+            .unwrap()
+            .remove("expression")
+            .unwrap();
+    }
+    candidate
+}
+
+#[test]
+fn ordered_file_sets_report_all_missing_counts_and_repair_within_the_same_budget() {
+    let dir = setup();
+    let root = dir.path();
+    let mut rules = json!({"test-contract": {}});
+    for version in [3, 4] {
+        for op in ["subset", "difference"] {
+            let id = format!("paths-{op}-v{version}");
+            let mut def = anchored_comparison(version, op);
+            def["id"] = json!(id);
+            rules[&id] = json!({});
+            std::fs::write(
+                root.join(format!("qualitygate/rules/{id}.yaml")),
+                serde_norway::to_string(&def).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    let policy = json!({"schema_version":1, "rulesets":[], "custom_rules":"qualitygate/rules", "rules":rules});
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        serde_norway::to_string(&policy).unwrap(),
+    )
+    .unwrap();
+    install(root, &rule(correspondence()));
+    std::fs::create_dir(root.join("tests")).unwrap();
+    for i in 0..4096 {
+        std::fs::write(root.join(format!("src/f{i:04}.rs")), "// source\n").unwrap();
+        if i % 5 != 0 {
+            std::fs::write(root.join(format!("tests/f{i:04}_test.rs")), "// test\n").unwrap();
+        }
+    }
+    for missing in [true, false] {
+        if !missing {
+            for i in (0..4096).step_by(5) {
+                std::fs::write(root.join(format!("tests/f{i:04}_test.rs")), "// test\n").unwrap();
+            }
+        }
+        let report = check(root, i32::from(missing));
+        assert_eq!(report["gate"]["complete"], true);
+        let checks = report["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 5);
+        for check in checks {
+            let id = check["id"].as_str().unwrap();
+            let field = if id.ends_with("-v4") {
+                "assertion"
+            } else {
+                "expression"
+            };
+            let result = &check["metadata"][field];
+            assert_eq!(result["sources"]["entities"], 4096, "{id}");
+            assert_eq!(
+                result["sources"]["tests"],
+                if missing { 3276 } else { 4096 }
+            );
+            assert_eq!(result["passed"], !missing, "{id}");
+            assert!(result["operations"].as_u64().unwrap() < 100_000);
+            if missing {
+                let gaps = &result["missing_items"];
+                assert_eq!(gaps["total"], 820);
+                assert_eq!(gaps["omitted"], 804);
+                assert_eq!(gaps["samples"][15]["origin"]["file"], "src/f0075.rs");
+                assert_eq!(gaps["samples"][15]["expected_path"], "tests/f0075_test.rs");
+            } else {
+                assert!(result.get("missing_items").is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn anchored_paths_and_missing_origins_agree_across_both_operator_versions() {
+    for version in [3, 4] {
+        let dir = setup();
+        let root = dir.path();
+        let field = if version == 3 {
+            "expression"
+        } else {
+            "assertion"
+        };
+        for path in [
+            "src/nested/src/widget.rs",
+            "src/types.rs.backup.rs",
+            "tests/nested/tests/widget_test.rs",
+            "tests/types_test.rs.backup_test.rs",
+        ] {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "// path correspondence\n").unwrap();
+        }
+        for op in ["subset", "difference"] {
+            install(root, &anchored_comparison(version, op));
+            let report = check(root, 1);
+            let result = &report["checks"][0];
+            let missing = &result["metadata"][field]["missing_items"];
+            assert_eq!(missing["total"], 2);
+            assert_eq!(missing["omitted"], 0);
+            assert_eq!(
+                &result["diagnostics"][0]["evidence"]["outcome"]["missing_items"],
+                missing
+            );
+            assert!(result["diagnostics"][0]["file"].is_null());
+            let samples = missing["samples"].as_array().unwrap();
+            assert_eq!(samples.len(), 2);
+            let path = if op == "difference" {
+                format!("/{field}/left/input")
+            } else {
+                format!("/{field}")
+            };
+            for (item, source, target) in [
+                (
+                    &samples[0],
+                    "src/nested/src/widget.rs",
+                    "tests/nested/src/widget_test.rs",
+                ),
+                (
+                    &samples[1],
+                    "src/types.rs.backup.rs",
+                    "tests/types.rs.backup_test.rs",
+                ),
+            ] {
+                assert_eq!(item["expression_path"], path);
+                assert_eq!(item["origin"]["source"], "entities");
+                assert_eq!(item["origin"]["file"], source);
+                assert_eq!(item["expected_path"], target);
+                assert_eq!(item["path_truncated"], false);
+            }
+        }
+        std::fs::create_dir_all(root.join("tests/nested/src")).unwrap();
+        for path in [
+            "tests/nested/src/widget_test.rs",
+            "tests/types.rs.backup_test.rs",
+        ] {
+            std::fs::write(root.join(path), "// test\n").unwrap();
+        }
+        let pass = check(root, 0);
+        assert!(
+            pass["checks"][0]["metadata"][field]
+                .get("missing_items")
+                .is_none()
+        );
+        let capabilities = report(&cli(root, &["capabilities", "--format", "json"]), 0);
+        assert!(
+            capabilities["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("rules.operators.anchored-replace.v1"))
+        );
+        assert!(
+            capabilities["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("rules.operators.difference.v1"))
+        );
+    }
+}
+
+#[test]
+fn anchored_and_set_operations_are_strict_about_shapes_and_scalar_types() {
+    let root = setup();
+    let folder = root.path();
+    for version in [3, 4] {
+        let field = if version == 3 {
+            "expression"
+        } else {
+            "assertion"
+        };
+        for (pointer, replacement) in [
+            ("/left/input/body/from", json!("")),
+            ("/left/input/body/value/from", json!("")),
+            (
+                "/left/input/body/value/value",
+                json!({"op":"bool","value":true}),
+            ),
+            ("/right", json!({"op":"entities"})),
+            ("/right/body", json!({"op":"number","value":1})),
+            (
+                "/left/input/body",
+                json!({"op":"replace_suffix","value":{"op":"string","value":"n"},"from":"x","to":"y","all":true}),
+            ),
+        ] {
+            let mut invalid = anchored_comparison(version, "subset");
+            *invalid[field].pointer_mut(pointer).unwrap() = replacement;
+            write_candidate(folder, &invalid);
+            report(
+                &cli(
+                    folder,
+                    &["rules", "validate", "candidate.yaml", "--format", "json"],
+                ),
+                1,
+            );
+        }
+        let mut invalid = anchored_comparison(version, "difference");
+        invalid[field]["left"]["input"]["right"]["body"] = json!({"op":"number","value":1});
+        write_candidate(folder, &invalid);
+        report(
+            &cli(
+                folder,
+                &["rules", "validate", "candidate.yaml", "--format", "json"],
+            ),
+            1,
+        );
+    }
 }

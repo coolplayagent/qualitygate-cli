@@ -1,8 +1,8 @@
 id: ts-no-debugger
-version: 1
-description: Flag standalone debugger statements on changed lines
+version: 2
+description: Flag debugger statements in TypeScript and JavaScript source
 spec: "Remove debugger statements before delivery."
-implementation: source-pattern
+implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [typescript]
-    prohibited_patterns:
-      typescript: ['^\s*debugger\s*;?\s*$']
 standard_refs:
   - {source_id: eslint-rules, controls: [javascript-lints]}
 lifecycle_inputs: [ts-no-debugger-review]

@@ -42,15 +42,21 @@ fn collect(
     let change = rule.when.change.as_deref().unwrap_or("added");
     let mut bytes = 0usize;
     let mut subjects = Vec::new();
-    let files: Box<dyn Iterator<Item = (&String, &crate::snapshot::File)>> = if change == "all" {
-        Box::new(snapshot.files.iter())
+    type Candidate<'a> = (&'a String, Result<Option<&'a crate::snapshot::File>>);
+    let files: Box<dyn Iterator<Item = Candidate<'_>>> = if change == "all" {
+        Box::new(
+            snapshot
+                .files
+                .iter()
+                .map(|(path, file)| (path, Ok(Some(file)))),
+        )
     } else {
         Box::new(
             snapshot
                 .changes
                 .iter()
                 .filter(|(_, delta)| change == "any" || delta.kind == change)
-                .filter_map(|(path, _)| snapshot.files.get(path).map(|file| (path, file))),
+                .map(|(path, delta)| (path, delta.current_file(path, &snapshot.files))),
         )
     };
     let aggregate = rule.then.min_count.is_some()
@@ -72,6 +78,9 @@ fn collect(
         {
             continue;
         }
+        // Consume the lookup only after path/language filtering. A selected
+        // non-deletion with no bytes must not disappear from the inventory.
+        let Some(file) = file? else { continue };
         bytes = bytes
             .checked_add(file.bytes.len())
             .ok_or_else(|| anyhow::anyhow!("File rule byte count overflow"))?;

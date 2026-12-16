@@ -1,8 +1,8 @@
 id: java-finally-exit
-version: 1
-description: Review abrupt exits within same-line finally blocks
+version: 2
+description: Review Java return, throw and outward jumps in finally blocks
 spec: "Preserve pending results and exceptions when executing finally blocks."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\bfinally\s*\{[^}]*(?:return|break|continue|throw)\b'
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
   - {source_id: internal-java-coding, controls: [errors]}

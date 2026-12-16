@@ -184,16 +184,18 @@ pub mod rule_catalog {
 
 #[path = "../../src/qualitygate/builtin_rules"]
 pub mod builtin_rules {
-    #[path = "dependency_graph.rs"]
-    pub(crate) mod dependency_graph;
-    #[path = "graph_cycles.rs"]
-    pub(crate) mod graph_cycles;
     #[path = "artifact_hygiene.rs"]
     pub(crate) mod artifact_hygiene;
     #[path = "builtin_conventions.rs"]
     pub mod builtin_conventions;
+    #[path = "dependency_graph.rs"]
+    pub(crate) mod dependency_graph;
     #[path = "dispatch.rs"]
     pub mod dispatch;
+    #[path = "file_syntax.rs"]
+    pub(crate) mod file_syntax;
+    #[path = "graph_cycles.rs"]
+    pub(crate) mod graph_cycles;
     #[path = "language_allow_list.rs"]
     pub mod language_allow_list;
     #[path = "language_syntax.rs"]
@@ -222,7 +224,9 @@ pub mod rule_engine {
     pub mod operators_v3;
     #[path = "operators_v4.rs"]
     pub mod operators_v4;
-    pub use qualitygate_domain::rule_engine::{assertion_v4, operators_v4_facts};
+    pub use qualitygate_domain::rule_engine::{
+        assertion_v4, operators_v4_facts, scalar_collections,
+    };
 }
 
 pub mod rule_evaluation {
@@ -251,18 +255,18 @@ pub mod check_preflight {
 
 #[path = "../../src/qualitygate/source_analysis"]
 pub mod source_analysis {
-    #[path = "graph_imports.rs"]
-    pub(crate) mod graph_imports;
-    #[path = "graph_resolution.rs"]
-    pub(crate) mod graph_resolution;
-    #[path = "graph_rust.rs"]
-    pub(crate) mod graph_rust;
     #[path = "analysis_workers.rs"]
     pub mod analysis_workers;
     #[path = "declaration_fields.rs"]
     pub(crate) mod declaration_fields;
     #[path = "entity_changes.rs"]
     pub mod entity_changes;
+    #[path = "graph_imports.rs"]
+    pub(crate) mod graph_imports;
+    #[path = "graph_resolution.rs"]
+    pub(crate) mod graph_resolution;
+    #[path = "graph_rust.rs"]
+    pub(crate) mod graph_rust;
     #[path = "language_bindings.rs"]
     pub mod language_bindings;
     #[path = "language_shell.rs"]

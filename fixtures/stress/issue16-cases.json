@@ -182,7 +182,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/module.py": "except ValueError:\n"
+        "src/module.py": "try:\n    read()\nexcept (\n    ValueError,\n    TypeError,\n) as error:\n    recover(error)\n"
       }
     }
   },
@@ -193,7 +193,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/module.py": "except:\n"
+        "src/module.py": "try:\n    read()\nexcept ValueError:\n    recover()\nexcept \\\n:\n    raise\n"
       }
     }
   },

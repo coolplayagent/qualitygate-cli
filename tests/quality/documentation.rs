@@ -257,6 +257,7 @@ const RULE_IMPLEMENTATIONS: &[&str] = &[
     "commit-message",
     "test-annotation-dependency",
     "file-pattern",
+    "file-syntax",
     "shell-shebang",
     "shell-commented-code",
     "diff-size",

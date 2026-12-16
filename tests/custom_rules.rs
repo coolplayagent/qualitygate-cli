@@ -38,6 +38,89 @@ fn check(root: &Path, code: i32) -> serde_json::Value {
 const NAMING: &str = "language: [java, python]\nrequires_capabilities: [test_methods]\nwhen: {entity: test_method, change: added}\nthen: {name_pattern: '^test_descriptive_.+$'}";
 
 #[test]
+fn composed_and_shadowed_tests_agree_across_builtin_and_custom_selection() {
+    let directory = fixture();
+    let root = directory.path();
+    policy(root, "");
+    std::fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\ncustom_rules: private-rules\nrulesets: [lang-java]\nrules: {private-rule: {}, junit-naming: {}}\n",
+    ).unwrap();
+    definition(root, NAMING);
+    let source = root.join("Order.java");
+    for (binding, annotation, count) in [
+        ("import org.junit.jupiter.api.Test;", "Test", 1),
+        (
+            "@org.junit.jupiter.api.Test @interface FastCase {}",
+            "FastCase",
+            1,
+        ),
+        ("@interface Test {}", "Test", 0),
+        ("import other.Test;", "Test", 0),
+    ] {
+        std::fs::write(
+            &source,
+            format!("{binding}\nclass Order {{\n    @{annotation} void wrong() {{}}\n}}\n"),
+        )
+        .unwrap();
+        let result = check(root, count);
+        assert_eq!(result["gate"]["complete"], true);
+        for id in ["private-rule", "junit-naming"] {
+            let rule = result["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap();
+            assert_eq!(rule["matched_entities"], count);
+            assert_eq!(
+                rule["diagnostics"].as_array().unwrap().len(),
+                count as usize
+            );
+            if count == 1 {
+                assert_eq!(rule["diagnostics"][0]["range"]["start_line"], 3);
+            }
+        }
+    }
+    std::fs::write(&source, "class Broken { @Test void wrong( }").unwrap();
+    let failed = check(root, 2);
+    for rule in failed["checks"].as_array().unwrap() {
+        assert_eq!(rule["execution"]["status"], "blocked");
+        assert!(rule["verdict"].is_null());
+    }
+}
+
+#[test]
+fn typescript_title_renames_keep_body_identity_but_copies_count_as_new() {
+    let directory = fixture();
+    let root = directory.path();
+    policy(root, "");
+    definition(
+        root,
+        "language: [typescript]\nrequires_capabilities: [test_methods]\nwhen: {entity: test_method, change: added}\nthen: {name_pattern: '^valid'}",
+    );
+    let path = root.join("order.ts");
+    let source = "import {test as scenario} from 'vitest';\nscenario('old', () => check(42));\n";
+    std::fs::write(&path, source).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "existing registration"]);
+    let renamed = source.replace("old", "renamed");
+    std::fs::write(&path, &renamed).unwrap();
+    assert_eq!(check(root, 0)["checks"][0]["matched_entities"], 0);
+    std::fs::write(
+        &path,
+        format!("{renamed}scenario('copy', () => check(42));\n"),
+    )
+    .unwrap();
+    let result = check(root, 1);
+    assert_eq!(result["checks"][0]["matched_entities"], 1);
+    assert_eq!(
+        result["checks"][0]["diagnostics"][0]["range"]["start_line"],
+        3
+    );
+}
+
+#[test]
 fn custom_rule_sources_are_protected_even_with_a_document_suffix() {
     let directory = fixture();
     let root = directory.path();

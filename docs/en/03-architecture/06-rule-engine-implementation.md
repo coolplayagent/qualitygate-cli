@@ -67,6 +67,7 @@ or promise type/data-flow facts that tree-sitter alone cannot provide.
 | Added-file bytes | `artifact-hygiene` | Final filename suffix, bounded content prefix, and full captured size. |
 | Added-file text | `file-pattern`, `shell-shebang`, `shell-commented-code` | Whole newly added files or Shell-specific line groups. `file-pattern` uses bounded parallel batches. |
 | Added-line text | `source-pattern` | Reviewed regex signals only on diff-added source lines. |
+| Changed syntax | `language-syntax`, `native-syntax` | Java, Python, Go, Shell, TypeScript/JavaScript and C/C++ syntax with changed-token evidence. |
 | Parsed entities | `test-naming`, `test-naming-strict`, `parameterized-tests`, `comment-language`, `ai-code-traceability`, `import-boundary` | Tree-sitter entities and their base/head identities. |
 | Project semantics | `test-annotation-dependency`, `used-undeclared`, `module-boundary` | Snapshot-bound Maven/project facts and compiled usage. |
 | Project DSL | custom-rule protocol v1 | A finite, schema-validated set of entity, text, marker, file-inventory, and dependency assertions. |
@@ -87,6 +88,13 @@ files derive their expected style from the corresponding base bytes; new files
 default to LF. Bytes are classified as LF, CRLF, mixed, or no newline, and only
 a transition between nonempty styles is reported. The rule does not rewrite
 files or consult mutable Git settings.
+
+For a selected non-deletion, missing current bytes block line-ending,
+source-pattern and project file checks. Missing baseline bytes or an absent
+previous path also block comparisons that require a baseline. Deleted files
+leave the current inventory. A project `file` selector applies its path and
+language filters before relying on the changed-file lookup. A complete
+inventory that lacks a required path still reports a policy violation.
 
 ### `commit-message`
 
@@ -131,6 +139,16 @@ distributed through bounded parallel batches; a missing file or invalid UTF-8
 blocks the result, and diagnostics are capped at 10,000. It is suitable for
 “do not introduce this text in a new file,” not modified-line policy.
 
+### `file-syntax`
+
+Version 2 of `no-print`, `no-os-path`, `no-bare-except` and `no-test-sleep` keeps the
+`added` file boundary, fixed languages and path filters. Checks share immutable
+parses and enforce separate budgets. Python resolves defaults in the enclosing
+scope and uses lexical bindings inside the function body. Sleep detection covers
+Python, Go, Java, JS/TS, Rust, C, C++ and Shell. Other formats retain the sleep
+line pattern. Explicit `pattern` selects text matching for all selected files.
+`metadata.analysis` reports both file counts. Syntax or budget failures block evaluation.
+
 ### `shell-shebang`
 
 Changed files are routed as Shell by extension or recognized interpreter
@@ -168,6 +186,107 @@ qualified APIs are excluded; symbol resolution, aliases, preprocessing and
 conditional branch evaluation are unavailable. Fixed language scopes and path
 globs are the only parameters; regex overrides are rejected.
 
+### `language-syntax`
+
+`builtin_rules::language_syntax` evaluates 32 Java/Python/Go/Shell/TypeScript
+reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
+and changed-token traversal; `language_bindings` owns file-local Go imports, Java receivers and
+TypeScript scopes; `language_shell` decodes static command operands without
+executing expansions. Literals and comments do not trigger findings; nested
+executable interpolations do. Evidence records language, node kind and lexical
+resolution limits. Fixed-language validation rejects regex overrides.
+Each selected file is limited to 4 MiB, 200,000 work steps and two seconds;
+shared built-in time/output limits still apply. Parse errors, invalid UTF-8 and
+budget exhaustion remain incomplete, never successful empty results.
+
+The 142 built-in definitions use 21 implementation IDs. Of those definitions,
+70 use `source-pattern`, 32 use `language-syntax`, 10 use `native-syntax`,
+four use `file-pattern` and four use `file-syntax`. Sixteen changed-code and
+four added-file rules moved to syntax in this revision.
+The catalog still requires explicit policy selection.
+
+The expression range in a diagnostic can exceed the trigger. For Python
+comparison chains, only a changed adjacent equality pair involving `None`
+counts. For SQL formatting, review edits to the callee or first argument.
+Changing only later bound parameters cannot revive an old finding. A TypeScript
+loose comparison needs a changed operator. Python mutable defaults need a
+changed value. Java checks zero-argument method invocations. Case conversion
+uses only the name and arguments as its trigger. Browser dialogs and direct evaluation calls require
+a change from the callee through the opening parenthesis. The file-local Python
+index evaluates defaults in the enclosing scope, resolves simple aliases and
+excludes shadowed constructors. It reserves local names first, then resolves
+assignments in source order within each scope, outer groups before deferred
+bodies. Class suites run before the new class name binds. A generator evaluates
+its first iterable immediately and defers the body.
+The Java type index checks declared fields,
+parameters, local classes, casts and simple initializers for Thread receivers.
+See [rule boundaries](../02-reference/02-rules.md).
+
+The Python bare handler checks tokens through the header colon. Java catches
+need an empty block without executable statements. For `finally`, the evaluator
+walks ancestors from each return, throw, break or continue to the nearest
+enclosing `finally`, local jump target or executable boundary. A changed
+`finally` keyword also selects retained exits. Each finding points at the
+exit. For each intervening protected body, subtract the types covered by its
+handlers. A handler must be inside the same finally. Local superclass cycles
+terminate conservatively. Unresolved throws still trigger unless the handler
+covers all throwables. For `throw make()` and `throw this.make()`, only a
+non-overridable method in the nearest class with a unique name and the single
+statement `return new T();` supplies a constructor type. Both calls must have
+no arguments. Other method results and external type hierarchies remain unknown.
+
+Only the Python default-value rule classifies local literal factories. It
+propagates that classification through the lexical alias index, checks the
+argument list at the call site and rejects a nested yield. The general call
+cache retains no default-specific targets.
+
+### Per-check parse reuse
+
+`source_analysis::syntax::Cache` retains complete review trees by path,
+content digest and language. Path distinguishes TSX from TypeScript.
+Structural facts, call sites and trees share 4,096 slots and a 32 MiB estimated retention
+budget. Tree charges account for source length and descendant count. This
+estimate does not bound process RSS. Oversized entries are evaluated without
+retention. A failed parse or a recovered shell tree never satisfies another
+check. Each rule rebuilds its changed-token view and independently enforces
+scope, traversal, deadline and diagnostic limits. Sorted leaf positions allow
+one search per new changed row instead of a tree-set search for every token.
+For a rule with fixed node kinds, the matcher keeps only those nodes and
+changed leaves within their subtrees, including nested interpolations. It
+charges discarded matching steps to the same work limit. Shell checks and
+binding lookups keep the context required by their scopes.
+
+For an added file, `no-print`, `no-os-path`, `no-test-sleep` and `py-eval-exec`
+share one completed Python call resolution per path and content digest. The retained array contains
+targets, source ranges and the end of any multiline callee through its opening
+parenthesis. All four use the same traversal and binding work limits.
+The changed-line rule checks the current diff's row for a single-line callee.
+For a multiline callee it checks the actual changed tokens, excluding comments.
+Each added-file rule applies its own scope. Incomplete resolutions, selected
+rows and diagnostics never enter the array. Mutable defaults use a separate
+index built on demand for changed calls. Literals need no name lookup.
+
+For an edited Python file, `py-eval-exec` parses and validates the entire
+module. It can stop building the binding index after the complete top-level
+statement containing the last edited line. An edit inside a function, lambda
+or generator expression needs bindings through the end of the file.
+
+For up to 64 edited lines in a tree with over 100,000 nodes, start from
+whole top-level statements touching the edits. Find statements containing
+the exact spelling of a target name, then follow alias sources until no
+new names remain. A text hit can include extra context such as a comment.
+Only the parser and lexical bindings decide matches. Read the resulting
+statements in source order. Each name search charges one step per 128 bytes
+rounded up, plus work for hits and syntax. The edit-specific view never
+enters the shared call cache. Dense references or too much work still give
+an incomplete check under the original time, byte and work limits.
+
+C and C++ checks retain the preorder positions and kinds of the nodes
+visited outside comments and literal contents. Their array size counts
+against the same retention budget. A rule seeks its candidate kinds in the
+immutable tree and verifies each position before matching. It charges the
+full traversal count plus its own changed-token and macro work.
+
 ### `source-pattern`
 
 Declared builtin languages and optional `language_scope` metadata supply the
@@ -200,9 +319,12 @@ AST, type, control-flow, or taint semantics.
 3. It detects text-source language from the path and supported shebangs. Bytes
    must be UTF-8. Unsupported files are ignored; invalid selected text blocks
    the check instead of producing an empty scan.
-4. It combines `all` and language-specific regexes, removes duplicate pattern
-   strings, reads lines deterministically, and evaluates only line numbers in
-   `Change.added_lines`. Retained lines and deleted code cannot create findings.
+4. It combines `all` and language-specific regexes once per language per rule
+   and removes duplicates in declaration order. A forward cursor visits
+   `Change.added_lines` in order and stops at the last addition. Missing line
+   coordinates block evaluation. Snapshot comparison splits exact bytes at LF,
+   preserving terminators. A bare CR stays on its line. Different invalid byte
+   sequences remain distinct.
 5. A match records language, exact pattern, and a one-line range. Its identity
    derives from path, line, and pattern. Multiple patterns can intentionally
    produce separate findings on one line.
@@ -225,6 +347,27 @@ ambiguous duplicates. Parsing shares a deadline and caps the collection at
 50,000 test entities. Import rules inspect parsed import ranges intersecting
 added lines; comment and test rules operate on typed ranges rather than raw
 file text.
+
+`syntax::tests_in_source` collects candidates in source order before resolving
+imports and declarations. The Java annotation index is built lazily once
+per side of a discovery operation. The effective package-qualified map enters
+the structure cache key. Only candidate annotation files need a full parse.
+A worklist propagates test kinds across local and snapshot declarations, including
+cycles. A Java marker split by same-line trivia can be retried when there is space
+before `interface`. The parser must then accept the whole input and confirm each
+annotation declaration without moving identifiers or comments. The annotation
+map retains only declared markers. The index permits 32 MiB of candidate files,
+8 MiB of keys, 50,000 declarations and 200,000 steps. TypeScript uses shared lexical
+scope and pattern helpers for both implicit arguments and registration names.
+The body digest excludes the registration title. Absent head or required base
+files block matching. See [test method discovery](../02-reference/02-rules.md#test-method-discovery)
+for supported shapes and limits.
+
+For [runner inventory](../02-reference/03-projects-and-tool-reports.md#runner-inventory),
+command execution pins the version and verifies input integrity. A blocking adapter
+joins the fresh report to a declaration index over captured bytes. It writes bounded
+instance evidence separately from test counts and raw output. Missing registrations
+or required IDs remain incomplete even when the report also contains failures.
 
 ### `test-naming`
 
@@ -400,16 +543,3 @@ ambiguity, snapshot mismatch, missing facts, timeout, and malformed tool output.
 ---
 
 [Previous: +1 Scenarios](05-scenarios.md) · [Contents](../README.md) · [Next: Rule capabilities and Agent behavior contracts](07-rule-capabilities-and-agent-contracts.md)
-
-### `language-syntax`
-
-`adapters::language_syntax` evaluates the twelve Python/Go/Shell/TypeScript
-reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
-and changed-token traversal; `language_bindings` owns file-local Go imports and
-TypeScript scopes; `language_shell` decodes static command operands without
-executing expansions. Literals and comments do not trigger findings; nested
-executable interpolations do. Evidence records language, node kind and lexical
-resolution limits. Fixed-language validation rejects regex overrides.
-Each selected file is limited to 4 MiB, 200,000 work steps and two seconds;
-shared built-in time/output limits still apply. Parse errors, invalid UTF-8 and
-budget exhaustion remain incomplete, never successful empty results.

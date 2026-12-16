@@ -78,6 +78,35 @@ fn naming_marker_and_collection_limits_report_independent_actionable_violations(
 }
 
 #[test]
+fn file_selection_distinguishes_missing_changed_bytes_from_deletions_and_exclusions() {
+    let mut input = snapshot(&[("orders.py", "value = 1\n")]);
+    let mut rule = rule(json!({"max_lines":1}));
+    rule.requires_capabilities = vec!["files".into()];
+    rule.when.entity = "file".into();
+    let setting = RuleSetting::default();
+    let baseline = std::mem::take(&mut input.files);
+    for change in ["added", "any"] {
+        rule.when.change = Some(change.into());
+        let result = evaluate(&rule, &setting, &input);
+        assert_eq!(
+            result.execution.status,
+            ExecutionStatus::Blocked,
+            "{change}"
+        );
+        assert_eq!(result.verdict, None);
+        rule.applies_to.paths = vec!["docs/**".into()];
+        let excluded = evaluate(&rule, &setting, &input);
+        assert_eq!(excluded.verdict, Some(Verdict::Pass));
+        rule.applies_to.paths.clear();
+    }
+    input.base_files = baseline;
+    input.changes = crate::snapshot::compare_files(&input.base_files, &input.files);
+    let deleted = evaluate(&rule, &setting, &input);
+    assert_eq!(deleted.verdict, Some(Verdict::Pass));
+    assert_eq!(deleted.matched_entities, 0);
+}
+
+#[test]
 fn file_inventory_checks_unchanged_files_and_retains_aggregate_measurements() {
     let mut snapshot = snapshot(&[
         ("README.md", "one two\nthree four\n"),

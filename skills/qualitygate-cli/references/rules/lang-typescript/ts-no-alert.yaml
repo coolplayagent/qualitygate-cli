@@ -1,8 +1,8 @@
 id: ts-no-alert
-version: 1
-description: Review blocking browser dialog calls on changed lines
+version: 2
+description: Review direct browser dialog calls with unshadowed global names
 spec: "Use application UI for user interaction requiring a response."
-implementation: source-pattern
+implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [typescript]
-    prohibited_patterns:
-      typescript: ['\b(?:alert|confirm|prompt)\s*\(']
 standard_refs:
   - {source_id: eslint-rules, controls: [javascript-lints]}
 lifecycle_inputs: [ts-no-alert-review]

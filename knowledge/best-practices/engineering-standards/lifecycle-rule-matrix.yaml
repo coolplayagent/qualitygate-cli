@@ -119,9 +119,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [go-modules]
-    evidence: [changed-go-line, regex-pattern]
+    evidence: [changed-go-line, syntax-node, file-local-context]
     applicability: Selected changed Go lines when this optional rule is enabled.
-    critical_adoption: One-line import paths are checked; module resolution belongs to Go tools.
+    critical_adoption: The decoded path is checked. Module resolution belongs to Go tools.
   - id: go-dot-import-review
     status: enforced
     rule_id: go-dot-import
@@ -131,7 +131,7 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [go-code-review]
-    evidence: [changed-go-line, regex-pattern]
+    evidence: [changed-go-line, syntax-node, file-local-context]
     applicability: Selected changed Go lines when this optional rule is enabled.
     critical_adoption: Go review guidance allows a narrow test-package exception.
   - id: go-sensitive-info-in-log-review
@@ -167,9 +167,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
-    applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: Text matching may include comments and strings and does not prove dynamic execution.
+    evidence: [changed-typescript-line, syntax-node, file-local-context]
+    applicability: Changed eval calls on unshadowed globals or static window and globalThis members.
+    critical_adoption: Dynamic member names and runtime indirection need additional evidence.
   - id: ts-no-debugger-review
     status: enforced
     rule_id: ts-no-debugger
@@ -179,9 +179,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
+    evidence: [changed-typescript-line, syntax-node, file-local-context]
     applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: Only standalone same-line debugger statements match; production reachability is not analyzed.
+    critical_adoption: Statements are matched even inside a block. Production reachability is not analyzed.
   - id: ts-no-alert-review
     status: enforced
     rule_id: ts-no-alert
@@ -191,9 +191,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
-    applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: A dialog call may be intentional; this lexical signal needs review.
+    evidence: [changed-typescript-line, syntax-node]
+    applicability: Changed alert, confirm and prompt calls on unshadowed globals, window or globalThis.
+    critical_adoption: Only file-local bindings and static property names are resolved. Browser availability and intent require review.
   - id: ts-no-implied-eval-review
     status: enforced
     rule_id: ts-no-implied-eval
@@ -227,9 +227,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
+    evidence: [changed-typescript-line, syntax-node, file-local-context]
     applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: Text matching cannot identify intentional null comparisons or type context.
+    critical_adoption: Only changed == and != operators are selected. Type context and intent need review.
   - id: ts-no-extend-native-review
     status: enforced
     rule_id: ts-no-extend-native
@@ -563,9 +563,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [python-pep8]
-    evidence: [added-file-bytes, line-pattern]
+    evidence: [added-file-bytes, syntax-or-explicit-pattern]
     applicability: Added Python files when a repository opts into this stricter exception convention.
-    critical_adoption: PEP 8 allows narrow bare except uses; lexical matches in comments or strings need review.
+    critical_adoption: PEP 8 permits narrow bare handlers. A text override can also match documentation.
   - id: python-pathlib-convention
     status: enforced
     rule_id: no-os-path
@@ -575,9 +575,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [python-pep428]
-    evidence: [added-file-bytes, line-pattern]
+    evidence: [added-file-bytes, syntax-or-explicit-pattern]
     applicability: Added Python files when a repository selects pathlib in place of specified os.path calls.
-    critical_adoption: PEP 428 does not ban os.path; lexical call matches are a configurable style signal.
+    critical_adoption: PEP 428 does not ban os.path. Static aliases and path conventions need project review.
   - id: python-print-review
     status: enforced
     rule_id: no-print
@@ -587,7 +587,7 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [google-python]
-    evidence: [added-file-bytes, line-pattern]
+    evidence: [added-file-bytes, syntax-or-explicit-pattern]
     applicability: Added Python files selected by a repository print-call convention.
     critical_adoption: CLI output and scripts can use print intentionally; this warning is opt-in and path-scoped.
   - id: emoji-text-convention
@@ -743,9 +743,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [google-code-review]
-    evidence: [added-test-file, configured-pattern, configured-paths]
-    applicability: Added text files selected by configurable test path globs and matching a sleep call pattern.
-    critical_adoption: A lexical match can include comments and deliberate timing integration tests; scope the rule to the repository's test conventions.
+    evidence: [added-test-file, syntax-or-explicit-pattern, configured-paths]
+    applicability: Added files selected by configurable test path globs. Use syntax for supported languages and retain text checks for other formats.
+    critical_adoption: Intentional timing tests may need separate paths. Text overrides can also match comments.
   - id: deferred-work-marker
     status: enforced
     rule_id: todo-marker

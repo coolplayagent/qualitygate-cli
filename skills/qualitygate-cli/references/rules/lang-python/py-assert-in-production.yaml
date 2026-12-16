@@ -1,8 +1,8 @@
 id: py-assert-in-production
-version: 1
-description: Review assert statements used for production checks
+version: 2
+description: Review assert statements in selected Python source
 spec: "Use explicit runtime validation for production conditions that must survive optimized execution."
-implementation: source-pattern
+implementation: language-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [python]
-    prohibited_patterns:
-      python: ['^\s*assert\s+']
 standard_refs:
   - {source_id: ruff-rules, controls: [python-lint-patterns]}
 lifecycle_inputs: [py-assert-in-production-review]

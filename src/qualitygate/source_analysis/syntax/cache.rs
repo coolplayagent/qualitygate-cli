@@ -1,12 +1,15 @@
 //! Bounded, invocation-owned syntax facts; paths and exact content bind every hit.
-use super::{Structure, parse_before};
+use super::{
+    Structure, java_annotations::Index, parse_before, parse_in, python_calls::Call, review::Parsed,
+};
 use anyhow::{Result, ensure};
 use std::{
     collections::BTreeMap,
     mem::size_of,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
+use tree_sitter::Tree;
 
 const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -16,9 +19,13 @@ pub struct Cache {
     state: Mutex<State>,
 }
 
+type InputCache<T> = BTreeMap<(String, String), (Arc<T>, usize)>;
+
 #[derive(Default)]
 struct State {
-    entries: BTreeMap<(String, String), (Arc<Structure>, usize)>,
+    entries: InputCache<Structure>,
+    trees: BTreeMap<(String, String, &'static str), (Parsed, usize)>,
+    python: InputCache<[Call]>,
     bytes: usize,
 }
 
@@ -30,8 +37,24 @@ impl Cache {
         bytes: &[u8],
         deadline: Instant,
     ) -> Result<Option<Arc<Structure>>> {
+        self.parse_in(path, bytes, deadline, None)
+    }
+
+    fn parse_in(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        deadline: Instant,
+        java: Option<&Index>,
+    ) -> Result<Option<Arc<Structure>>> {
         check_deadline(path, deadline)?;
-        let key = (path.to_owned(), crate::snapshot::digest(bytes));
+        let mut digest = crate::snapshot::digest(bytes);
+        if let Some(index) = java {
+            // The same Java method bytes may be a test on only one side
+            // of the diff. Include the effective annotation map on every hit.
+            digest.push_str(&index.digest);
+        }
+        let key = (path.to_owned(), digest);
         check_deadline(path, deadline)?;
         if let Some((view, _)) = self
             .state
@@ -44,7 +67,7 @@ impl Cache {
             check_deadline(path, deadline)?;
             return Ok(Some(view));
         }
-        let Some(view) = parse_before(path, bytes, deadline)? else {
+        let Some(view) = parse_in(path, bytes, deadline, java)? else {
             return Ok(None);
         };
         let view = Arc::new(view);
@@ -63,6 +86,96 @@ impl Cache {
     }
 }
 
+/// Only complete resolutions over the same KINDS and identical work budget
+/// are reusable. Lookup and eviction never hold the lock during analysis.
+pub(crate) fn python_calls(
+    cache: Option<&Cache>,
+    path: &str,
+    bytes: &[u8],
+    deadline: Instant,
+    collect: impl FnOnce() -> Result<Vec<Call>>,
+) -> Result<Arc<[Call]>> {
+    check_deadline(path, deadline)?;
+    let Some(cache) = cache else {
+        return collect().map(Arc::from);
+    };
+    let key = (path.to_owned(), crate::snapshot::digest(bytes));
+    let lock = || {
+        cache
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Syntax cache state unavailable"))
+    };
+    if let Some((sites, _)) = lock()?.python.get(&key) {
+        check_deadline(path, deadline)?;
+        return Ok(Arc::clone(sites));
+    }
+    let sites: Arc<[Call]> = collect()?.into();
+    check_deadline(path, deadline)?;
+    let charge = std::mem::size_of_val(sites.as_ref())
+        .saturating_add(key.0.capacity())
+        .saturating_add(key.1.capacity())
+        .saturating_add(256);
+    let mut state = lock()?;
+    if !state.python.contains_key(&key) && reserve(&mut state, charge, MAX_ENTRIES, MAX_BYTES) {
+        state.python.insert(key, (Arc::clone(&sites), charge));
+    }
+    check_deadline(path, deadline)?;
+    Ok(sites)
+}
+
+/// Only immutable syntax is shared. Each evaluator checks its own selection,
+/// deadline and diagnostic budgets.
+pub(crate) fn review_tree(
+    cache: Option<&Cache>,
+    path: &str,
+    language: &'static str,
+    bytes: &[u8],
+    deadline: Instant,
+    parse: impl FnOnce() -> Result<Tree>,
+) -> Result<Parsed> {
+    let Some(cache) = cache else {
+        return Parsed::new(parse()?, language, deadline);
+    };
+    check_deadline(path, deadline)?;
+    let key = (path.to_owned(), crate::snapshot::digest(bytes), language);
+    let lock = || {
+        cache
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Syntax cache state unavailable"))
+    };
+    if let Some((tree, _)) = lock()?.trees.get(&key) {
+        let tree = tree.clone();
+        check_deadline(path, deadline)?;
+        return Ok(tree);
+    }
+    check_deadline(path, deadline)?;
+    let parsed = Parsed::new(parse()?, language, deadline)?;
+    check_deadline(path, deadline)?;
+    // A recovered Shell tree is evidence only for the comparison rule.
+    if !parsed.tree.root_node().has_error() {
+        // Tree-sitter does not expose allocator usage. Charge both native node
+        // count and source length, sharing the existing fact-retention limits.
+        let charge = parsed
+            .tree
+            .root_node()
+            .descendant_count()
+            .saturating_mul(256)
+            .saturating_add(parsed.index_bytes())
+            .saturating_add(bytes.len().saturating_mul(4))
+            .saturating_add(key.0.capacity())
+            .saturating_add(key.1.capacity())
+            .saturating_add(512);
+        let mut state = lock()?;
+        if !state.trees.contains_key(&key) && reserve(&mut state, charge, MAX_ENTRIES, MAX_BYTES) {
+            state.trees.insert(key, (parsed.clone(), charge));
+        }
+    }
+    check_deadline(path, deadline)?;
+    Ok(parsed)
+}
+
 fn check_deadline(path: &str, deadline: Instant) -> Result<()> {
     ensure!(
         Instant::now() < deadline,
@@ -79,23 +192,43 @@ fn retain(
     max_entries: usize,
     max_bytes: usize,
 ) {
-    if charge > max_bytes || max_entries == 0 || state.entries.contains_key(&key) {
-        return;
+    if !state.entries.contains_key(&key) && reserve(state, charge, max_entries, max_bytes) {
+        state.entries.insert(key, (Arc::clone(view), charge));
+    }
+}
+
+fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usize) -> bool {
+    if charge > max_bytes || max_entries == 0 {
+        return false;
     }
     // Eviction changes reuse only. A source too large to retain is still parsed
     // with the same syntax and deadline limits, never reported clean by default.
-    while state.entries.len() >= max_entries || state.bytes.saturating_add(charge) > max_bytes {
-        let Some((_, (_, removed))) = state.entries.pop_first() else {
-            break;
+    while state.entries.len() + state.trees.len() + state.python.len() >= max_entries
+        || state.bytes.saturating_add(charge) > max_bytes
+    {
+        let removed = state
+            .trees
+            .pop_first()
+            .map(|(_, (_, size))| size)
+            .or_else(|| state.entries.pop_first().map(|(_, (_, size))| size))
+            .or_else(|| state.python.pop_first().map(|(_, (_, size))| size));
+        let Some(removed) = removed else {
+            return false;
         };
         state.bytes -= removed;
     }
     state.bytes += charge;
-    state.entries.insert(key, (Arc::clone(view), charge));
+    true
 }
 
 fn retained_bytes(view: &Structure) -> usize {
     let mut bytes = size_of::<Structure>() + view.language.capacity();
+    bytes = bytes.saturating_add(
+        view.java_methods
+            .capacity()
+            .saturating_mul(size_of::<(usize, super::java_annotations::Kind)>())
+            .saturating_add(view.java_package.capacity()),
+    );
     bytes = bytes.saturating_add(
         view.nonblank_lines
             .capacity()
@@ -148,6 +281,49 @@ fn retained_bytes(view: &Structure) -> usize {
     bytes
 }
 
+/// One side of one immutable comparison. Parallel files share the index,
+/// while import/comment-only rules and non-Java input avoid the scan.
+pub(crate) struct TestSources<'a> {
+    files: &'a BTreeMap<String, crate::snapshot::File>,
+    index: OnceLock<Result<Index, String>>,
+    cache: Option<&'a Cache>,
+}
+impl<'a> TestSources<'a> {
+    pub(crate) fn new(
+        files: &'a BTreeMap<String, crate::snapshot::File>,
+        cache: Option<&'a Cache>,
+    ) -> Self {
+        Self {
+            files,
+            cache,
+            index: OnceLock::new(),
+        }
+    }
+    pub(crate) fn parse(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Option<Arc<Structure>>> {
+        check_deadline(path, deadline)?;
+        if !path.ends_with(".java") || !bytes.contains(&b'@') {
+            return parse_cached(self.cache, path, bytes, deadline);
+        }
+        let index = self
+            .index
+            .get_or_init(|| {
+                Index::collect(self.files, self.cache, deadline)
+                    .map_err(|error| format!("{error:#}"))
+            })
+            .as_ref()
+            .map_err(|message| anyhow::anyhow!("{message}"))?;
+        match self.cache {
+            Some(cache) => cache.parse_in(path, bytes, deadline, Some(index)),
+            None => parse_in(path, bytes, deadline, Some(index)).map(|view| view.map(Arc::new)),
+        }
+    }
+}
+
 pub(crate) fn parse_cached(
     cache: Option<&Cache>,
     path: &str,
@@ -167,6 +343,72 @@ mod tests {
 
     fn deadline() -> Instant {
         Instant::now() + Duration::from_secs(10)
+    }
+
+    #[test]
+    fn review_reuse_requires_the_same_grammar_path_and_content_in_one_check() {
+        let cache = Cache::default();
+        let parses = std::cell::Cell::new(0);
+        let load = |cache: &Cache, path: &str, language: &'static str, bytes: &[u8]| {
+            review_tree(Some(cache), path, language, bytes, deadline(), || {
+                parses.set(parses.get() + 1);
+                super::super::review::parse(bytes, language, path, deadline())
+            })
+            .unwrap()
+        };
+        let first = load(&cache, "a.py", "python", b"x = 1\n");
+        let again = load(&cache, "a.py", "python", b"x = 1\n");
+        assert_eq!(
+            first.tree.root_node().to_sexp(),
+            again.tree.root_node().to_sexp()
+        );
+        assert_eq!(parses.get(), 1);
+        load(&cache, "a.py", "typescript", b"x = 1\n");
+        load(&cache, "a.py", "python", b"x = 2\n");
+        load(&cache, "b.py", "python", b"x = 1\n");
+        load(&Cache::default(), "a.py", "python", b"x = 1\n");
+        assert_eq!(parses.get(), 5);
+        assert!(
+            review_tree(
+                Some(&cache),
+                "a.py",
+                "python",
+                b"x = 1\n",
+                Instant::now(),
+                || unreachable!()
+            )
+            .is_err()
+        );
+        let mut state = cache.state.lock().unwrap();
+        assert_eq!(state.trees.len(), 4);
+        assert!(!reserve(&mut state, MAX_BYTES + 1, MAX_ENTRIES, MAX_BYTES));
+        assert!(!reserve(&mut state, 1, 0, MAX_BYTES));
+        assert!(reserve(&mut state, MAX_BYTES, MAX_ENTRIES, MAX_BYTES));
+        assert!(state.trees.is_empty());
+        assert_eq!(state.bytes, MAX_BYTES);
+    }
+
+    #[test]
+    fn strict_review_never_reuses_recovered_or_failed_shell_syntax() {
+        let cache = Cache::default();
+        let bytes = b"[[$a == $b]]";
+        let recovered = review_tree(Some(&cache), "x.sh", "shell", bytes, deadline(), || {
+            super::super::review::parse_shell_comparisons(bytes, "x.sh", deadline()).map(
+                |(tree, work)| {
+                    assert!(work > 0);
+                    tree
+                },
+            )
+        })
+        .unwrap();
+        assert!(recovered.tree.root_node().has_error());
+        assert!(
+            review_tree(Some(&cache), "x.sh", "shell", bytes, deadline(), || {
+                super::super::review::parse(bytes, "shell", "x.sh", deadline())
+            })
+            .is_err()
+        );
+        assert!(cache.state.lock().unwrap().trees.is_empty());
     }
 
     #[test]
@@ -231,6 +473,41 @@ mod tests {
                 .is_none()
         );
         assert!(cache.state.lock().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn python_resolutions_share_only_complete_calls_on_the_same_input_and_budget() {
+        let cache = Cache::default();
+        let path = "test_a.py";
+        let input = b"print(eval(data))";
+        let fail = || anyhow::bail!("unfinished traversal");
+        assert!(python_calls(Some(&cache), path, input, deadline(), fail).is_err());
+        assert!(cache.state.lock().unwrap().python.is_empty());
+        let load = || {
+            let review = super::super::review::parse(input, "python", path, deadline())?;
+            let view = super::super::review::View::for_kinds(
+                &review,
+                input,
+                &Default::default(),
+                deadline(),
+                0,
+                super::super::python_calls::KINDS,
+            )?;
+            super::super::python_calls::resolve(&view)
+        };
+        let calls = python_calls(Some(&cache), path, input, deadline(), load).unwrap();
+        assert_eq!(calls.len(), 2);
+        let hit = python_calls(Some(&cache), path, input, deadline(), fail).unwrap();
+        assert!(Arc::ptr_eq(&calls, &hit));
+        assert!(python_calls(None, path, input, deadline(), fail).is_err());
+        assert!(python_calls(Some(&cache), "test_b.py", input, deadline(), fail).is_err());
+        assert!(python_calls(Some(&cache), path, b"other()", deadline(), fail).is_err());
+        assert!(python_calls(Some(&cache), path, input, Instant::now(), fail).is_err());
+        let mut state = cache.state.lock().unwrap();
+        assert!(state.bytes > std::mem::size_of_val(calls.as_ref()));
+        assert!(reserve(&mut state, MAX_BYTES, MAX_ENTRIES, MAX_BYTES));
+        assert!(state.python.is_empty());
+        assert_eq!(state.bytes, MAX_BYTES);
     }
 
     #[test]

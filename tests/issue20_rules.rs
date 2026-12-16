@@ -51,14 +51,14 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     (
         "java-empty-catch",
         "warning",
-        "catch (Exception e) {}\n",
-        "catch (Exception e) { report(e); }\n",
+        "class Main { void run() { try {} catch (Exception e) {} } }\n",
+        "class Main { void report(Exception e) {} void run() { try {} catch (Exception e) { report(e); } } }\n",
     ),
     (
         "java-finally-exit",
         "error",
-        "finally { return result; }\n",
-        "finally { cleanup(); }\n",
+        "class Main { int run(int result) { try { return 0; } finally { return result; } } }\n",
+        "class Main { void cleanup() {} void run() { try {} finally { cleanup(); } } }\n",
     ),
     (
         "java-sql-concat",
@@ -218,5 +218,69 @@ fn java_ratchet_references_require_supported_formats_and_baselines() {
             Some(2),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn java_finally_follows_internal_handlers_and_explicit_thread_types() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-java]\nrules: {java-finally-exit: {}, java-thread-stop: {}}\n").unwrap();
+    let src = r#"import java.io.IOException;
+class Checks {
+    static class LocalError extends IOException {}
+    static class Player { void stop() {} }
+    Thread worker;
+    void run(Player thread) throws IOException {
+        try { read(); } finally {
+            try { throw new LocalError(); }
+            catch (IOException | RuntimeException ex) { record(ex); }
+            try { throw new IllegalStateException(); }
+            catch (RuntimeException ex) { throw ex; }
+            try { throw new AssertionError(); }
+            catch (Exception ex) { record(ex); }
+        }
+        String doc = "thread.stop()";
+        thread.stop();
+        this.worker /* stop */ .stop();
+        Thread.currentThread()
+            .stop();
+    }
+    void read() {}
+    void record(Exception problem) {}
+}
+"#;
+    fs::write(root.join("Checks.java"), src).unwrap();
+    let report = check(root, 1);
+    for (id, expected) in [
+        ("java-finally-exit", vec![11, 12]),
+        ("java-thread-stop", vec![17, 18]),
+    ] {
+        let row = rule(&report, id);
+        let observed = row["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["range"]["start_line"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(observed, expected, "{id}");
+        assert_eq!(row["metadata"]["analysis"], "language-syntax");
+    }
+    let clean = src
+        .replace("throw ex;", "record(ex);")
+        .replace("AssertionError", "IllegalArgumentException")
+        .replace("this.worker /* stop */ .stop()", "this.worker.interrupt()")
+        .replace(".stop();\n    }", ".interrupt();\n    }");
+    fs::write(root.join("Checks.java"), clean).unwrap();
+    check(root, 0);
+    fs::write(
+        root.join("Checks.java"),
+        "class Broken { void f(){ thread.stop( }",
+    )
+    .unwrap();
+    let incomplete = check(root, 2);
+    for id in ["java-finally-exit", "java-thread-stop"] {
+        assert!(rule(&incomplete, id)["verdict"].is_null());
     }
 }

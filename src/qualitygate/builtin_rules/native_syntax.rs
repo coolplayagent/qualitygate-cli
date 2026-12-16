@@ -11,30 +11,30 @@ use std::{
 use tree_sitter::{Node, ParseOptions, Parser, Tree};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_NODES: usize = 200_000;
+const MAX_NODES: usize = crate::adapters::syntax::review::MAX_WORK;
+
+fn candidate_kind(id: &str) -> Result<&'static str> {
+    Ok(match id {
+        "c-no-goto" => "goto_statement",
+        "c-no-atoi" | "c-no-process-launch" | "cpp-no-reinterpret-cast" | "cpp-no-const-cast" => {
+            "call_expression"
+        }
+        "cpp-no-delete-this" => "delete_expression",
+        "cpp-prefer-make-smart-pointer" => "new_expression",
+        "cpp-use-nullptr" => "null",
+        "cpp-no-macro-constant" => "preproc_def",
+        "cpp-no-using-namespace-in-header" => "using_declaration",
+        _ => anyhow::bail!("Unsupported native syntax rule: {id}"),
+    })
+}
 
 pub(crate) fn evaluate(
     result: &mut BuiltinResult,
     setting: &RuleSetting,
     snapshot: &Snapshot,
+    cache: Option<&crate::adapters::syntax::Cache>,
 ) -> Result<()> {
-    ensure!(
-        matches!(
-            result.id.as_str(),
-            "c-no-atoi"
-                | "c-no-goto"
-                | "c-no-process-launch"
-                | "cpp-no-reinterpret-cast"
-                | "cpp-no-const-cast"
-                | "cpp-no-delete-this"
-                | "cpp-prefer-make-smart-pointer"
-                | "cpp-use-nullptr"
-                | "cpp-no-macro-constant"
-                | "cpp-no-using-namespace-in-header"
-        ),
-        "Unsupported native syntax rule: {}",
-        result.id
-    );
+    let target = candidate_kind(&result.id)?;
     let languages: Vec<String> = serde_json::from_value(
         setting
             .parameters
@@ -94,22 +94,35 @@ pub(crate) fn evaluate(
         let deadline = result
             .deadline()
             .min(Instant::now() + Duration::from_secs(2));
-        let tree = parse(source.as_bytes(), language, deadline)
-            .with_context(|| format!("Native syntax evidence incomplete: {path}"))?;
-        let mut cursor = tree.walk();
-        let mut visited = 0;
-        loop {
+        let parsed = crate::adapters::syntax::review_tree(
+            cache,
+            path,
+            language,
+            source.as_bytes(),
+            deadline,
+            || parse(source.as_bytes(), language, deadline),
+        )
+        .with_context(|| format!("Native syntax evidence incomplete: {path}"))?;
+        let positions = parsed.native_positions()?;
+        // Indexing already bounded the complete walk. Every rule still pays
+        // for every visited node, plus its own macro and changed-token work.
+        let mut visited = positions.len();
+        let mut cursor = parsed.tree.walk();
+        for &(kind, index) in positions {
+            if kind != target {
+                continue;
+            }
             ensure!(
                 Instant::now() < deadline,
                 "Native syntax traversal exceeded its budget: {path}"
             );
-            visited += 1;
-            ensure!(
-                visited <= MAX_NODES,
-                "Native syntax exceeds {MAX_NODES} nodes: {path}"
-            );
+            cursor.goto_descendant(index);
             let node = cursor.node();
-            if matches_rule(&result.id, node, source.as_bytes(), deadline, &mut visited)? {
+            ensure!(
+                cursor.descendant_index() == index && node.kind() == target,
+                "Native syntax position mismatch: {path}"
+            );
+            if matches_candidate(&result.id, node, source.as_bytes(), deadline, &mut visited)? {
                 // A smart-pointer finding belongs to the construction, not just
                 // its allocation argument: changing the type must trigger review.
                 let evidence_node = if result.id == "cpp-prefer-make-smart-pointer" {
@@ -141,26 +154,11 @@ pub(crate) fn evaluate(
                     result.push(finding)?;
                 }
             }
-            // Do not interpret documentation or literal contents as executable code.
-            if !matches!(
-                node.kind(),
-                "comment" | "string_literal" | "raw_string_literal" | "char_literal"
-            ) && cursor.goto_first_child()
-            {
-                continue;
-            }
-            loop {
-                if cursor.goto_next_sibling() {
-                    break;
-                }
-                if !cursor.goto_parent() {
-                    break;
-                }
-            }
-            if cursor.node() == tree.root_node() {
-                break;
-            }
         }
+        ensure!(
+            Instant::now() < deadline,
+            "Native syntax traversal exceeded its budget: {path}"
+        );
     }
     result
         .metadata
@@ -209,7 +207,7 @@ fn text<'a>(node: Node<'_>, bytes: &'a [u8]) -> &'a str {
         .expect("syntax node boundaries preserve validated UTF-8")
 }
 
-fn matches_rule(
+fn matches_candidate(
     id: &str,
     node: Node<'_>,
     bytes: &[u8],
@@ -217,38 +215,39 @@ fn matches_rule(
     visited: &mut usize,
 ) -> Result<bool> {
     Ok(match id {
-        "c-no-goto" => node.kind() == "goto_statement",
-        "c-no-atoi" | "c-no-process-launch" if node.kind() == "call_expression" => node
-            .child_by_field_name("function")
-            .is_some_and(|function| {
-                let name = call_name(function, bytes);
-                if id == "c-no-atoi" {
-                    matches!(name, Some("atoi" | "atol" | "atoll" | "atof"))
-                } else {
-                    matches!(
-                        name,
-                        Some(
-                            "system"
-                                | "popen"
-                                | "execl"
-                                | "execlp"
-                                | "execle"
-                                | "execv"
-                                | "execve"
-                                | "execvp"
-                                | "execvpe"
-                                | "WinExec"
-                                | "CreateProcess"
-                                | "CreateProcessA"
-                                | "CreateProcessW"
-                                | "ShellExecute"
-                                | "ShellExecuteA"
-                                | "ShellExecuteW"
+        "c-no-goto" => true,
+        "c-no-atoi" | "c-no-process-launch" => {
+            node.child_by_field_name("function")
+                .is_some_and(|function| {
+                    let name = call_name(function, bytes);
+                    if id == "c-no-atoi" {
+                        matches!(name, Some("atoi" | "atol" | "atoll" | "atof"))
+                    } else {
+                        matches!(
+                            name,
+                            Some(
+                                "system"
+                                    | "popen"
+                                    | "execl"
+                                    | "execlp"
+                                    | "execle"
+                                    | "execv"
+                                    | "execve"
+                                    | "execvp"
+                                    | "execvpe"
+                                    | "WinExec"
+                                    | "CreateProcess"
+                                    | "CreateProcessA"
+                                    | "CreateProcessW"
+                                    | "ShellExecute"
+                                    | "ShellExecuteA"
+                                    | "ShellExecuteW"
+                            )
                         )
-                    )
-                }
-            }),
-        "cpp-no-reinterpret-cast" | "cpp-no-const-cast" if node.kind() == "call_expression" => node
+                    }
+                })
+        }
+        "cpp-no-reinterpret-cast" | "cpp-no-const-cast" => node
             .child_by_field_name("function")
             .is_some_and(|function| {
                 function.kind() == "template_function"
@@ -261,26 +260,24 @@ fn matches_rule(
                             }
                     })
             }),
-        "cpp-no-delete-this" if node.kind() == "delete_expression" => {
+        "cpp-no-delete-this" => {
             first_named(node).is_some_and(|child| unwrap_parentheses(child).kind() == "this")
         }
-        "cpp-use-nullptr" => node.kind() == "null" && text(node, bytes) == "NULL",
-        "cpp-no-using-namespace-in-header" if node.kind() == "using_declaration" => {
+        "cpp-use-nullptr" => text(node, bytes) == "NULL",
+        "cpp-no-using-namespace-in-header" => {
             let mut cursor = node.walk();
             node.children(&mut cursor)
                 .any(|child| child.kind() == "namespace")
         }
-        "cpp-prefer-make-smart-pointer" if node.kind() == "new_expression" => {
-            smart_pointer_new(node, bytes)
-        }
-        "cpp-no-macro-constant" if node.kind() == "preproc_def" => {
+        "cpp-prefer-make-smart-pointer" => smart_pointer_new(node, bytes),
+        "cpp-no-macro-constant" => {
             if let Some(value) = node.child_by_field_name("value") {
                 numeric_macro(text(value, bytes), deadline, visited)?
             } else {
                 false
             }
         }
-        _ => false,
+        _ => anyhow::bail!("Unsupported native syntax rule: {id}"),
     })
 }
 

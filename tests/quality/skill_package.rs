@@ -235,6 +235,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "file-contracts",
         "diagnostic-ratchets",
         "junit-evidence",
+        "test-inventory",
         "test-effectiveness",
         "agent-feedback",
         "rule-management",
@@ -488,6 +489,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/schemas/feedback-verification.schema.json",
         "decision-protocol",
         "junit-evidence",
+        "test-inventory",
         "verification",
         "runtime-startup",
         "references/pilot-evidence.md",
@@ -776,6 +778,18 @@ fn skill_capability_examples_match_runtime_validation() {
     paired["checks"][0]["test_effectiveness"]["required_counterexamples"][0]["file"] =
         "src/orders.rs".into();
     assert!(qualitygate::config::parse(&serde_json::to_vec(&paired).unwrap()).is_err());
+
+    let mut inventory = example("test-inventory");
+    let policy = qualitygate::config::parse(&serde_json::to_vec(&inventory).unwrap()).unwrap();
+    let plan = qualitygate::config::Plan::build(&policy, None, "full").unwrap();
+    let spec = &plan.commands[0].reports[0];
+    assert_eq!(
+        spec.format,
+        qualitygate::config::ReportFormat::TestInventory
+    );
+    assert_eq!(spec.inventory.as_ref().unwrap().minimum_instances, Some(5));
+    inventory["checks"][0]["reports"][0]["inventory"]["runner"] = "google_test".into();
+    assert!(qualitygate::config::parse(&serde_json::to_vec(&inventory).unwrap()).is_err());
 
     let value = example("junit-evidence");
     let task = qualitygate::config::parse_task(&serde_json::to_vec(&value).unwrap()).unwrap();

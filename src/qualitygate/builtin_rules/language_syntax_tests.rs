@@ -46,7 +46,7 @@ fn evaluate(id: &str, input: &Snapshot) -> CheckResult {
         &RuleSetting {
             parameters: [(
                 "languages".into(),
-                serde_json::json!([language(id).unwrap()]),
+                serde_json::json!([syntax_rule(id).unwrap().0]),
             )]
             .into(),
             ..RuleSetting::default()
@@ -715,12 +715,190 @@ fn bounded_comparison_recovery_cannot_hide_other_syntax_errors() {
 }
 
 #[test]
+fn upgraded_review_rules_select_parsed_defaults_imports_and_statements() {
+    for (id, path, source, count) in [
+        (
+            "ts-eqeqeq",
+            "x.tsx",
+            "const x = <p>{a != b && c == d}</p>;",
+            2,
+        ),
+        (
+            "ts-eqeqeq",
+            "x.js",
+            "const x = 'a == b'; // a != b\nif (a === b || c !== d) {}",
+            0,
+        ),
+        (
+            "ts-no-debugger",
+            "x.js",
+            "if (x) debugger; debugger; // debugger",
+            2,
+        ),
+        (
+            "ts-no-debugger",
+            "x.js",
+            "const obj = {debugger: 0}; obj.debugger;\n/*\ndebugger;\n*/",
+            0,
+        ),
+        (
+            "go-dot-import",
+            "x.go",
+            "package x\nimport ( . \"fmt\"; _ \"log\"; f \"flag\" )\n",
+            1,
+        ),
+        (
+            "go-relative-import-path",
+            "x.go",
+            "package x\nimport ( x \"\\x2e/foo\"; _ `../bar`; . \"..\" )\n",
+            3,
+        ),
+        (
+            "go-relative-import-path",
+            "x.go",
+            "package x\nimport \"example.net/../text\"\n",
+            0,
+        ),
+        (
+            "py-mutable-default-argument",
+            "x.py",
+            "def f(a=[], b: dict = {'x': 1}, c=({1}), d=set(), e=list(x), f=dict()): pass",
+            6,
+        ),
+        (
+            "py-mutable-default-argument",
+            "x.py",
+            "f = lambda a=[i for i in seq], b={k:v for k,v in seq}, c={i for i in seq}: a",
+            3,
+        ),
+        (
+            "py-mutable-default-argument",
+            "x.py",
+            "def f(a=None, b=(1,), c=frozenset(), d=obj.list(), e='{}'): pass",
+            0,
+        ),
+        (
+            "py-assert-in-production",
+            "x.py",
+            "if ok: assert(x); assert y, 'message'",
+            2,
+        ),
+        (
+            "py-assert-in-production",
+            "x.py",
+            "sample = '''\nassert ignored\n'''",
+            0,
+        ),
+    ] {
+        check(id, path, source, count);
+    }
+    for (id, path, source) in [
+        (
+            "py-mutable-default-argument",
+            "x.py",
+            "def f(a:\n    list\n    = []): pass",
+        ),
+        ("ts-eqeqeq", "x.ts", "const x = (a ==\n    b);"),
+    ] {
+        let result = evaluate(id, &snapshot(path, source.as_bytes(), &[2]));
+        assert_eq!(result.verdict, Some(Verdict::Pass), "{id}");
+    }
+}
+
+#[test]
+fn python_review_triggers_are_local_to_the_relevant_operands() {
+    for (id, source, expected) in [
+        (
+            "py-none-comparison",
+            "ok = (None == value\n      != other\n      == end)\n",
+            vec![1],
+        ),
+        (
+            "py-none-comparison",
+            "ok = (None == value\n      != other\n      == (None))\n",
+            vec![1, 2, 3],
+        ),
+        (
+            "py-sql-string-format",
+            "cursor.execute(\n    query % value,\n    [params],\n)\n",
+            vec![1, 2],
+        ),
+        (
+            "py-sql-string-format",
+            "execute(\n    # operator\n    f'{field}',\n    params,\n)\n",
+            vec![1, 3],
+        ),
+    ] {
+        for line in 1..=source.lines().count() {
+            let result = evaluate(id, &snapshot("queries.py", source.as_bytes(), &[line]));
+            assert_eq!(
+                result.matched_entities,
+                usize::from(expected.contains(&line)),
+                "{source}:{line}"
+            );
+            assert_eq!(result.diagnostics.len(), result.matched_entities);
+            assert!(result.verdict.is_some());
+        }
+    }
+}
+
+type FrozenReview = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+#[test]
 fn frozen_v1_review_definitions_keep_their_original_source_pattern_behavior() {
     use crate::config::{
         Config,
         catalog::{Builtin, Catalog, Entry},
     };
     for (id, language, path, pattern, source) in [
+        (
+            "go-dot-import",
+            "go",
+            "x.go",
+            r#"^\s*(?:import\s+)?\.\s+""#,
+            "import . \"fmt\"",
+        ),
+        (
+            "go-relative-import-path",
+            "go",
+            "x.go",
+            r#"^\s*(?:import\s+)?"\.\.?/"#,
+            "import \"../local\"",
+        ),
+        (
+            "ts-eqeqeq",
+            "typescript",
+            "x.ts",
+            r"(?:[^=!<>]==[^=]|[^!]!=[^=])",
+            "// x == y",
+        ),
+        (
+            "ts-no-debugger",
+            "typescript",
+            "x.ts",
+            r"^\s*debugger\s*;?\s*$",
+            "debugger;",
+        ),
+        (
+            "py-mutable-default-argument",
+            "python",
+            "x.py",
+            r"\bdef\s+\w+\s*\([^)]*=\s*(?:\[\]|\{\}|set\(\))",
+            "# def f(x=[]): pass",
+        ),
+        (
+            "py-assert-in-production",
+            "python",
+            "x.py",
+            r"^\s*assert\s+",
+            "assert value",
+        ),
         (
             "py-sql-string-format",
             "python",
@@ -749,7 +927,11 @@ fn frozen_v1_review_definitions_keep_their_original_source_pattern_behavior() {
             r"^\s*[A-Za-z_][A-Za-z0-9_]*(?:\s+\+?=|\+?=\s+)",
             "IFS= read -r line",
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(exceptions::FROZEN_V1)
+    .chain(calls::FROZEN_V1)
+    {
         let definition: Builtin = serde_json::from_value(serde_json::json!({
             "id":id,"version":1,"description":"Frozen definition","implementation":"source-pattern",
             "language":[language],"requires_capabilities":["files"],"defaults":{"required":true,"severity":"error",
@@ -783,7 +965,31 @@ fn frozen_v1_review_definitions_keep_their_original_source_pattern_behavior() {
             &snapshot(path, source.as_bytes(), &[1]),
         );
         assert_eq!(result.verdict, Some(Verdict::Fail), "{id}");
+        let original_repair = match id {
+            "java-manual-gc" => Some("System.getProperty(\"java.version\");"),
+            "java-thread-yield" => Some("Thread.currentThread();"),
+            "java-implicit-locale" => Some("s.toLowerCase(Locale.ROOT);"),
+            "ts-no-alert" => Some("console.log('hello');"),
+            "java-empty-catch" => Some("catch (Exception e) { report(e); }\n"),
+            "java-finally-exit" => Some("finally { cleanup(); }\n"),
+            "py-bare-except" => Some("except ValueError:\n"),
+            _ => None,
+        };
+        if let Some(repair) = original_repair {
+            let fixed = crate::builtin_rules::dispatch::evaluate_as(
+                id,
+                &builtin.implementation,
+                &config.rules[id],
+                &snapshot(path, repair.as_bytes(), &[1]),
+            );
+            assert_eq!(fixed.verdict, Some(Verdict::Pass), "{id}");
+        }
         assert_eq!(serde_json::to_vec(&restored).unwrap(), original);
         assert_eq!(builtin.version, 1);
     }
 }
+
+#[path = "language_call_tests.rs"]
+mod calls;
+#[path = "language_exception_tests.rs"]
+mod exceptions;

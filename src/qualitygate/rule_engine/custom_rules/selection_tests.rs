@@ -164,9 +164,17 @@ fn expired_sources_and_empty_sources_cannot_restart_the_shared_deadline() {
 fn syntax_acquisition_propagates_the_deadline_before_parsing() {
     let mut snapshot = snapshot();
     snapshot.files.values_mut().next().unwrap().bytes = b"def broken(\n".to_vec();
-    let error = entity_changes::collect_before(&snapshot, &[], &[], true, Instant::now(), None)
-        .err()
-        .unwrap();
+    let error = entity_changes::collect_before(
+        &snapshot,
+        &[],
+        &[],
+        true,
+        entity_changes::Discovery::Tests,
+        Instant::now(),
+        None,
+    )
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("30 seconds"));
     let error = syntax::parse_before("test.py", b"def broken(\n", Instant::now()).unwrap_err();
     assert!(error.to_string().contains("budget"));

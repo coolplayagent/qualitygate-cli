@@ -1,8 +1,8 @@
 id: java-manual-gc
-version: 1
-description: Review explicit garbage-collection calls
+version: 2
+description: Review direct System.gc and Runtime.getRuntime().gc calls
 spec: "Let the runtime schedule collection and measure memory pressure before requesting collection explicitly."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\b(?:System\.gc|Runtime\.getRuntime\(\)\.gc)\s*\('
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
   - {source_id: internal-java-coding, controls: [resources]}

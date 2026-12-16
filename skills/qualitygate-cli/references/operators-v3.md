@@ -9,14 +9,19 @@ Rust, Node.js or Python installation. A missing capability does not authorize
 installing or replacing the runtime. The embedded evaluator runs bounded declarative operations,
 not JavaScript/Python callbacks. Custom programs remain command checks.
 V1 and V2 retain their schemas and original evaluation path; `schema operator-rule`
-still exports V2. `schema project-rule-family` includes all three versions.
+still exports V2. `schema project-rule-family` includes V1 through V4.
+For anchored replacements require `rules.operators.anchored-replace.v1`.
+For difference and missing-item previews require `rules.operators.difference.v1`.
+Check these capabilities before authoring or adopting a policy on an older runtime.
 
 ## File correspondence
 
 This example convention requires every selected added, modified or renamed
 `src/**/*.rs` file to have a current `tests/**/*.rs` counterpart. Compute the
-expected path by replacing every literal `src/` with `tests/`, then every literal
-`.rs` with `_test.rs`; retain the rest of the path, including subdirectories.
+expected path by replacing the leading `src/` with `tests/`, then the final
+`.rs` with `_test.rs`. Preserve all other bytes, including repeated directory
+and suffix names. For example, `src/nested/src/a.rs.tmp.rs` corresponds to
+`tests/nested/src/a.rs.tmp_test.rs`.
 Deleted production files impose no counterpart obligation. Existing unchanged
 tests count. An empty selected production set passes. This proves file
 correspondence only; use `test_effectiveness` separately for behavioral evidence.
@@ -69,10 +74,18 @@ Path availability is checked for its required source, including unused branches.
 | `distinct(input)` | Scalar collection with duplicates removed; first occurrence order retained. |
 | `contains(input, value)` | Scalar collection membership with exact type and value equality. |
 | `subset(left, right)` | Every left scalar occurs in the same-type right collection; duplicates do not affect membership. |
+| `difference(left, right)` | Distinct left scalars missing from a compatible right collection. Keep the first left occurrence, order and origin. |
 | `count(input)` | Number of entity/scalar entries, including duplicates. |
 | `all/any/filter(input, as?, predicate)` | Quantification/filtering over entity or scalar collections. |
 | `concat(args)` | Concatenate 1–64 strings. |
-| `replace(value, from, to)` | Replace all non-overlapping literal occurrences; nonempty `from`, empty `to` permitted. |
+| `replace(value, from, to)` | Replace all non-overlapping literal occurrences. |
+| `replace_prefix(value, from, to)` | Replace the literal prefix at most once. |
+| `replace_suffix(value, from, to)` | Replace the literal suffix at most once. |
+
+All three replacements use nonempty `from` and allow empty `to`. Return the
+original string on no match. No path normalization, separator conversion,
+Unicode folding, globbing or regex is implicit. Use `src/` for a directory
+boundary. A literal `src` prefix also matches `src2`.
 
 Existing bool/integer/string literals, boolean operations, typed comparisons,
 fixed scalar membership and bounded regex remain available. The top-level
@@ -98,9 +111,9 @@ predicate:
     op: compare
     relation: eq
     left:
-      op: replace
+      op: replace_suffix
       value:
-        op: replace
+        op: replace_prefix
         value: {op: field, name: path, of: {op: var, name: source}}
         from: 'src/'
         to: 'tests/'
@@ -132,13 +145,19 @@ predicates and both set operands are evaluated fully; large nested scans may
 exhaust the shared budget. An empty left subset still evaluates its right
 operand, but does not build an unused lookup index.
 
-`distinct` and `subset` use bounded scalar indexes. Few distinct values keep a
+`distinct`, `subset` and `difference` use bounded scalar indexes. Few distinct values keep a
 linear path; general indexes use fallible stable ordering and indexed lookups.
 Few subset lookups scan directly to avoid sorting a large right operand.
 All comparisons remain exact, including UTF-8 strings. Buffer reservation,
 comparisons, scanned strings and index moves use the existing shared budgets;
 an exhausted index operation leaves the expression incomplete. `distinct`
 retains the first occurrence order and original source locations.
+V3 and V4 index the mapped values. A large sorted prefix can skip merge
+passes. With a sorted right operand of comparable size, the first lookup
+uses binary search. Later lookups probe the previous position and up to four
+successors before bisecting the remaining range. Backward jumps disable
+these probes. The left operand needs no separate ordering pass. All
+comparisons and scanned bytes count toward the same budgets.
 
 `metadata.expression` includes source counts, operations, scans, materialized
 bytes and at most 64 false observations. Each observation locates the current
@@ -148,3 +167,19 @@ bounded with truncation flags; omitted observations are counted. False inner
 predicates are observations, not independent violations. A false root yields an
 aggregate finding so delivery-line filtering cannot hide a collection failure.
 `metadata.expression_inputs` records source declarations and snapshot identity.
+
+## Missing correspondence
+
+`count(difference(left, right)) == 0` checks the same membership as
+`subset(left, right)`. Both operands are fully acquired and evaluated.
+The set operators add `missing_items` to the outcome when values are absent.
+Its `total`, `omitted` and first 16 `samples` span all evaluated set operations.
+Each sample carries the expression path and available original source location.
+`subset` observes each unmatched left occurrence. Wrap its left operand with
+`distinct` to report unique values as `difference` does.
+
+Only path fields and their direct replacement chains expose `expected_path`.
+A preview stops at 1,024 Unicode scalar values and sets `path_truncated` when
+shortened. General strings and source text have no value preview. An observation
+can come from a passing branch. Only a false root creates a violation.
+Acquisition failure or budget exhaustion leaves the expression incomplete.

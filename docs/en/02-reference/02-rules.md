@@ -56,15 +56,61 @@ explicit textual limitations.
 Internal Python V3.4, Go V3.4, Shell V2.2 and JavaScript/TypeScript V3.2 rules
 cite the corresponding internal language specifications through the
 `internal-python-coding`, `internal-go-coding`, `internal-shell-coding` and
-`internal-typescript-coding` sources. The twelve new rules use bounded `language-syntax` parsing, with Go import
+`internal-typescript-coding` sources. Including six Java reviews,
+32 structured rules use bounded `language-syntax` parsing, with Go import
 bindings, TypeScript lexical scopes and Shell command operands. Comments and
 literal text are excluded; executable interpolations remain in scope. Malformed
 syntax and exhausted budgets remain incomplete. Cross-file types, runtime
 expansion and data flow remain external-analyzer or human-review concerns.
 See the [bundled rule guide](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews) for exact boundaries.
 
+**Upgrading existing policies.** Sixteen changed-code rules now check syntax in v2.
+They are `go-dot-import`, `go-relative-import-path`, `java-empty-catch`,
+`java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale`,
+`py-eval-exec`, `py-bare-except`, `py-mutable-default-argument`,
+`py-assert-in-production`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval` and `ts-no-debugger`. Each check counts matching
+constructs with changed tokens. A file can contain several on one line.
+`paths` and the fixed `languages` remain available. Review and remove
+`prohibited_patterns` overrides before selecting v2. A frozen v1 definition
+retains its text matching and added-line count. No rule is enabled by this change.
+
+Java checks explicit `System.gc()`, `Runtime.getRuntime().gc()` and `Thread.yield()`,
+including `java.lang` qualification. Local declarations can shadow these owners.
+The locale check looks for calls to `toLowerCase()` and `toUpperCase()` on explicit receivers.
+The stop rule checks `stop()` on Thread variables and fields, local subclasses,
+explicit generic class bounds, casts, new threads and `Thread.currentThread()`. It also recognizes the standalone
+`thread.stop();` fragment. Static imports and external factory types need separate evidence.
+
+The JavaScript and TypeScript checks recognize direct `alert`, `confirm`, `prompt`
+and `eval` calls and static members of unshadowed `window` and `globalThis`.
+Python checks direct `eval` and `exec` calls, including explicit builtins imports and
+simple aliases. Changes to a later argument alone do not introduce a call.
+A function's aliases use the final visible bindings in outer functions and the
+module. An assignment later in the same function still makes the name local.
+This approximation cannot determine when a function runs relative to a rebind.
+Mutable default constructors use the enclosing Python scope. For example, in
+`def f(list, x=list()): ...` the parameter cannot shadow the outer constructor.
+A type annotation without a value reserves a function local. At module or
+class scope it leaves existing values in place. The check also recognizes a
+no-argument call to a local function or its alias when the only statement
+returns a list, dict, set or corresponding comprehension. A decorator,
+coroutine, generator, parameter or indirect return prevents that inference.
+
+Use complete source files for the three exception rules. Python needs a change
+to an untyped `except` header. Java reports an empty catch even if it contains
+comments or empty statements. In a `finally` block, changes to the keyword
+or an exit statement can trigger review. Returns in nested functions and
+jumps that stay inside the block are excluded. A throw covered by a matching handler inside the same
+block stays local. For a conditional throw, all branches must be covered.
+A rethrow, a mismatched handler or an unresolved type can
+still trigger review. File-local inheritance, explicit type parameter bounds and selected JDK supertypes
+supply static evidence. A direct call to a unique zero-argument private,
+static or final helper in the same class can reveal the thrown type if the
+only statement returns a direct zero-argument construction. Runtime exception
+routing needs separate verification.
+
 Internal Java V5.4 and Rust V1.2 rules cite the `internal-java-coding` and
-`internal-rust-coding` sources. The twelve Java rules and three Rust rules use
+`internal-rust-coding` sources. The other six Java rules and three Rust rules use
 bounded same-line `source-pattern` matching; comments and strings can match,
 and aliases, multiline forms, receiver types, ownership, lifetime and data flow
 are not resolved. The developer-testing (DT) specification family
@@ -204,6 +250,34 @@ list. Inspect the rule with `qualitygate rules describe dependency-graph` or
 `qualitygate rules schema --builtin dependency-graph`. Runtimes advertise
 `architecture.dependency-graph.v1`.
 
+## Added source checks
+
+Version 2 of `no-print`, `no-os-path`, `no-bare-except` and `no-test-sleep` selects
+only newly added files within the path filter. Python checks recognize explicit imports,
+simple aliases, lexical shadowing and continued exception headers. Documentation and
+literal strings do not count. Sleep checks also support Java, Go, Rust, JS/TS, C, C++
+and Shell. Recognized JS/TS timers include static imports and literal CommonJS
+bindings of `setTimeout` from `node:timers/promises` and `timers/promises`.
+Other text formats retain the sleep regex. An explicit `pattern` selects
+line matching throughout the file, including comments. Frozen v1 assets keep their
+text behavior. `matched_entities` counts files. Multiple calls on a line have
+separate locations. Missing files, invalid UTF-8, failed parses and exhausted budgets
+make the result incomplete.
+
+This policy selects default syntax for tests and a local text convention for Python
+output. Each path filter belongs to one rule.
+
+```yaml
+schema_version: 1
+rules:
+  no-test-sleep:
+    parameters: {paths: ['tests/**']}
+  no-print:
+    parameters:
+      paths: ['src/**/*.py']
+      pattern: '^\s*print\s*\('
+```
+
 ## Added-file artifact checks
 
 `no-committed-binaries` and `oversized-added-file` are language-neutral
@@ -284,6 +358,33 @@ C++ gtest naming is deferred: reliable test-entity extraction is not available h
 A regex can express `_when_`; the missing capability is entity extraction, not regex syntax.
 `test-naming-strict` retains its existing Java scope.
 
+### Test method discovery
+
+Built-in naming and parameterization checks and project `test_method` selectors
+share the same snapshot evidence. These conventions identify candidates.
+Use test runner reports to confirm execution.
+
+| Language | What counts as a test |
+| --- | --- |
+| Java | A recognized JUnit or TestNG annotation, or an annotation composed from one in the file or the selected Java snapshot. Local annotation declarations and explicit imports take precedence over short-name guesses. A composed annotation does not add a synthetic marker to the method. |
+| Python | A `test`-prefixed function or method outside another function. Decorators belong to the declaration. Limit collection paths in policy. |
+| Rust | A function with a `test`, `rstest` or `test_case` attribute, including qualified attributes and intervening comments. |
+| Go | A top-level `Test` function in `_test.go` whose suffix does not start with a lowercase letter. It takes one pointer to `testing.T` through an ordinary, aliased or dot import and has no type parameters or results. |
+| TypeScript and JavaScript | String or template titles on recognized `test` and `it` calls. Supported sources include `vitest`, `@jest/globals`, `node:test` and `bun:test` via static ES imports or literal CommonJS bindings. Named aliases, string keys such as `suite['test']`, and destructuring with defaults are supported. Computed variables and type-only imports do not establish a framework binding. Unshadowed globals are also recognized in `.test.`, `.spec.` and `__tests__/` paths. |
+
+A title-only rename preserves TypeScript body identity. Copying a surviving
+test still creates an addition. Missing source or baseline bytes leave the
+selection incomplete. Java looks up top-level annotation definitions in each
+snapshot independently, including declarations outside the selected test
+paths. It follows local declarations, explicit imports, package names,
+wildcard imports and qualified names. A referenced ambiguous declaration
+blocks discovery. The change selector still limits the methods under review.
+External dependencies and nested types in other files are outside this index.
+
+Use the optional [runner inventory](03-projects-and-tool-reports.md#runner-inventory)
+to check dynamic registration sites, parameterized instances and actual execution
+outcomes when the producer supplies them.
+
 ## Project rule protocol
 
 Version 1 YAML packages declare identity, applicability, source review,
@@ -359,7 +460,8 @@ for V3 and inspect the executable's capabilities before authoring.
 | v1 | `rules schema --format json` | Fixed file, text, name, marker and dependency assertions. |
 | v2 | `schema operator-rule` | Typed bounded expressions over the selected entity collection. |
 | v3 | `schema operator-rule-v3` | Named fact collections, lexical lambda variables and scalar transformations. |
-| Mixed package | `schema project-rule-family` | Validate packages containing v1, v2 and v3 rules. |
+| v4 | `schema operator-rule-v4` | Typed producer facts, exact decimals and source collections. |
+| Mixed package | `schema project-rule-family` | Validate packages containing v1 through v4 rules. |
 
 ```bash
 qualitygate --version
@@ -468,7 +570,7 @@ Git on `PATH`, including a missing counterpart and a stale rule-source binding.
 
 Rules can declare multiple independently selected fact collections, bind
 lexical variables, capture outer entities, and compose scalar `map`, `distinct`,
-`contains`, `subset`, `concat` and literal `replace`. All declared sources must be
+`contains`, `subset`, `difference`, `concat` and literal replacements. All declared sources must be
 complete and snapshot-bound; absent facts cannot become empty collections.
 Top-level triggering and fixed assertions retain their meaning. Named file
 sources can explicitly include unchanged context without broadening the
@@ -479,20 +581,45 @@ define types, source selectors, scopes, allocation budgets and diagnostics.
 Correspondence checks prove only file relationships; behavioral evidence still
 requires configured tests and, when appropriate, `test_effectiveness`.
 
-V3 `distinct` and `subset` use bounded scalar indexes to avoid repeated pairwise
+V3 and V4 share three additional operations. Confirm
+`rules.operators.anchored-replace.v1` and `rules.operators.difference.v1`
+in the runtime capabilities. The schema digests for V3 and V4 have changed.
+Re-export the matching schema before validating a candidate.
+
+- `replace_prefix` and `replace_suffix` each replace one matching end. An
+  unmatched value stays unchanged. Like `replace`, both require a nonempty
+  literal `from` and permit an empty `to`. Only `replace` changes every occurrence.
+- `difference(left, right)` returns the distinct left scalars absent on the
+  right, preserving first occurrence order and source locations. To forbid any
+  missing values, use `subset` or compare the difference count with zero.
+- If either operation finds missing items, `metadata.expression` (V3) or
+  `metadata.assertion` (V4) includes `missing_items` with total, omitted and
+  up to 16 samples across the evaluation. `subset` counts unmatched occurrences.
+  Only paths and directly transformed paths get a value preview, limited to
+  1,024 Unicode scalar values. A false root still creates a single aggregate
+  diagnostic. A sample from a nested expression alone cannot fail the rule.
+
+`distinct`, `subset` and `difference` use bounded scalar indexes to avoid repeated pairwise
 comparisons. Collections with few distinct values retain a linear path; general
 indexes use stable ordering and exact comparisons. Index storage, comparisons,
 scanned strings and index moves consume the existing shared budgets. `distinct`
 preserves first occurrence order and source origins. Few subset lookups scan
 directly to avoid sorting a large right operand. Both set operands are fully
-evaluated; an empty left subset needs no lookup index. Larger inputs can still
-exhaust a budget and remain incomplete.
+evaluated. An empty left side skips indexing and still checks the deadline.
+V3 and V4 build indexes from the projected values because suffix replacement
+can change their order. Large indexes reuse verified sorted prefixes. For
+similarly sized inputs with a sorted right side, the first lookup uses binary
+search. Later lookups try the previous position and up to four successors
+before bisecting the remaining range. A backward jump disables these probes.
+This avoids a separate pass over repeated long strings on the left. All
+comparisons and scans use the same budgets. An exhausted budget still leaves
+the result incomplete.
 
 ## V4: typed tool-fact assertions
 
 The development runtime advertises `rules.operators.v4` and exports
 `schema operator-rule-v4`. V4 introduces `assertion` and `fact_sources`, while
-preserving V1–V3 schema bytes and semantics. Tool sources explicitly bind a
+preserving existing V1–V3 operator semantics. Tool sources explicitly bind a
 producer dependency, fact schema, project/target/configuration and measurement.
 Numeric and clone fields have closed types; counts and canonical bounded
 decimals compare exactly without converting strings or changing units.

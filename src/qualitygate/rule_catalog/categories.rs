@@ -91,7 +91,7 @@ fn origin(entry: &Entry) -> &str {
         | "test-annotation-dependency"
         | "parameterized-tests"
         | "ai-code-traceability" => "test",
-        "file-pattern" if rule.id == "no-test-sleep" => "test",
+        "file-pattern" | "file-syntax" if rule.id == "no-test-sleep" => "test",
         "shell-shebang" | "shell-commented-code" => "style",
         "source-pattern" | "language-syntax"
             if rule.id.starts_with("shell-")
@@ -107,7 +107,7 @@ fn origin(entry: &Entry) -> &str {
         {
             "style"
         }
-        "file-pattern"
+        "file-pattern" | "file-syntax"
             if ["no-bare-except", "no-os-path", "no-print", "no-emoji"]
                 .contains(&rule.id.as_str()) =>
         {

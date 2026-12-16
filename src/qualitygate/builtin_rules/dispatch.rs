@@ -8,7 +8,7 @@ use crate::{config::RuleSetting, domain::*, snapshot::Snapshot};
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use regex::Regex;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use crate::report_evidence::report::diagnostic;
 
@@ -166,11 +166,15 @@ pub fn evaluate_bound(
                     facts.syntax,
                 )
             }
-            "file-pattern" => crate::builtin_rules::builtin_conventions::file_pattern(
-                &mut result,
-                setting,
-                snapshot,
-            ),
+            "file-pattern" | "file-syntax" => {
+                crate::builtin_rules::builtin_conventions::file_pattern(
+                    &mut result,
+                    setting,
+                    snapshot,
+                    implementation == "file-syntax",
+                    facts.syntax,
+                )
+            }
             "shell-shebang" | "shell-commented-code" => {
                 crate::builtin_rules::shell_conventions::evaluate(
                     implementation,
@@ -192,12 +196,18 @@ pub fn evaluate_bound(
                 snapshot,
                 projects,
             ),
-            "language-syntax" => {
-                crate::builtin_rules::language_syntax::evaluate(&mut result, setting, snapshot)
-            }
-            "native-syntax" => {
-                crate::builtin_rules::native_syntax::evaluate(&mut result, setting, snapshot)
-            }
+            "language-syntax" => crate::builtin_rules::language_syntax::evaluate(
+                &mut result,
+                setting,
+                snapshot,
+                facts.syntax,
+            ),
+            "native-syntax" => crate::builtin_rules::native_syntax::evaluate(
+                &mut result,
+                setting,
+                snapshot,
+                facts.syntax,
+            ),
             "source-pattern" => source_patterns(&mut result, setting, snapshot, guidance),
             "test-naming"
             | "test-naming-strict"
@@ -238,18 +248,15 @@ fn line_endings(
         if !snapshot.includes(path) {
             continue;
         }
-        let Some(file) = snapshot.files.get(path) else {
+        let Some(file) = change.current_file(path, &snapshot.files)? else {
             continue;
         };
         if file.bytes.contains(&0) {
             continue;
         }
         let expected = change
-            .old_path
-            .as_ref()
-            .and_then(|path| snapshot.base_files.get(path))
-            .map(|file| eol(&file.bytes))
-            .unwrap_or("lf");
+            .previous_file(path, &snapshot.base_files)?
+            .map_or("lf", |(_, file)| eol(&file.bytes));
         let actual = eol(&file.bytes);
         result.matched_entities += 1;
         if actual != "none" && expected != "none" && actual != expected {
@@ -373,15 +380,13 @@ fn source_patterns(
     let patterns = compiled_patterns(setting, "prohibited_patterns")?;
     let paths = path_filter(setting)?;
     let languages = string_parameter(setting, "languages")?;
+    let mut by_language = BTreeMap::new();
     for (path, change) in &snapshot.changes {
         result.check_deadline()?;
         if !snapshot.includes(path) || !paths.as_ref().is_none_or(|filter| filter.is_match(path)) {
             continue;
         }
-        let Some(file) = snapshot.files.get(path) else {
-            if change.kind != "deleted" {
-                bail!("Changed source file is absent from snapshot: {path}");
-            }
+        let Some(file) = change.current_file(path, &snapshot.files)? else {
             continue;
         };
         let Some(language) = crate::domain::language::for_text_source(path, &file.bytes) else {
@@ -392,33 +397,39 @@ fn source_patterns(
         }
         let text = std::str::from_utf8(&file.bytes)
             .map_err(|_| anyhow::anyhow!("Changed source file is not UTF-8: {path}"))?;
-        let mut active = BTreeSet::new();
-        let selected = patterns
-            .get("all")
-            .into_iter()
-            .chain(patterns.get(language))
-            .flat_map(|entries| entries.iter())
-            .filter(|(pattern, _)| active.insert(pattern.as_str()));
-        let selected: Vec<_> = selected.collect();
+        let selected = by_language.entry(language).or_insert_with(|| {
+            let mut active = BTreeSet::new();
+            patterns
+                .get("all")
+                .into_iter()
+                .chain(patterns.get(language))
+                .flatten()
+                .filter(|(pattern, _)| active.insert(pattern.as_str()))
+                .collect::<Vec<_>>()
+        });
         if selected.is_empty() {
             continue;
         }
-        for (line_number, line) in text
-            .lines()
-            .enumerate()
-            .map(|(index, line)| (index + 1, line))
-        {
-            if line_number % 256 == 0 && std::time::Instant::now() >= deadline {
+        // The change set is ordered. Advance one cursor and stop at the last
+        // addition without testing every retained line for set membership.
+        let mut lines = text.lines();
+        let mut previous = 0;
+        for (index, &line_number) in change.added_lines.iter().enumerate() {
+            if index.is_multiple_of(256) && std::time::Instant::now() >= deadline {
                 bail!("Source pattern analysis exceeded 30 seconds");
             }
-            if !change.added_lines.contains(&line_number) {
-                continue;
-            }
+            let line = line_number
+                .checked_sub(previous + 1)
+                .and_then(|skip| lines.nth(skip))
+                .with_context(|| {
+                    format!("Added line {line_number} is absent from source: {path}")
+                })?;
+            previous = line_number;
             result.matched_entities += 1;
             if result.matched_entities > 1_000_000 {
                 bail!("Source pattern scope exceeds 1000000 added lines");
             }
-            for (pattern, regex) in &selected {
+            for (pattern, regex) in selected.iter() {
                 if regex.is_match(line) {
                     let (message, fix) = source_pattern_guidance(guidance, pattern);
                     result.push(diagnostic(

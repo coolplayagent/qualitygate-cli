@@ -422,6 +422,7 @@ fn dependencies(
     let scope = snapshot.scope_index();
     let started = std::time::Instant::now();
     if let Some(binding) = &rule.binding {
+        let sources = syntax::TestSources::new(&snapshot.files, None);
         // An unchanged marked test still needs its dependency after a manifest-only edit.
         for (path, file) in &snapshot.files {
             if !scope.includes(path) || (!filters.is_empty() && !filters.is_match(path)) {
@@ -436,7 +437,11 @@ fn dependencies(
             if started.elapsed().as_secs() >= 30 || selected.len() > 50_000 {
                 bail!("Dependency scope exceeds analysis budget");
             }
-            if let Some(view) = syntax::parse(path, &file.bytes)? {
+            if let Some(view) = sources.parse(
+                path,
+                &file.bytes,
+                started + std::time::Duration::from_secs(30),
+            )? {
                 for test in &view.tests {
                     if markers::bound_declaration(&binding.marker, test, &view, path, false, git)?
                         .is_some()

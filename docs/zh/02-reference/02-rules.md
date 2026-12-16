@@ -40,13 +40,45 @@ API 规则排除成员调用和其他命名空间，但不能解析非限定名�
 
 内部 Python V3.4、Go V3.4、Shell V2.2 与 JavaScript/TypeScript V3.2 规则分别引用
 `internal-python-coding`、`internal-go-coding`、`internal-shell-coding` 和
-`internal-typescript-coding` 来源。新增十二条规则采用有界 `language-syntax` 语法树分析，结合 Go 导入绑定、
+`internal-typescript-coding` 来源。含六条 Java 规则在内，32 条结构化规则采用有界
+`language-syntax` 语法树分析，结合 Go 导入绑定、
 TypeScript 局部作用域和 Shell 命令操作数。注释与字面文本不触发诊断，插值中的执行表达式仍受检查。
 解析失败或预算耗尽报告未完成；跨文件类型、运行时展开和数据流仍需外部分析器或人工复核。
 具体边界见[内置规则指南](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews)。
 
+**已有策略升级。** `go-dot-import`、`go-relative-import-path`、`java-empty-catch`、
+`java-finally-exit`、`java-manual-gc`、`java-thread-yield`、`java-thread-stop`、`java-implicit-locale`、
+`py-eval-exec`、`py-bare-except`、`py-mutable-default-argument`、
+`py-assert-in-production`、`ts-eqeqeq`、`ts-no-alert`、`ts-no-eval` 和 `ts-no-debugger` 的 v2 按命中变更 token 的语法结构计数，
+一行可以有多个命中。支持 `paths` 和固定 `languages`。升级前应复核并移除 `prohibited_patterns`
+覆盖参数。冻结的 v1 定义仍按原正则检查并统计新增行。本次变更不会自动启用规则。
+
+Java 检查显式调用的 `System.gc()`、`Runtime.getRuntime().gc()` 和 `Thread.yield()`，
+支持 `java.lang` 限定名并排除文件内同名声明的遮蔽。区域设置规则检查显式接收者上的
+`toLowerCase()` 和 `toUpperCase()` 无参调用。线程停止规则检查 `Thread` 类型的变量与字段、文件内子类、
+显式泛型类上界、类型转换、新建线程和 `Thread.currentThread()` 的 `stop()` 调用，也保留独立片段
+`thread.stop();` 的识别。静态导入和外部工厂的返回类型需要其他证据。
+
+JavaScript 与 TypeScript 检查未被遮蔽的全局 `alert`、`confirm`、`prompt`、`eval` 调用，
+以及 `window`、`globalThis` 上的静态成员调用。Python 检查内置 `eval` 与 `exec`，
+支持显式导入和简单别名。只改后续行参数不会重新报告已有调用。
+函数内的别名按外层函数和模块中最后可见的绑定解析。同一函数中后续的赋值仍会占用局部名称。
+这种静态近似不能确定函数实际调用与外层重新赋值的先后顺序。
+Python 可变默认值按外层作用域解析。例如 `def f(list, x=list()): ...` 中的形参
+`list` 不会遮蔽求默认值时使用的外部构造器。仅有类型注解、没有赋值的名称在函数中占用局部名称，
+在模块或类中保留原值。调用本地无参函数或其别名时，若唯一语句直接返回列表、字典、
+集合或对应的推导式，也会提示共享可变默认值。带装饰器、参数、协程、生成器及间接返回均不作此推断。
+
+三条异常处理规则要求完整的源文件。Python 只有未指定异常类型的 `except` 头发生变化才触发。
+Java 的空捕获块即使含注释或空语句也会报告。`finally` 关键字或退出语句发生变化都可以触发
+检查。嵌套函数的返回、目标仍在块内的跳转会被排除。如果同一个 `finally` 块内有匹配的处理器
+覆盖抛出点和所有推断类型，该处不会报退出。条件抛出的所有分支都要受处理器覆盖。
+同类内直接调用名称唯一的无参私有、静态或 `final` 方法时，若唯一语句直接返回无参构造的对象，
+可按实际构造类型判断。重抛、捕获类型不匹配或类型未知仍需复核。
+检查依据包括同文件继承关系、显式类型参数上界和部分 JDK 父类，运行时异常传播仍需独立验证。
+
 内部 Java V5.4 与 Rust V1.2 规则分别引用 `internal-java-coding` 和 `internal-rust-coding` 来源。
-Java 的十二条规则与 Rust 的三条规则采用有界同行 `source-pattern` 匹配；注释和字符串可能命中，
+Java 其余六条规则与 Rust 的三条规则采用有界同行 `source-pattern` 匹配。注释和字符串可能命中，
 别名、跨行形式、接收者类型、所有权、生命周期和数据流不被解析。开发者测试（DT）规范族
 （Java/Go/Python V1.0、C++/JavaScript&TypeScript V1.1）的命名条款映射到既有 `test-naming` 审查，
 结构、隔离、断言与行为条款仍需测试执行证据；两份 DT 指导书为 advisory 来源，不定义可执行规则。
@@ -152,6 +184,28 @@ billing 导入 ledger 时，观察到的边是 `billing → ledger`。要允许�
 `qualitygate rules describe dependency-graph` 查看参数，或执行 `qualitygate rules schema --builtin dependency-graph`
 导出 Schema。运行时能力 ID 是 `architecture.dependency-graph.v1`。
 
+## 新增源码检查
+
+`no-print`、`no-os-path`、`no-bare-except` 和 `no-test-sleep` v2 只检查命中路径的新增文件。
+默认按语法筛选，Python 支持显式导入、函数别名、局部绑定和续行异常头，排除注释及字符串中的示例。
+`no-test-sleep` 还覆盖 Java、Go、Rust、JS/TS、C、C++ 和 Shell。JS/TS 能识别从 `node:timers/promises` 或
+`timers/promises` 静态导入或通过字面量 CommonJS 绑定的 `setTimeout`。其他文本格式沿用休眠正则。
+显式配置 `pattern` 会对全部选中文件按行应用这个正则，包括注释。冻结 v1 规则沿用原文本语义。
+`matched_entities` 计文件数，单行多个调用分别定位。语法错误、文件缺失、编码错误、预算耗尽会报告未完成。
+
+以下策略用默认语法检查测试文件，另用自定义文本约束 Python 输出。两条规则的路径互相独立。
+
+```yaml
+schema_version: 1
+rules:
+  no-test-sleep:
+    parameters: {paths: ['tests/**']}
+  no-print:
+    parameters:
+      paths: ['src/**/*.py']
+      pattern: '^\s*print\s*\('
+```
+
 ## 新增文件产物检查
 
 `no-committed-binaries` 和 `oversized-added-file` 是语言无关的共享规则，声明 `files`
@@ -216,6 +270,26 @@ rules:
 C++ gtest 命名本批延期：缺少可靠的测试实体提取。正则本身可以表达 `_when_`；缺口在实体提取，
 不是正则语法。`test-naming-strict` 保持现有 Java 范围。
 
+### 测试方法识别
+
+内置命名、参数化检查与项目规则的 `test_method` 选择器共用快照证据。以下约定用于筛选候选测试，
+实际执行情况由测试运行器报告确认。
+
+| 语言 | 识别条件 |
+| --- | --- |
+| Java | 已识别的 JUnit 或 TestNG 注解，以及由同文件或快照中其他 Java 文件定义的组合注解。局部注解声明和显式导入优先于短名推断。组合注解不会给方法补造标记。 |
+| Python | 函数名或方法名以 `test` 开头，且未嵌套在另一函数内。装饰器归入声明范围。用策略限定收集路径。 |
+| Rust | 函数带 `test`、`rstest` 或 `test_case` 属性，支持带路径的属性和属性之间的注释。 |
+| Go | `_test.go` 中的顶层 `Test` 函数，后缀首字符不能为小写。只接收一个通过普通、别名或点导入绑定的 `*testing.T`，无类型参数和返回值。 |
+| TypeScript 与 JavaScript | 已识别的 `test`、`it` 调用使用字符串或模板标题。支持从 `vitest`、`@jest/globals`、`node:test`、`bun:test` 静态导入或使用字面量 CommonJS 绑定。可识别导入别名、`suite['test']` 这类字符串键和带默认值的解构。动态键和仅类型导入不作为框架绑定证据。`.test.`、`.spec.` 文件和 `__tests__/` 目录中也识别未被遮蔽的全局调用。 |
+
+只改 TypeScript 标题会保留方法体身份，原测试仍在时新增的副本仍算新增。缺少当前文件或应有的
+基线内容会让选择结果标为未完成。Java 为每侧快照分别建立顶层注解索引，查找范围包含测试路径之外的定义。
+支持局部声明、显式导入、同包、通配导入和全限定名。实际引用有歧义时检查未完成。
+方法的检查范围仍受变更选择器限制。外部依赖和其他文件的嵌套类型不在索引范围内。
+
+使用可选的[运行器清单](03-projects-and-tool-reports.md#运行器清单)核对动态注册点、参数化实例及生产者提供的执行结果。
+
 ## 项目规则协议
 
 版本 1 YAML 规则包声明身份、适用范围、来源审核、实体、断言、消息与资源边界。断言可要求或禁止
@@ -279,7 +353,8 @@ CLI 版本和规则的 `schema_version` 是独立概念。已发布的 0.5.9 二
 | v1 | `rules schema --format json` | 固定的文件、文本、命名、标记与依赖断言。 |
 | v2 | `schema operator-rule` | 对选中实体集合求值的类型化有界表达式。 |
 | v3 | `schema operator-rule-v3` | 命名事实集合、词法 lambda 变量与标量转换。 |
-| 混合包 | `schema project-rule-family` | 校验同时包含 v1、v2、v3 的规则包。 |
+| v4 | `schema operator-rule-v4` | 有类型的生产者事实、精确十进制和源码集合。 |
+| 混合包 | `schema project-rule-family` | 校验包含 v1 至 v4 的规则包。 |
 
 ```bash
 qualitygate --version
@@ -366,7 +441,7 @@ Python 与 Node.js 项目使用相同的 YAML/JSON 表达式，通过 `applies_t
 Unix 集成测试在 `PATH` 仅保留 Git 时验证规则校验和 full 执行，覆盖缺失对应文件与规则来源过期。
 
 规则可以声明多个独立选择的事实集合、绑定变量、引用外层实体，并组合标量 `map`、`distinct`、
-`contains`、`subset`、`concat` 和字面量 `replace`。全部声明来源必须完整且绑定同一快照；
+`contains`、`subset`、`difference`、`concat` 和字面量替换。全部声明来源必须完整且绑定同一快照；
 缺失事实不能当成空集合。顶层触发与固定断言语义不变。命名文件来源可显式包含未修改的上下文，
 但不扩大已采集快照或绕过排除策略；AST 全量选择仍不支持。
 
@@ -374,16 +449,33 @@ Unix 集成测试在 `PATH` 仅保留 Git 时验证规则校验和 full 执行�
 定义类型、来源、变量作用域、物化预算和诊断。文件对应检查只证明文件关系；行为证据仍由配置的测试
 及适用时的 `test_effectiveness` 提供。qualitygate 的职责仍是规则化与规则执行。
 
-V3 的 `distinct`、`subset` 使用有界标量索引减少重复的逐对比较。不同值较少时保持线性处理，
+V3 与 V4 新增三个操作。使用前请在运行时能力中确认
+`rules.operators.anchored-replace.v1` 与 `rules.operators.difference.v1`。
+两版 Schema 的摘要均已变化，校验候选规则前应重新导出对应 Schema。
+
+- `replace_prefix` 只替换一次开头，`replace_suffix` 只替换一次结尾。未匹配时返回原串。
+  两者和原有 `replace` 都要求字面量 `from` 非空，允许 `to` 为空。只有 `replace` 替换全部匹配。
+- `difference(left, right)` 返回左侧独有的标量，去重并保留首次出现顺序与来源。
+  可以检查其数量是否为零，也可用 `subset` 要求右侧覆盖全部左值。
+- 两种集合运算遇到缺项时，V3 的 `metadata.expression` 或 V4 的 `metadata.assertion`
+  会包含 `missing_items`，给出总数、省略数以及整次求值的前 16 个样本。
+  `subset` 按缺失的左值出现次数统计。只有路径及直接替换所得的路径显示值预览，
+  最长 1,024 个 Unicode 标量。根表达式为假时仍汇总为一条诊断。内部样本本身不会触发违规。
+
+`distinct`、`subset`、`difference` 使用有界标量索引减少重复的逐对比较。不同值较少时保持线性处理，
 一般集合使用稳定排序和精确比较；索引存储、比较、字符串扫描与索引移动都消耗既有共享预算。
 `distinct` 保留首次出现顺序及原始来源。少量子集查询直接扫描，避免为大右集合额外排序。
-集合操作数仍完整求值；空左集合不构造无用索引。
+后缀替换可能改变顺序，因此 V3 和 V4 按映射后的值建立索引，较大的索引可复用已确认有序的开头。
+两边大小相近且右边有序时，首次做二分查找。后续先尝试上次位置及其后最多四项，再对剩余区间做二分查找。
+若需回到更早的位置，就停用相邻探测。
+这样可以避免为了核对左侧顺序而额外扫描重复的长字符串。所有比较与扫描均计入原有预算。
+集合操作数仍完整求值。空左集合可跳过建索引，仍需核对超时。
 更大的输入仍可能耗尽预算，此时结果保持未完成。
 
 ## V4：类型化工具事实断言
 
 开发版 runtime 提供 `rules.operators.v4` 能力及 `schema operator-rule-v4` 导出。
-V4 使用 `assertion` 和 `fact_sources`，保持 V1–V3 Schema 字节及原有语义。
+V4 使用 `assertion` 和 `fact_sources`，保留 V1–V3 既有操作语义。
 工具来源显式绑定 producer 依赖、事实 schema、project/target/configuration 和测量定义。
 字段类型封闭；整数与有界规范十进制精确比较，不将字符串转数字，不隐式换算单位。
 

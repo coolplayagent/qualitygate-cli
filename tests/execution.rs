@@ -12,6 +12,8 @@ mod preparation;
 mod python_metadata;
 #[path = "execution/report_counts.rs"]
 mod report_counts;
+#[path = "execution/test_inventory.rs"]
+mod test_inventory;
 use common::*;
 use serde_json::{Value, json};
 use std::path::Path;

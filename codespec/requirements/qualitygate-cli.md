@@ -80,25 +80,25 @@ qualitygate 负责检查计划、规则执行、验证命令运行、结果聚�
 
 Issue 9 扩展四个默认不启用的可配置内置规则：`commit-message-convention` 校验新增提交主题，`test-naming-strict` 校验新增 Java 测试方法名，`test-annotation-dependency` 仅对带指定注解的新增 Java 测试方法要求指定 Maven 依赖的声明及解析事实，`no-hardcoded-secrets` 检查新增 Java 文件中的字面凭据赋值。四者默认级别为 error；缺失或失效的必需事实、语法解析失败及预算超限均报告未完成。大仓库分析使用有界并行、固定截止时间和有序结果。需求到测试证据见 [Issue 9 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 10 扩展三个默认不启用、默认级别为 error 的新增文件规则：`no-printf-log` 和 `no-unsafe-string` 检查 C/C++ 源码中的调用文本模式，`no-test-sleep` 在可配置的测试路径中检查跨语言休眠调用文本模式。语言范围固定，路径和正则可配置；这些检测属于逐行文本信号，注释、字符串或声明可能匹配，不宣称语义解析。选中文件缺失、非 UTF-8、配置失效或预算超限报告未完成。需求到测试证据见 [Issue 10 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 10 扩展三个默认不启用、默认级别为 error 的新增文件规则：`no-printf-log` 和 `no-unsafe-string` 检查 C/C++ 源码中的调用文本模式，`no-test-sleep` v2 在可配置测试路径中按语法检查 Python、Java、Go、JS/TS、Rust、C、C++、Shell 休眠调用，含 Node.js 计时器的静态导入和字面量 CommonJS 别名。语言范围固定。其他格式、显式 `pattern` 和冻结的 v1 使用逐行文本信号。解析失败阻断判定。选中文件缺失、非 UTF-8、配置失效或预算超限报告未完成。需求到测试证据见 [Issue 10 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 11 扩展六个默认不启用的内置规则：`no-bare-except`、`no-os-path` 和默认 warning 的 `no-print` 检查新增 Python 文件，`no-emoji` 检查新增 UTF-8 文件的配置 Unicode 范围，`commit-message-format` 校验新增提交主题，`python-test-naming` 校验新增 pytest 可发现测试方法名。默认语言范围固定，路径或正则可按仓库政策调整。文件模式是逐行文本信号，`no-emoji` 不检查提交信息，也不涵盖全部 emoji 序列；PEP 8、PEP 428 和 Conventional Commits 并不强制这些更严格的项目约定。选中文件不可读取、语法错误、配置无效或预算超限仍报告未完成。需求到测试证据见 [Issue 11 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 11 扩展六个默认不启用的内置规则：`no-bare-except`、`no-os-path` 和默认 warning 的 `no-print` 检查新增 Python 文件，`no-emoji` 检查新增 UTF-8 文件的配置 Unicode 范围，`commit-message-format` 校验新增提交主题，`python-test-naming` 校验新增 pytest 可发现测试方法名。默认语言范围固定，路径或正则可按仓库政策调整。前三项 v2 按新增文件中的语法节点检查，识别 Python 别名和同名遮蔽，显式 `pattern` 或冻结 v1 继续按行匹配。`no-emoji` 不检查提交信息，也不涵盖全部 emoji 序列；PEP 8、PEP 428 和 Conventional Commits 并不强制这些更严格的项目约定。选中文件不可读取、语法错误、配置无效或预算超限仍报告未完成。需求到测试证据见 [Issue 11 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 12 扩展十八个默认不启用的 Shell 内置规则（Issue 100 起选择 `lang-shell` 包并按原 ID 启用），涵盖凭据、调试输出、SQL 插值、赋值和比较空格、重定向、信号处理、shebang、临时路径及连续注释代码。十六项针对新增行使用可配置文本正则；`shell-missing-shebang` 检查新增脚本或变更后的首行，`shell-commented-dead-code` 检查含新增行的连续三行代码式注释。语言范围固定为 `shell`，识别 `.sh`、`.bash` 及带可识别 Shell shebang 的无扩展名文件；无法从无扩展名且无 shebang 的文件推断 Shell 类型。文本规则是需人工评估的信号，不宣称证实秘密泄漏、SQL 注入、密码算法用途或 Shell 运行结果。超出 30 秒、10000 条诊断、1000000 行范围以及选中输入失效均报告未完成。需求到测试证据见 [Issue 12 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 12 扩展十八个默认不启用的 Shell 内置规则（Issue 100 起选择 `lang-shell` 包并按原 ID 启用），涵盖凭据、调试输出、SQL 插值、赋值和比较空格、重定向、信号处理、shebang、临时路径及连续注释代码。其中十三项针对新增行使用可配置文本正则，赋值空格、比较空格和不可捕获信号三项采用有界语法检查。`shell-missing-shebang` 检查新增脚本或变更后的首行，`shell-commented-dead-code` 检查含新增行的连续三行代码式注释。语言范围固定为 `shell`，识别 `.sh`、`.bash` 及带可识别 Shell shebang 的无扩展名文件；无法从无扩展名且无 shebang 的文件推断 Shell 类型。文本规则是需人工评估的信号，不宣称证实秘密泄漏、SQL 注入、密码算法用途或 Shell 运行结果。超出 30 秒、10000 条诊断、1000000 行范围以及选中输入失效均报告未完成。需求到测试证据见 [Issue 12 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 Issue 13 通过有界 stdout 报告和 Cargo JSON Lines 解析支持真实 Clippy 诊断数量棘轮：两个不可变快照分别运行相同工具，按 `(tool, rule)` 计数；缺失完成记录、编译错误、失效路径或版本不一致报告未完成。另增三个默认不启用的 Rust 单行文本审查规则（Issue 100 起选择 `lang-rust` 包并按原 ID 启用），分别提示未显式声明 ABI 的 extern 块、动态库非字面量路径、同一行宏定义中的 unsafe 块。文本信号不能证明攻击者输入或语义安全。需求到测试证据见 [Issue 13 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md) 和 [Issue 100 语言包验收证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md#rust-和-shell-语言规则包)。
 
-Issue 14 通过 ESLint JSON 文件结果适配和两个快照中的真实工具执行支持诊断数量棘轮，保留版本、命令、原始报告及源位置证据。空文件清单、致命解析错误、计数矛盾、路径无法映射或不认可的退出码报告未完成。另增十二个默认不启用的 TypeScript/JavaScript 新增行文本审查规则，需显式选择 `lang-typescript` 规则包；它们不证明注入路径、随机数安全用途、消息目标安全或个人信息分类。需求到测试证据见 [Issue 14 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 14 通过 ESLint JSON 文件结果适配和两个快照中的真实工具执行支持诊断数量棘轮，保留版本、命令、原始报告及源位置证据。空文件清单、致命解析错误、计数矛盾、路径无法映射或不认可的退出码报告未完成。另增十二个默认不启用的 TypeScript/JavaScript 变更审查规则，其中三条 v2 规则按语法检查，其余九条逐行匹配文本，需显式选择 `lang-typescript` 规则包；它们不证明注入路径、随机数安全用途、消息目标安全或个人信息分类。需求到测试证据见 [Issue 14 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 15 通过 golangci-lint v2 JSON 报告适配和两个不可变快照中的真实工具执行支持 Go 诊断数量棘轮。必须禁用生产者的数量截断、逐行去重和 stdout 统计摘要；分析错误、警告、编译类型错误、缺失位置或不认可的退出码报告未完成。另增十二个默认不启用的 Go 新增行文本审查规则，需显式选择 `lang-go` 包。这些规则只提供同一行文本信号，不证明输入污染、凭据有效性、函数可见性、CGO 释放配对或实际日志敏感性。需求到测试证据见 [Issue 15 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 15 通过 golangci-lint v2 JSON 报告适配和两个不可变快照中的真实工具执行支持 Go 诊断数量棘轮。必须禁用生产者的数量截断、逐行去重和 stdout 统计摘要；分析错误、警告、编译类型错误、缺失位置或不认可的退出码报告未完成。另增十二个默认不启用的 Go 变更审查规则，需显式选择 `lang-go` 包。点导入和相对导入路径按语法检查，其余十项按行匹配文本。这些规则不证明输入污染、凭据有效性、函数可见性、CGO 释放配对或实际日志敏感性。需求到测试证据见 [Issue 15 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 16 通过 Ruff JSON 报告适配和两个不可变快照中的真实 Ruff 执行支持 Python 规则数量棘轮。配置错误、解析失败、无效位置或不认可的退出码均报告未完成；Ruff JSON 没有已检查文件清单，空数组须结合明确目标路径审查。另增十三个默认不启用的 Python 新增行文本审查规则，需显式选择 `lang-python` 包；调用、参数与变量名模式不证明污点来源、凭据有效性、安全 Loader、生产环境用途或日志敏感性。需求到测试证据见 [Issue 16 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 16 通过 Ruff JSON 报告适配和两个不可变快照中的真实 Ruff 执行支持 Python 规则数量棘轮。配置错误、解析失败、无效位置或不认可的退出码均报告未完成；Ruff JSON 没有已检查文件清单，空数组须结合明确目标路径审查。另增十三个默认不启用的 Python 变更审查规则，需显式选择 `lang-python` 包；调用、参数与变量名模式不证明污点来源、凭据有效性、安全 Loader、生产环境用途或日志敏感性。需求到测试证据见 [Issue 16 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 Issue 18 扩展七个默认不启用的 C/C++ 新增行审查规则，需显式选择 `lang-c` 包；文本匹配仅标记变长数组声明、断言副作用、无条件循环或浮点循环计数、`sizeof` 副作用、旧式临时文件名 API、终止或分配 API、易混淆的小写 `l` 后缀。不能据此判断越界、空指针、控制流完整性、权限、路径污染或符合 CERT 标准。外部 C/C++ 分析器可用已有 SARIF `ratchet` 模式在不可变基线和当前快照中分别执行；源位置、失败退出码、缺失及格式错误报告按现有契约报告未完成。需求到测试证据见 [Issue 18 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 Issue 19 增加九条默认不启用的 C++ 新增行审查规则和 Clang 静态分析器 SARIF 棘轮参考配置，须显式选择 `lang-cpp` 包及规则。正则仅标记可直接观察的调用、异常语句、锁方法和返回表达式，不证明指针大小、对象生命周期、竞态、随机数安全用途或异常传播；其余提案需要语义分析。棘轮基线始终由不可变 Git 快照重新执行产生，不建立可编辑的债务文件；数量和变化已在报告元数据中显示。需求到测试证据见 [Issue 19 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-Issue 20 增加十二条默认不启用的 Java 新增行文本审查规则，固定 `languages: [java]`，聚焦线程、资源、编码、随机数、弱算法、异常及直接 SQL/命令调用的可见模式。它们不能证实污点、控制流、类型或运行时安全。Checkstyle、PMD、SpotBugs XML 棘轮参考配置使用已有不可变快照和 `(tool, rule)` 计数；无效输出、缺少编译输入或不认可的退出码报告未完成。未纳入内置规则的语义提案和类别棘轮边界见 [Java 规则评估](../../docs/en/02-reference/02-rules.md)，需求到测试证据见 [Issue 20 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 20 增加十二条默认不启用的 Java 变更审查规则，固定 `languages: [java]`，聚焦线程、资源、编码、随机数、弱算法、异常及直接 SQL/命令调用的可见模式。它们不能证实污点、控制流、类型或运行时安全。Checkstyle、PMD、SpotBugs XML 棘轮参考配置使用已有不可变快照和 `(tool, rule)` 计数；无效输出、缺少编译输入或不认可的退出码报告未完成。未纳入内置规则的语义提案和类别棘轮边界见 [Java 规则评估](../../docs/en/02-reference/02-rules.md)，需求到测试证据见 [Issue 20 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 NATIVE-SYNTAX-01：内部 C/C++ 新增十条规则须使用有界语法节点而非源码行正则，排除注释、字符串、成员调用及无关命名空间的同名 API；支持跨行语法、圆括号/花括号智能指针构造、已有头文件的新增行。固定语言范围，只允许路径筛选，不允许正则覆盖。语法错误、输入/节点/时间预算耗尽必须报告未完成。宏展开、条件编译、类型及符号解析不在能力范围内，保留复核级 warning。验收映射见双语需求到测试证据章节。
 
@@ -216,10 +216,10 @@ doctor 使用相同选择，在 `not_executed` 保留原因；全部检查跳过
 和[配置说明](../../docs/zh/01-user-guide/03-rule-configuration.md)。
 
 SYNTAX-REUSE-01：单次检查在结构规则间共享有界语法事实，缓存绑定该次不可变输入，避免重复解析
-相同文件及其基线；缓存不会放宽语法解析、时间和诊断预算，也不能将失败转成可用事实。
+相同文件及其基线。结构事实、完整 Python 调用解析和完整审查语法树共用保留预算，语法树按路径、内容摘要与语言绑定。复用时须重新核对变更范围、遍历、时间和诊断预算，解析失败或特例恢复的语法树不得作为其他规则的可用事实。
 跨文件移动仍在所选语言的完整变更集上匹配，不能因反馈路径过滤而误报新增实体。
 内置规则缺少显式语言过滤参数时，使用其已声明支持语言作为默认值。
-证据见 `source_analysis::syntax::cache::tests`、
+筛选候选节点时保持嵌套变更和原工作量上限。同一行的目标与左括号按当前变更行判断，跨行时核对实际 token。证据见 `source_analysis::syntax::cache::tests`、`candidates_preserve_nested_changed_tokens_and_the_full_work_budget`、
 `builtin_rules::structure_rules::tests::declared_builtin_languages_avoid_unrelated_syntax_without_overriding_policy`、
 `builtin_rules::structure_rules::tests::shared_syntax_facts_preserve_cross_file_moves_and_rule_diagnostics`
 与既有结构规则集成回归。
@@ -734,6 +734,7 @@ M1 优先交付 fixture 全谱系证伪门禁和实际验证命令；真实仓�
 - 基线采用本次比较的已解析 base；组合快照只移植声明的测试/辅助文件，保留删除和模式，拒绝生产路径重叠及受保护策略/构建输入替换。
 - 两次执行共用截止时间并保留各自输入、工具、日志和逐用例证据。缺失报告、未知失败类型、编译错误、跳过、超时及快照不一致不能成为有效反例。
 - 不自动推断规则、测试命令或豁免；首版不抽取内嵌测试。沿用原有架构、规则驱动、策略审查与 0/1/2 结果语义。
+- TEST-INVENTORY-01：在快照内解析跨文件组合注解。可选 `reports.test-inventory.v1` 将新生成的 Jupiter、Node 或 GoogleTest 清单绑定到实测工具版本、源码位置、快照与唯一实例，区分列出、执行、跳过、违规和证据不足。Node 核对无转义字面量标题和本套件失败子项，GoogleTest 核对同一类型化套件的参数类型。版本不符、声明或必需实例缺少、重复或统计矛盾必须未完成。参见[运行器清单](../../docs/zh/02-reference/03-projects-and-tool-reports.md#运行器清单)和 [CLI 回归](../../tests/execution/test_inventory.rs)。
 
 配置和需求到测试映射见 [测试有效性](../../docs/zh/02-reference/03-projects-and-tool-reports.md)、[规则 DSL](../../docs/zh/02-reference/02-rules.md) 与 [测试证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
@@ -877,8 +878,8 @@ ASan 与稳定本地验证分开记录；Linux 测试不能替代 Windows 实际
 ## 16. 自然语言条款覆盖
 
 OPERATOR-SET-01：v3 的去重与子集比较使用有界标量索引，在既有预算内完成 1,000 组文件对应检查；
-不同值较少的重复集合保持线性处理；少量子集查询直接扫描，避免为大右集合额外排序。
-索引按精确标量值比较，去重保留首次出现顺序及来源。
+不同值较少的重复集合保持线性处理，少量查询直接扫描。V3/V4 按实际投影值核实索引顺序，复用有序区段，在既有预算内核对 4,096 个等宽编号文件及其测试。首次二分查询后最多探测原位置及后续四项，探测和二分查询都计入共享预算，长字符串重复匹配无须预扫左侧。乱序和重复输入仍须保留原成员关系、缺项计数和首次来源。
+索引按精确标量值比较，去重保留首次出现顺序及来源。OPERATOR-SET-02 要求 V3/V4 扩展操作具备显式能力标识和严格 Schema。前缀和后缀仅替换一次，原 replace 保持全文语义。差集保留首次顺序和来源，遵守精确类型与量纲。空集合也须核对求值期限。缺项样本上限为 16，只有路径及直接替换结果提供值预览。验收见双语证据索引。
 全部操作数完整求值，空左集合不构造无用索引。索引比较、扫描、移动和缓冲区计入共享预算，
 耗尽仍为未完成。证据见 `rule_engine::operators_v3::tests` 及 `tests/operators/v3.rs::v3_file_correspondence_scales_without_relaxing_shared_budgets`。
 
@@ -962,7 +963,7 @@ Cargo、Bazel 模块、Skill 元数据和 Pages 下载入口必须采用同一�
 
 ## LANGUAGE-SYNTAX-01：新增语言规则的结构证据
 
-十二条 Python/Go/Shell/TypeScript 规则必须使用选定快照的有界语法树及文件内绑定证据，区分注释、文本、属性、局部遮蔽与实际表达式/命令；变更导入需复核保留调用。拒绝正则覆盖；解析错误、无效编码、超时或工作预算耗尽必须未完成。不可宣称跨文件语义或动态执行完备性。验收见 `builtin_rules::language_syntax::tests`、`tests/internal_language_rules.rs` 及双语需求证据索引。
+32 条 Java/Python/Go/Shell/TypeScript 规则须使用选定快照的有界语法树及文件内绑定证据，区分注释、文本、属性、局部遮蔽与实际表达式或命令。Go 变更导入需复核保留调用。Java 检查显式 GC、线程让步、Thread 实例停止和无参大小写转换。接收者和异常均支持显式泛型类上界。仅同一 finally 内可证明覆盖抛出点及所有分支类型的处理器可排除显式抛出。Python 按外层作用域核对默认值构造器，按调用作用域检查内置 eval/exec 及简单别名，仅类型注解按所在作用域处理。修改文件中的 eval/exec 检查可在完整解析后跳过无关后续语句，须保留延迟执行所需的后置绑定，局部结果不得跨差异复用。TypeScript 检查未被遮蔽的全局弹窗、eval 及静态成员调用，排除普通对象方法和仅修改后续行提示文字的情况。异常处理区分裸异常头、空捕获体和 finally 中的控制转移，保留循环、标签、方法和 Lambda 的局部作用域。触发范围与诊断范围见[规则实现](../../docs/zh/03-architecture/06-rule-engine-implementation.md#language-syntax)。拒绝正则覆盖。冻结的 v1 文本定义保留原语义。解析错误、无效编码、超时或工作预算耗尽必须未完成。不可宣称跨文件语义或动态执行完备性。验收见 `builtin_rules::language_syntax::tests`、`tests/internal_language_rules.rs` 及双语需求证据索引。
 
 ## UT-SCENARIO-01：面向场景的独立单元覆盖率
 

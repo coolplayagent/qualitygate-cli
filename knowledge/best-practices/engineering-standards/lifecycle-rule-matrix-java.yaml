@@ -9,9 +9,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: Direct thread stop calls are review signals; variable names and aliases may evade the pattern.
+    evidence: [changed-java-line, syntax-node, file-local-context]
+    applicability: Changed stop calls on file-local Thread receivers or the standalone thread fragment.
+    critical_adoption: Use separate evidence for cross-file receiver types and runtime factories.
   - id: java-thread-yield-review
     status: enforced
     rule_id: java-thread-yield
@@ -21,9 +21,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: A yield call does not prove scheduling dependence.
+    evidence: [changed-java-line, syntax-node]
+    applicability: Explicit Thread.yield calls with changed code tokens and no visible local owner.
+    critical_adoption: A direct call does not prove scheduling dependence. Check how threads coordinate.
   - id: java-manual-gc-review
     status: enforced
     rule_id: java-manual-gc
@@ -33,9 +33,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: Explicit GC may be legitimate in controlled diagnostics; performance impact needs context.
+    evidence: [changed-java-line, syntax-node]
+    applicability: Explicit Java garbage collection calls with changed code tokens and no visible local owner.
+    critical_adoption: Explicit GC may be legitimate in controlled diagnostics. Check runtime performance separately.
   - id: java-finalizer-review
     status: enforced
     rule_id: java-finalizer
@@ -69,9 +69,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: Locale-sensitive behavior depends on the value and use.
+    evidence: [changed-java-line, syntax-node]
+    applicability: A changed case-conversion method name or its empty argument list on an explicit receiver.
+    critical_adoption: Receiver types and the need for a particular locale require review.
   - id: java-insecure-random-review
     status: enforced
     rule_id: java-insecure-random
@@ -105,9 +105,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: Only a same-line empty block is recognized; comments or multiline blocks are outside scope.
+    evidence: [changed-java-line, syntax-node]
+    applicability: Selected Java catch clauses with a changed code token.
+    critical_adoption: Comments and empty statements do not handle an exception. Review intentional suppression.
   - id: java-finally-exit-review
     status: enforced
     rule_id: java-finally-exit
@@ -117,9 +117,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [huawei-codearts, internal-java-coding]
-    evidence: [changed-java-line, regex-pattern]
-    applicability: Selected changed Java lines when this optional rule is enabled.
-    critical_adoption: Only same-line finally exits are recognized; control flow is not parsed.
+    evidence: [changed-java-line, syntax-node]
+    applicability: Selected Java exits with a changed statement or enclosing finally keyword.
+    critical_adoption: Handlers inside the same finally can contain known throws. Unresolved types and runtime routing require review.
   - id: java-sql-concat-review
     status: enforced
     rule_id: java-sql-concat

@@ -355,7 +355,7 @@ impl<'a> LanguageContract<'a> {
         let fixed = intrinsic.is_some()
             || matches!(
                 implementation,
-                "file-pattern" | "native-syntax" | "language-syntax"
+                "file-pattern" | "file-syntax" | "native-syntax" | "language-syntax"
             )
             || (implementation == "source-pattern" && !declared.is_empty());
         let scope = explicit.or_else(|| fixed.then_some(LanguageScope::Fixed));

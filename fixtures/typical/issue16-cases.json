@@ -182,7 +182,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/service.py": "except ValueError:\n"
+        "src/service.py": "\"\"\"\nexcept:\n    pass\n\"\"\"\ntry:\n    read()\nexcept (TypeError, ValueError):\n    recover()\n"
       }
     }
   },
@@ -193,7 +193,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/service.py": "except:\n"
+        "src/service.py": "def process():\n    try:\n        read()\n    except:  # report\n        recover()\n"
       }
     }
   },

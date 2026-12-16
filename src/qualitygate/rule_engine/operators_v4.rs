@@ -1,6 +1,8 @@
 //! Timed adapter entry point for V4 assertions over captured collections.
 
-pub use super::assertion_v4::{Collection, Location, Observation, Outcome, Record};
+pub use super::assertion_v4::{
+    Collection, Location, MissingItem, MissingItems, Observation, Outcome, Record,
+};
 use crate::{domain::operator::MAX_SECONDS, rule_catalog::operator_v4::Expr};
 use anyhow::Result;
 use std::{

@@ -1,8 +1,8 @@
 id: go-relative-import-path
-version: 1
-description: Review relative Go import paths on changed lines
+version: 2
+description: Review relative paths in parsed Go imports
 spec: "Use module-qualified import paths."
-implementation: source-pattern
+implementation: language-syntax
 language: [go]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [go]
-    prohibited_patterns:
-      go: ['^\s*(?:import\s+)?\"\.\.?/']
 standard_refs:
   - {source_id: go-modules, controls: [import-paths]}
 lifecycle_inputs: [go-relative-import-path-review]

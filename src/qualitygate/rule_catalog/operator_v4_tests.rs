@@ -168,3 +168,24 @@ fn computed_counts_and_fact_schemas_cannot_borrow_measured_units() {
     dimension.schema = FactSchema::ClonePair;
     assert!(Expr::Bool { value: true }.validate(&types).is_err());
 }
+
+#[test]
+fn difference_preserves_measurement_dimensions_for_later_operators() {
+    let values = json!({"op":"map","input":{"op":"source","name":"metrics"},"as":"m","body":{"op":"field","name":"value"}});
+    let ratios = json!({"op":"map","input":{"op":"source","name":"clones"},"as":"c","body":{"op":"field","name":"similarity"}});
+    let difference = json!({"op":"difference","left":values,"right":values});
+    for mismatch in [
+        json!({"op":"difference","left":values,"right":ratios}),
+        json!({"op":"difference","left":difference,"right":ratios}),
+    ] {
+        let comparison = expr(
+            json!({"op":"compare","left":{"op":"count","input":mismatch},"relation":"eq","right":{"op":"number","value":0}}),
+        );
+        assert!(
+            comparison
+                .validate(&types())
+                .unwrap_err()
+                .contains("mismatch")
+        );
+    }
+}

@@ -103,6 +103,11 @@ pub(super) fn collect(
         &rule.applies_to.paths,
         &rule.language,
         independent,
+        if rule.when.entity == "test_method" {
+            entity_changes::Discovery::Tests
+        } else {
+            entity_changes::Discovery::Local
+        },
         budget.deadline(),
         facts.syntax,
     )?;

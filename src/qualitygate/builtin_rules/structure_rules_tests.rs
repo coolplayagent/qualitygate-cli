@@ -495,6 +495,62 @@ fn delivery_comparison_retains_existing_marker_obligations_without_requiring_unc
 }
 
 #[test]
+fn test_selection_requires_both_declared_sides_of_the_change() {
+    let path = "test_orders.py";
+    let input = snapshot(
+        path,
+        Some("def test_old(): pass\n"),
+        "def test_new(): pass\n",
+    );
+    for missing in ["current", "previous", "old_path"] {
+        let mut partial = input.clone();
+        match missing {
+            "current" => partial.files.clear(),
+            "previous" => partial.base_files.clear(),
+            _ => partial.changes.get_mut(path).unwrap().old_path = None,
+        }
+        let result = run("test-naming", &partial, serde_json::json!({}));
+        assert_eq!(
+            result.execution.status,
+            ExecutionStatus::Blocked,
+            "{missing}"
+        );
+        assert_eq!(result.verdict, None);
+    }
+    let mut deleted = input;
+    deleted.files.clear();
+    deleted.changes = crate::snapshot::compare_files(&deleted.base_files, &deleted.files);
+    let result = run("test-naming", &deleted, serde_json::json!({}));
+    assert_eq!(result.verdict, Some(Verdict::Pass));
+    assert_eq!(result.matched_entities, 0);
+}
+
+#[test]
+fn composed_parameterization_exempts_only_the_bound_test_methods() {
+    let source = r#"import org.junit.jupiter.params.ParameterizedTest;
+@ParameterizedTest @interface Data {}
+class Example {
+    @Data void one() { check(1); }
+    @Data void two() { check(2); }
+    @Data void three() { check(3); }
+}
+"#;
+    for (annotation, expected) in [
+        ("@ParameterizedTest", Verdict::Pass),
+        ("@Test", Verdict::Fail),
+    ] {
+        let input = snapshot(
+            "Example.java",
+            None,
+            &source.replace("@ParameterizedTest", annotation),
+        );
+        let result = run("parameterized-tests", &input, serde_json::json!({}));
+        assert_eq!(result.matched_entities, 3);
+        assert_eq!(result.verdict, Some(expected));
+    }
+}
+
+#[test]
 fn framework_defaults_and_per_language_overrides_preserve_test_discovery_conventions() {
     for (path, source, parameters, expected) in [
         (

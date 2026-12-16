@@ -312,3 +312,71 @@ fn few_subset_lookups_do_not_sort_large_unique_right_operands() {
         }
     }
 }
+
+#[test]
+fn difference_keeps_exact_membership_with_bounded_missing_origins_and_current_bindings() {
+    let difference = json!({"op":"difference","left":paths("entities"),"right":paths("tests")});
+    let count = |n| json!({"op":"compare","left":{"op":"count","input":difference},"relation":"eq","right":{"op":"number","value":n}});
+    for (left, right) in [
+        (vec![], vec!["x"]),
+        (vec!["x"], vec![]),
+        (vec!["a", "b", "a", "a"], vec!["a"]),
+        (vec!["😀", "α", "α", "é", "e\u{301}"], vec!["é", "😀"]),
+    ] {
+        let missing = left
+            .iter()
+            .filter(|v| !right.contains(v))
+            .collect::<std::collections::BTreeSet<_>>();
+        let result = execute(count(missing.len()), &facts(&left, &right)).unwrap();
+        assert!(result.passed);
+        assert_eq!(
+            result.missing_items.map_or(0, |items| items.total),
+            missing.len()
+        );
+    }
+    let files: Vec<_> = (0..1080)
+        .map(|n| format!("测试/{}.rs", (n * 73) % 1000))
+        .collect();
+    let left: Vec<_> = files.iter().map(String::as_str).collect();
+    let right: Vec<_> = left[..1000].iter().step_by(2).copied().collect();
+    let result = execute(count(500), &facts(&left, &right)).unwrap();
+    assert!(result.passed && result.operations < 100_000);
+    let missing = result.missing_items.unwrap();
+    assert_eq!(
+        (missing.total, missing.samples.len(), missing.omitted),
+        (500, 16, 484)
+    );
+    for (index, sample) in missing.samples.into_iter().enumerate() {
+        let original = 2 * index + 1;
+        assert_eq!(sample.origin.unwrap().entity_index, original);
+        assert_eq!(sample.expected_path.as_deref(), Some(left[original]));
+    }
+    let inspect =
+        json!({"op":"all","input":difference,"as":"path","predicate":{"op":"bool","value":false}});
+    let input = facts(&left, &right);
+    let outcome = execute(inspect, &input).unwrap();
+    for (i, observation) in outcome.false_observations.iter().enumerate() {
+        assert_eq!(
+            observation.current.as_ref().unwrap().entity_index,
+            2 * i + 1
+        );
+        assert_eq!(observation.bindings["path"].entity_index, 2 * i + 1);
+    }
+
+    let mut incomplete = facts(&[], &["missing"]);
+    incomplete.get_mut("tests").unwrap().complete = false;
+    assert!(
+        execute(count(0), &incomplete)
+            .unwrap_err()
+            .to_string()
+            .contains("incomplete")
+    );
+    let large: Vec<_> = (0..7000).map(|i| format!("{i}")).collect();
+    let names: Vec<_> = large.iter().map(String::as_str).collect();
+    assert!(
+        execute(count(0), &facts(&names, &[]))
+            .unwrap_err()
+            .to_string()
+            .contains("operations")
+    );
+}

@@ -6,11 +6,14 @@ mod coverage_py;
 mod eslint_json;
 mod expected_cases;
 mod golangci_json;
+mod google_test;
 mod jacoco;
 mod javac;
 mod json_budget;
+mod junit_inventory;
 mod junit_validation;
 mod lcov;
+mod node_test;
 mod pyright_json;
 mod ruff_json;
 mod sarif;
@@ -176,6 +179,9 @@ pub fn parse_with_expected_cases<'a>(
         ReportFormat::Sarif => sarif::sarif(text)?,
         ReportFormat::CoveragePy => coverage_py::parse(text)?,
         ReportFormat::Diagnostics => serde_json::from_str(text)?,
+        ReportFormat::TestInventory => {
+            bail!("Test inventory requires a checked snapshot and runner evidence")
+        }
         _ => xml_reports::parse_with_budget(
             format,
             text,
@@ -245,4 +251,8 @@ mod coverage_tests;
 #[cfg(test)]
 mod diagnostic_budget_tests;
 
+#[cfg(test)]
+mod inventory_tests;
+
 pub mod test_cases;
+pub mod test_inventory;

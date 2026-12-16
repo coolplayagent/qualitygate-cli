@@ -3,7 +3,7 @@
 This reference describes the development runtime's `rules.operators.v4`
 capability. Confirm it with `capabilities` before using these contracts;
 an older published package may not support it. Export the matching schema
-with `schema operator-rule-v4`. V1–V3 schemas and interpretation are unchanged.
+with `schema operator-rule-v4`. The existing V1–V3 operators retain their meanings.
 
 ## Tool observations
 
@@ -61,7 +61,14 @@ guard does not change the exact decimal comparisons used by assertions.
 ## Values and operations
 
 V4 retains finite lexical `all`, `any`, `filter`, `map`, `count`, `distinct`,
-`contains`, `subset`, boolean/string operations and comparisons. No user code,
+`contains`, `subset`, boolean/string operations and comparisons. With
+`rules.operators.anchored-replace.v1` and `rules.operators.difference.v1`,
+V4 shares [V3 string and set operations](operators-v3.md#sources-and-types),
+including `replace_prefix`, `replace_suffix` and `difference`. Numeric set operands
+use the same measurement constraints as comparisons. Difference preserves
+the left operand's dimension. [Missing items](operators-v3.md#missing-correspondence)
+appear under `metadata.assertion` and retain related tool locations.
+No user code,
 I/O, arbitrary JSON field access, recursive functions or numeric coercion from
 strings is available. Numeric fields from different sources must agree on
 fact schema, unit and measurement definition. Numeric literals are thresholds

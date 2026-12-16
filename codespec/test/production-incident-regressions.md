@@ -4,7 +4,7 @@
 
 ## IG-08 · Python 异常被吞没
 
-取同一个 `parse(raw)` 函数和约定「非法整数必须向调用者传播 `ValueError`」。异常处理位于新增文件 `handler.py` 第 4 行。对同一 Git 基线只替换第 4、5 行，显式选择两个版本 1 的内置规则。`no-bare-except` 扫描新增 Python 文件，默认 error；`py-bare-except` 扫描变化行，默认 warning。[文件规则](../../skills/qualitygate-cli/references/rules/shared/no-bare-except.yaml) · [变化行规则](../../skills/qualitygate-cli/references/rules/lang-python/py-bare-except.yaml)
+取同一个 `parse(raw)` 函数和约定「非法整数必须向调用者传播 `ValueError`」。异常处理位于新增文件 `handler.py` 第 4 行。对同一 Git 基线只替换第 4、5 行，显式选择两个内置规则。`no-bare-except` v1 扫描新增 Python 文件，默认 error。`py-bare-except` v2 检查有变更 token 的裸异常处理头，默认 warning。表中位置按诊断起始行记录。[文件规则](../../skills/qualitygate-cli/references/rules/shared/no-bare-except.yaml) · [变化行规则](../../skills/qualitygate-cli/references/rules/lang-python/py-bare-except.yaml)
 
 | 处理子句及其内容 | 文件规则 | 变化行规则 | 完整交付门禁 |
 | --- | --- | --- | --- |
@@ -13,14 +13,17 @@
 | `except ValueError:` / `pass` | pass | pass | pass，退出 0，漏掉了约定要求传播的异常 |
 | 只启用变化行规则，`except:` / `pass` | 未启用 | fail，第 4 行 | pass，退出 0，保留警告 |
 
-各次报告均为 `profile: full`、`scope: delivery`、`gate.complete: true`，待执行交付项为空。双规则分别观测 1 个文件和 5 行。两种显式捕获的报告结论均为「在已验证形态下未发现问题」。工具读取语句形态，未执行 Python 的异常分支。若要把这个行为约定设为门禁，项目测试应向函数传入确定的非法整数，并断言调用者收到指定异常。第三组是应能使该测试失败的反例。
+各次报告均为 `profile: full`、`scope: delivery`、`gate.complete: true`，待执行交付项为空。复测时，`no-bare-except` 在前三组中各检查 1 个新增文件。`py-bare-except` v2 在四组中分别命中 1、0、0、1 个异常处理结构。两种显式捕获的报告结论均为「在已验证形态下未发现问题」。工具读取语句形态，未执行 Python 的异常分支。若要把这个行为约定设为门禁，项目测试应向函数传入确定的非法整数，并断言调用者收到指定异常。第三组是应能使该测试失败的反例。
 
-**运行身份。** 源码基线为 `385ce2702db4f8c41d0c644a76403770838df7a3`；开发 CLI 1.3.0 的 SHA-256 为 `e4a3097455b33f0d9e0135fae519d2da7d079b2d6bc2d6eac10ac7613e4c6696`。规则从同一 checkout 的 `skills/qualitygate-cli/references/rules` 加载，Git tree 为 `8e5b1be7d47a61abb2c59bb7091599b4e185c913`。双规则策略报告 `trust: local_candidate`，`config_digest` 为 `sha256:3695436a559ab70ba99fdf40020755db3432d2340184fc4f40e31590a0ec6fa0`。
+**2026-12-15 复测。** 在 `30cc464` 上使用修改后的 release CLI 1.9.0 和对应资产重放以下步骤。CLI 的 SHA-256 为 `1b67fee73125608c661e889ddfeebde01ceab4707d901172deb694df124a6e2a`。双规则配置摘要与首次验证相同，`rules_digest` 为 `sha256:e2922a8a64e1f9b0ab426dc7d8e36a13d78da1015da95f0fb0a47404a8775307`。四组退出码和诊断起始行均保持不变。
+
+**首次验证。** 当时 `py-bare-except` v1 按文本检查 5 行。源码基线为 `385ce2702db4f8c41d0c644a76403770838df7a3`；开发 CLI 1.3.0 的 SHA-256 为 `e4a3097455b33f0d9e0135fae519d2da7d079b2d6bc2d6eac10ac7613e4c6696`。规则从同一 checkout 的 `skills/qualitygate-cli/references/rules` 加载，Git tree 为 `8e5b1be7d47a61abb2c59bb7091599b4e185c913`。双规则策略报告 `trust: local_candidate`，`config_digest` 为 `sha256:3695436a559ab70ba99fdf40020755db3432d2340184fc4f40e31590a0ec6fa0`。
 
 从仓库根目录运行以下 Bash 示例。每次使用新临时目录；Git 作者设置仅用于此次提交。
 
 ```bash
-qg="$PWD/target/debug/qualitygate"
+cargo build --release --locked --bin qualitygate
+qg="$PWD/target/release/qualitygate"
 export QUALITYGATE_BUILTIN_RULES_DIR="$PWD/skills/qualitygate-cli/references/rules"
 experiment=$(mktemp -d)
 repo="$experiment/repo"

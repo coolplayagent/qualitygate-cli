@@ -199,6 +199,9 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             if !outputs.insert(normalized.clone()) {
                 bail!("Check output paths must be distinct after normalization: {normalized}");
             }
+            if report.format == ReportFormat::TestInventory || report.inventory.is_some() {
+                validate_test_inventory(check, report)?;
+            }
             if report.format == ReportFormat::CargoClippy && !report.from_stdout {
                 bail!("cargo_clippy reports require from_stdout: true");
             }
@@ -378,3 +381,66 @@ pub(crate) fn validate_id(id: &str) -> Result<()> {
 #[cfg(test)]
 #[path = "validation_scenario_tests.rs"]
 mod scenario_tests;
+
+fn validate_test_inventory(check: &CommandCheck, report: &ReportSpec) -> Result<()> {
+    let Some(spec) = &report.inventory else {
+        bail!("test_inventory requires inventory settings");
+    };
+    if report.format != ReportFormat::TestInventory
+        || check.kind != CheckKind::Command
+        || check.expected_exit_code != 0
+        || report.mode != IncrementMode::Full
+        || report.baseline.is_some()
+        || report.minimum_coverage.is_some()
+        || report.target_coverage.is_some()
+        || !report.coverage_paths.is_empty()
+        || !report.expected_cases.is_empty()
+        || report.maximum_flaky_tests.is_some()
+        || check.test_effectiveness.is_some()
+    {
+        bail!(
+            "inventory requires a full test_inventory command report without other report contracts"
+        );
+    }
+    if spec.runner == InventoryRunner::GoogleTest && report.minimum_tests.is_some() {
+        bail!("GoogleTest listing cannot prove minimum_tests execution");
+    }
+    if !check.tools.iter().any(|tool| tool.id == spec.tool_id)
+        || spec.tool_version.trim().is_empty()
+        || spec.tool_version.trim() != spec.tool_version
+        || spec.tool_version.len() > 4096
+    {
+        bail!("Test inventory requires a declared tool_id and exact tool_version");
+    }
+    if !(1..=128).contains(&spec.paths.len()) {
+        bail!("Test inventory requires 1..128 source paths");
+    }
+    for path in &spec.paths {
+        if path.trim().is_empty()
+            || path.len() > 1024
+            || crate::paths::relative(Path::new(path))? != *path
+        {
+            bail!("Invalid test inventory path");
+        }
+        globset::Glob::new(path)?;
+    }
+    if !(1..=50_000).contains(&spec.minimum_instances.unwrap_or(1))
+        || spec.required_instances.len() > 4096
+    {
+        bail!(
+            "Test inventory allows 1..50000 minimum_instances and at most 4096 required_instances"
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for id in &spec.required_instances {
+        if id.trim().is_empty()
+            || id.len() > 4096
+            || id.contains(['\n', '\r', '\0'])
+            || !seen.insert(id)
+        {
+            bail!("Test inventory required_instances must be distinct bounded identities");
+        }
+    }
+    spec.names()?;
+    Ok(())
+}
