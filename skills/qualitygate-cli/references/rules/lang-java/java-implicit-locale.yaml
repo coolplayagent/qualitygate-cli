@@ -1,8 +1,8 @@
 id: java-implicit-locale
-version: 1
-description: Review zero-argument case conversion calls
+version: 2
+description: Review zero-argument toLowerCase and toUpperCase method calls
 spec: "Select an explicit locale for case conversion of protocol and machine-readable identifiers."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\b(?:toLowerCase|toUpperCase)\s*\(\s*\)'
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
   - {source_id: internal-java-coding, controls: [io]}

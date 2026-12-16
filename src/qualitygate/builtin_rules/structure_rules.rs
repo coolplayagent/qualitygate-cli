@@ -29,7 +29,12 @@ pub(crate) fn evaluate_with_provenance(
     if id == "import-boundary" {
         return imports(result, setting, snapshot, facts);
     }
-    let changes = collect(setting, snapshot, facts, result.deadline())?;
+    let discovery = if id == "comment-language" {
+        crate::adapters::entity_changes::Discovery::Local
+    } else {
+        crate::adapters::entity_changes::Discovery::Tests
+    };
+    let changes = collect(setting, snapshot, facts, result.deadline(), discovery)?;
     match id {
         "test-naming" | "test-naming-strict" => naming(result, setting, &changes),
         "parameterized-tests" => parameterized(result, setting, &changes),
@@ -44,6 +49,7 @@ fn collect(
     snapshot: &Snapshot,
     facts: &crate::rule_engine::evaluation_facts::BorrowedRuleFacts<'_>,
     deadline: std::time::Instant,
+    discovery: crate::adapters::entity_changes::Discovery,
 ) -> Result<Vec<Change>> {
     let git = facts.git_trailers;
     let marker: Option<crate::config::Marker> = setting
@@ -58,6 +64,7 @@ fn collect(
         &crate::builtin_rules::dispatch::string_parameter(setting, "paths")?,
         &crate::builtin_rules::dispatch::string_parameter(setting, "languages")?,
         false,
+        discovery,
         deadline,
         facts.syntax,
     )? {
@@ -250,6 +257,7 @@ fn imports(
         &paths,
         &languages,
         false,
+        crate::adapters::entity_changes::Discovery::Local,
         result.deadline(),
         facts.syntax,
     )?;
@@ -416,16 +424,7 @@ fn parameterized(
         let mut groups: BTreeMap<_, Vec<&Entity>> = BTreeMap::new();
         for test in &change.added {
             result.check_deadline()?;
-            if test.annotations.keys().any(|name| {
-                [
-                    "ParameterizedTest",
-                    "parametrize",
-                    "rstest",
-                    "parameterized",
-                    "test_case",
-                ]
-                .contains(&name.as_str())
-            }) {
+            if change.view.is_parameterized(test) {
                 continue;
             }
             groups

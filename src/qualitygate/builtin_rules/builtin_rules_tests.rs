@@ -43,6 +43,98 @@ fn setting(value: serde_json::Value) -> RuleSetting {
 }
 
 #[test]
+fn line_endings_only_default_to_lf_for_new_files_and_require_recorded_inputs() {
+    let path = "src/lib.rs";
+    let before = snapshot(path, "old\r\n", "new\n", &[1]);
+    let check = |input: &Snapshot| evaluate("line-ending", &RuleSetting::default(), input);
+    assert_eq!(check(&before).verdict, Some(Verdict::Fail));
+    for side in ["head", "base", "old_path", "deleted_but_present"] {
+        let mut partial = before.clone();
+        match side {
+            "head" => partial.files.clear(),
+            "base" => partial.base_files.clear(),
+            "old_path" => partial.changes.get_mut(path).unwrap().old_path = None,
+            _ => partial.changes.get_mut(path).unwrap().kind = "deleted".into(),
+        }
+        let blocked = check(&partial);
+        assert_eq!(blocked.execution.status, ExecutionStatus::Blocked, "{side}");
+        assert_eq!(blocked.verdict, None);
+        partial.path_filter = Some("other/".into());
+        assert_eq!(check(&partial).verdict, Some(Verdict::Pass));
+    }
+    let mut new = before.clone();
+    new.base_files.clear();
+    new.changes = crate::snapshot::compare_files(&new.base_files, &new.files);
+    assert_eq!(check(&new).verdict, Some(Verdict::Pass));
+    new.files.get_mut(path).unwrap().bytes = b"new\r\n".to_vec();
+    new.changes = crate::snapshot::compare_files(&new.base_files, &new.files);
+    assert_eq!(check(&new).verdict, Some(Verdict::Fail));
+    let mut deleted = before;
+    deleted.files.clear();
+    deleted.changes = crate::snapshot::compare_files(&deleted.base_files, &deleted.files);
+    assert_eq!(check(&deleted).matched_entities, 0);
+    assert_eq!(check(&deleted).verdict, Some(Verdict::Pass));
+}
+
+#[test]
+fn review_cache_shares_parse_only_and_rechecks_changed_tokens() {
+    let cache = crate::adapters::syntax::Cache::default();
+    let facts = crate::rule_engine::evaluation_facts::RuleFacts {
+        syntax: Some(&cache),
+        ..Default::default()
+    };
+    for (id, implementation, language, path, source, selected) in [
+        (
+            "ts-no-debugger",
+            "language-syntax",
+            "typescript",
+            "x.ts",
+            "debugger;\na == b;",
+            1,
+        ),
+        (
+            "ts-eqeqeq",
+            "language-syntax",
+            "typescript",
+            "x.ts",
+            "debugger;\na == b;",
+            2,
+        ),
+        (
+            "cpp-use-nullptr",
+            "native-syntax",
+            "cpp",
+            "x.cpp",
+            "int* x = NULL;\nint i = 0;",
+            1,
+        ),
+    ] {
+        let setting = RuleSetting {
+            parameters: [("languages".into(), serde_json::json!([language]))].into(),
+            ..Default::default()
+        };
+        for line in [1, 2, 1] {
+            let input = snapshot(path, "", source, &[line]);
+            let cached = crate::builtin_rules::dispatch::evaluate_with_context(
+                id,
+                implementation,
+                &setting,
+                &input,
+                &facts,
+            );
+            let fresh =
+                crate::builtin_rules::dispatch::evaluate_as(id, implementation, &setting, &input);
+            assert_eq!(cached.matched_entities, usize::from(line == selected));
+            assert!(cached.verdict.is_some());
+            assert_eq!(
+                serde_json::to_value(cached).unwrap(),
+                serde_json::to_value(fresh).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
 fn source_patterns_only_report_added_source_lines() {
     let source = "fn retained() { unsafe { retained(); } }\nfn added() { unsafe { added(); } }\n";
     let result = evaluate_as(
@@ -56,6 +148,50 @@ fn source_patterns_only_report_added_source_lines() {
     assert_eq!(result.diagnostics.len(), 1);
     assert_eq!(result.diagnostics[0].range.as_ref().unwrap().start_line, 2);
     assert_eq!(result.severity, Severity::Warning);
+}
+
+#[test]
+fn source_patterns_visit_only_mapped_lines_and_preserve_pattern_order() {
+    let settings = setting(serde_json::json!({
+        "prohibited_patterns":{"all":["TODO", "FIXME"],"rust":["TODO","^//","^$"]}
+    }));
+    let mut input = snapshot(
+        "src/lib.rs",
+        "// a\rb\r\nold\nkeep\n",
+        "// a\rb\r\n// TODO FIXME\r\nkeep\n\n// TODO",
+        &[],
+    );
+    input.changes = crate::snapshot::compare_files(&input.base_files, &input.files);
+    let result = evaluate_as("review", "source-pattern", &settings, &input);
+    assert_eq!(result.execution.status, ExecutionStatus::Completed);
+    assert_eq!(result.matched_entities, 3);
+    let diagnostics: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|d| {
+            (
+                d.range.as_ref().unwrap().start_line,
+                d.evidence["pattern"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [
+            (2, "TODO"),
+            (2, "FIXME"),
+            (2, "^//"),
+            (4, "^$"),
+            (5, "TODO"),
+            (5, "^//")
+        ]
+    );
+    for missing in [0, 6, usize::MAX] {
+        input.changes.get_mut("src/lib.rs").unwrap().added_lines = [missing].into();
+        let result = evaluate_as("review", "source-pattern", &settings, &input);
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+        assert_eq!(result.verdict, None);
+    }
 }
 
 #[test]

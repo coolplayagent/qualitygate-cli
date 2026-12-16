@@ -33,6 +33,16 @@ pub(crate) fn validate_with_scope(
         }
         return Ok(());
     }
+    if id == "file-syntax" {
+        let expected: &[&str] = match builtin_id {
+            "no-test-sleep" => &[],
+            "no-print" | "no-os-path" | "no-bare-except" => &["python"],
+            _ => bail!("Unsupported added-file syntax rule: {builtin_id}"),
+        };
+        if builtin_languages != expected {
+            bail!("{builtin_id} requires languages: {expected:?}");
+        }
+    }
     let specific = crate::rule_catalog::parameters::names(id)?;
     for (key, value) in &rule.parameters {
         if !specific.contains(&key.as_str()) {

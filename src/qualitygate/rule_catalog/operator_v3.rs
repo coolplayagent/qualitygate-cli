@@ -80,6 +80,10 @@ pub enum Expr {
         left: Box<Expr>,
         right: Box<Expr>,
     },
+    Difference {
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
     Compare {
         left: Box<Expr>,
         relation: Relation,
@@ -95,6 +99,16 @@ pub enum Expr {
     },
     Concat {
         args: Vec<Expr>,
+    },
+    ReplacePrefix {
+        value: Box<Expr>,
+        from: String,
+        to: String,
+    },
+    ReplaceSuffix {
+        value: Box<Expr>,
+        from: String,
+        to: String,
     },
     Replace {
         value: Box<Expr>,
@@ -343,11 +357,15 @@ impl Checker<'_> {
                 expect(self.kind(value, next, current)?, element)?;
                 Ok(Kind::Bool)
             }
-            Subset { left, right } => {
+            Subset { left, right } | Difference { left, right } => {
                 let element = self.kind(left, next, current)?.element()?;
                 element.scalar()?;
-                expect(self.kind(right, next, current)?.element()?, element)?;
-                Ok(Kind::Bool)
+                expect(self.kind(right, next, current)?.element()?, element.clone())?;
+                if matches!(expr, Difference { .. }) {
+                    Ok(Kind::Collection(Box::new(element)))
+                } else {
+                    Ok(Kind::Bool)
+                }
             }
             Compare {
                 left,
@@ -386,7 +404,9 @@ impl Checker<'_> {
                 }
                 Ok(Kind::Bool)
             }
-            Replace { value, from, to } => {
+            Replace { value, from, to }
+            | ReplacePrefix { value, from, to }
+            | ReplaceSuffix { value, from, to } => {
                 expect(self.kind(value, next, current)?, Kind::String)?;
                 literal(from)?;
                 literal(to)?;

@@ -1,10 +1,13 @@
-//! Structured review signals for Python, Go, Shell and TypeScript/JavaScript.
+//! Structured review signals for Java, Python, Go, Shell and TypeScript/JavaScript.
 use crate::adapters::diagnostic_budget::BuiltinResult;
-use crate::adapters::language_bindings::Go;
-use crate::adapters::language_bindings::TypeScript;
+use crate::adapters::language_bindings::{Go, Java, TypeScript};
 use crate::adapters::language_shell;
-use crate::adapters::syntax::review;
 use crate::adapters::syntax::review::View;
+use crate::adapters::syntax::{
+    java_types::JavaTypes,
+    python_calls::{self, Python, Target},
+    review,
+};
 use crate::report_evidence::report::diagnostic;
 use crate::{config::RuleSetting, domain::Range, snapshot::Snapshot};
 use anyhow::{Context, Result, ensure};
@@ -15,20 +18,35 @@ use std::{
 };
 use tree_sitter::Node;
 
-fn language(id: &str) -> Result<&'static str> {
+/// Each kind lists the outer node passed to the matcher. Binding and Shell
+/// rules consult neighboring declarations or commands and need the whole file.
+fn syntax_rule(id: &str) -> Result<(&'static str, &'static [&'static str])> {
     Ok(match id {
-        "py-none-comparison"
-        | "py-walrus-operator"
-        | "py-lambda-assignment"
-        | "py-sql-string-format" => "python",
-        "go-unsafe-package" | "go-os-exit" | "go-import-alias" => "go",
+        "java-empty-catch" => ("java", &["catch_clause"]),
+        "java-manual-gc" | "java-thread-yield" => ("java", Java::KINDS),
+        "java-implicit-locale" => ("java", &["method_invocation"]),
+        "java-finally-exit" | "java-thread-stop" => ("java", JavaTypes::KINDS),
+        "py-bare-except" => ("python", &["except_clause"]),
+        "py-none-comparison" => ("python", &["comparison_operator"]),
+        "py-walrus-operator" => ("python", &["named_expression"]),
+        "py-lambda-assignment" => ("python", &["assignment"]),
+        "py-sql-string-format" => ("python", &["call"]),
+        "py-mutable-default-argument" | "py-eval-exec" => ("python", python_calls::KINDS),
+        "py-assert-in-production" => ("python", &["assert_statement"]),
+        "go-unsafe-package" | "go-os-exit" => ("go", &[]),
+        "go-import-alias" | "go-dot-import" | "go-relative-import-path" => ("go", &["import_spec"]),
         "shell-eval"
         | "shell-alias"
         | "shell-chmod-read"
         | "shell-trap-uncapturable"
         | "shell-assignment-spaces"
-        | "shell-comparison-spaces" => "shell",
-        "ts-no-with" | "ts-no-var" | "ts-no-arguments" => "typescript",
+        | "shell-comparison-spaces" => ("shell", &[]),
+        "ts-no-with" => ("typescript", &["with_statement"]),
+        "ts-no-var" => ("typescript", &["variable_declaration", "for_in_statement"]),
+        "ts-no-arguments" => ("typescript", &[]),
+        "ts-no-alert" | "ts-no-eval" => ("typescript", TypeScript::CALL_KINDS),
+        "ts-eqeqeq" => ("typescript", &["binary_expression"]),
+        "ts-no-debugger" => ("typescript", &["debugger_statement"]),
         _ => anyhow::bail!("Unsupported language syntax rule: {id}"),
     })
 }
@@ -37,8 +55,9 @@ pub(crate) fn evaluate(
     result: &mut BuiltinResult,
     setting: &RuleSetting,
     snapshot: &Snapshot,
+    cache: Option<&crate::adapters::syntax::Cache>,
 ) -> Result<()> {
-    let expected = language(&result.id)?;
+    let (expected, kinds) = syntax_rule(&result.id)?;
     ensure!(
         setting.parameters.get("languages") == Some(&serde_json::json!([expected])),
         "{} requires languages: [{expected}]",
@@ -76,35 +95,107 @@ pub(crate) fn evaluate(
         let deadline = result
             .deadline()
             .min(Instant::now() + Duration::from_secs(2));
-        let (tree, work) = if result.id == "shell-comparison-spaces" {
-            review::parse_shell_comparisons(&file.bytes, path, deadline)?
-        } else {
-            (review::parse(&file.bytes, expected, path, deadline)?, 0)
+        let mut work = 0;
+        let parsed = crate::adapters::syntax::review_tree(
+            cache,
+            path,
+            expected,
+            &file.bytes,
+            deadline,
+            || {
+                if result.id == "shell-comparison-spaces" {
+                    let (tree, recovery_work) =
+                        review::parse_shell_comparisons(&file.bytes, path, deadline)?;
+                    work = recovery_work;
+                    Ok(tree)
+                } else {
+                    review::parse(&file.bytes, expected, path, deadline)
+                }
+            },
+        )?;
+        let build_view = || {
+            View::for_kinds(
+                &parsed.tree,
+                &file.bytes,
+                &change.added_lines,
+                deadline,
+                work,
+                kinds,
+            )
         };
-        let view = View::new_with_work(&tree, &file.bytes, &change.added_lines, deadline, work)?;
-        let go = matches!(result.id.as_str(), "go-os-exit" | "go-unsafe-package")
-            .then(|| Go::new(&view))
-            .transpose()?;
-        let typescript = (result.id == "ts-no-arguments")
-            .then(|| TypeScript::new(&view))
-            .transpose()?;
+        if result.id == "py-eval-exec" {
+            let mut view = None;
+            // Only added files share complete call lists with file-syntax
+            // rules. A modified file may need just a prefix of its module.
+            let added = change.kind == "added";
+            let calls = crate::adapters::syntax::cached_python_calls(
+                cache.filter(|_| added),
+                path,
+                &file.bytes,
+                deadline,
+                || {
+                    let input = if added {
+                        build_view()?
+                    } else {
+                        python_calls::edited_view(
+                            &parsed.tree,
+                            &file.bytes,
+                            &change.added_lines,
+                            deadline,
+                        )?
+                    };
+                    python_calls::resolve(view.insert(input))
+                },
+            )?;
+            for site in calls.iter().filter(|site| site.target == Target::Evaluate) {
+                ensure!(
+                    Instant::now() < deadline,
+                    "Python call review exceeded its deadline"
+                );
+                let changed = if let Some(end) = site.multiline_focus_end {
+                    let tokens = match &view {
+                        Some(tokens) => tokens,
+                        None => view.insert(build_view()?),
+                    };
+                    tokens.changed(site.bytes.start..end)
+                } else {
+                    change.added_lines.contains(&site.lines.start_line)
+                };
+                if changed {
+                    report_span(
+                        result,
+                        path,
+                        expected,
+                        "call",
+                        site.lines.clone(),
+                        site.bytes.clone(),
+                    )?;
+                }
+            }
+            continue;
+        }
+        let view = build_view()?;
+        let mut bindings = Bindings::new(&result.id, &view)?;
         for &node in &view.nodes {
             view.charge()?;
-            let Some(focus) = signal(&result.id, node, &view, go.as_ref(), typescript.as_ref())?
-            else {
+            let Some(focus) = signal(&result.id, node, &view, &mut bindings)? else {
                 continue;
             };
             if !view.changed(focus) {
                 continue;
             }
-            result.matched_entities += 1;
-            result.push(diagnostic(&result.id, Some(path), Some(Range {
+            let lines = Range {
                 start_line: node.start_position().row + 1,
                 end_line: node.end_position().row + usize::from(node.end_position().column != 0),
-            }), format!("Changed syntax matches review rule {}", result.id),
-            serde_json::json!({"language":expected,"node_kind":node.kind(),"analysis":"syntax","resolution":"file-local lexical bindings only"}),
-            "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
-            &format!("{path}:{}:{}:{}", node.start_byte(), node.end_byte(), node.kind())))?;
+            };
+            report_span(
+                result,
+                path,
+                expected,
+                node.kind(),
+                lines,
+                node.byte_range(),
+            )?;
         }
     }
     result
@@ -113,34 +204,153 @@ pub(crate) fn evaluate(
     Ok(())
 }
 
+fn report_span(
+    result: &mut BuiltinResult,
+    path: &str,
+    expected: &str,
+    kind: &str,
+    lines: Range,
+    bytes: Bytes<usize>,
+) -> Result<()> {
+    result.matched_entities += 1;
+    let evidence = serde_json::json!({
+        "language": expected,
+        "node_kind": kind,
+        "analysis": "syntax",
+        "resolution": "file-local lexical bindings only"
+    });
+    result.push(diagnostic(
+        &result.id,
+        Some(path),
+        Some(lines),
+        format!("Changed syntax matches review rule {}", result.id),
+        evidence,
+        "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
+        &format!("{path}:{}:{}:{kind}", bytes.start, bytes.end),
+    ))
+}
+
+#[derive(Default)]
+struct Bindings<'a> {
+    go: Option<Go>,
+    java: Option<Java>,
+    types: Option<JavaTypes<'a>>,
+    typescript: Option<TypeScript>,
+    python: Option<Python<'a>>,
+}
+
+impl<'a> Bindings<'a> {
+    fn new(id: &str, view: &View<'a>) -> Result<Self> {
+        let mut bindings = Self::default();
+        match id {
+            "go-os-exit" | "go-unsafe-package" => bindings.go = Some(Go::new(view)?),
+            "java-manual-gc" | "java-thread-yield" => bindings.java = Some(Java::new(view)?),
+            "java-finally-exit" | "java-thread-stop" => {
+                bindings.types = Some(JavaTypes::new(view)?)
+            }
+            "ts-no-arguments" => bindings.typescript = Some(TypeScript::new(view)?),
+            "ts-no-alert" | "ts-no-eval" => bindings.typescript = Some(TypeScript::browser(view)?),
+            _ => {}
+        }
+        Ok(bindings)
+    }
+
+    // Most defaults are literals. Only a changed constructor call requires
+    // indexing the names in the enclosing scopes, at most once per file.
+    fn python(&mut self, view: &View<'a>) -> Result<&Python<'a>> {
+        if self.python.is_none() {
+            self.python = Some(Python::with_function_targets(view, |function| {
+                factory_target(view, function)
+            })?);
+        }
+        self.python
+            .as_ref()
+            .context("Python binding evidence is absent")
+    }
+
+    fn java_types(&self) -> Result<&JavaTypes<'a>> {
+        self.types.as_ref().context("Java type evidence is absent")
+    }
+}
+
 fn signal<'a>(
     id: &str,
     node: Node<'a>,
     view: &View<'a>,
-    go: Option<&Go>,
-    typescript: Option<&TypeScript>,
+    bindings: &mut Bindings<'a>,
 ) -> Result<Option<Bytes<usize>>> {
     let found = match id {
-        "py-none-comparison" if node.kind() == "comparison_operator" => {
+        "java-manual-gc" | "java-thread-yield" | "java-implicit-locale" => {
+            return java_call(id, node, view, bindings.java.as_ref());
+        }
+        "java-empty-catch" => {
+            let body = node
+                .child_by_field_name("body")
+                .context("Missing catch block")?;
+            view.children(body)?.is_empty()
+        }
+        "java-finally-exit" => return finally_exit(node, view, bindings.java_types()?),
+        "java-thread-stop" => {
+            if node.kind() != "method_invocation"
+                || !node
+                    .child_by_field_name("name")
+                    .is_some_and(|name| view.text(name) == "stop")
+                || !no_arguments(node, view)?
+            {
+                return Ok(None);
+            }
+            bindings.java_types()?.thread_receiver(view, node)?
+        }
+        "py-bare-except" => {
+            return Ok(python_calls::bare_header(view, node)?
+                .map(|colon| node.start_byte()..colon.end_byte()));
+        }
+        "py-none-comparison" => {
             let operands = view.children(node)?;
             let mut cursor = node.walk();
-            let mut found = false;
             for (index, operator) in node
                 .children_by_field_name("operators", &mut cursor)
                 .enumerate()
             {
                 view.charge()?;
-                if matches!(operator.kind(), "==" | "!=") {
-                    for operand in operands.get(index..=index + 1).unwrap_or_default() {
-                        found |= view.unparen(*operand)?.kind() == "none";
-                    }
+                if !matches!(operator.kind(), "==" | "!=") {
+                    continue;
+                }
+                let Some([left, right]) = operands.get(index..=index + 1) else {
+                    anyhow::bail!("Missing comparison operands");
+                };
+                // A chain has multiple comparisons. Only the adjacent pair
+                // involving None can introduce the signal.
+                let pair = left.start_byte()..right.end_byte();
+                if view.changed(pair.clone())
+                    && (view.unparen(*left)?.kind() == "none"
+                        || view.unparen(*right)?.kind() == "none")
+                {
+                    return Ok(Some(pair));
                 }
             }
-            found
+            false
         }
-        "py-walrus-operator" => node.kind() == "named_expression",
+        "py-walrus-operator" | "py-assert-in-production" | "ts-no-debugger" => true,
+        "py-mutable-default-argument" => {
+            if !matches!(node.kind(), "default_parameter" | "typed_default_parameter") {
+                return Ok(None);
+            }
+            let value = node
+                .child_by_field_name("value")
+                .context("Missing parameter default")?;
+            let expr = view.unparen(value)?;
+            if mutable_literal(expr)
+                || (expr.kind() == "call"
+                    && view.changed(value.byte_range())
+                    && bindings.python(view)?.call(view, expr)? == Target::Mutable)
+            {
+                return Ok(Some(value.byte_range()));
+            }
+            false
+        }
         "py-sql-string-format" => sql_format(node, view)?,
-        "py-lambda-assignment" if node.kind() == "assignment" => {
+        "py-lambda-assignment" => {
             if let (Some(left), Some(right)) = (
                 node.child_by_field_name("left"),
                 node.child_by_field_name("right"),
@@ -150,16 +360,31 @@ fn signal<'a>(
                 false
             }
         }
-        "go-import-alias" => {
-            node.kind() == "import_spec"
-                && node
-                    .child_by_field_name("name")
-                    .is_some_and(|name| name.kind() == "package_identifier")
+        "go-import-alias" | "go-dot-import" => {
+            node.child_by_field_name("name").is_some_and(|name| {
+                if id == "go-import-alias" {
+                    name.kind() == "package_identifier"
+                } else {
+                    name.kind() == "dot"
+                }
+            })
         }
-        "go-unsafe-package" | "go-os-exit" => go
+        "go-relative-import-path" => {
+            let path = node
+                .child_by_field_name("path")
+                .context("Go import path is absent")?;
+            let value = crate::adapters::language_bindings::go_string(view.text(path))
+                .context("Go import string could not be decoded")?;
+            matches!(value.as_str(), "." | "..")
+                || value.starts_with("./")
+                || value.starts_with("../")
+        }
+        "go-unsafe-package" | "go-os-exit" => bindings
+            .go
+            .as_ref()
             .context("Go binding evidence is absent")?
             .matches(id, node),
-        "ts-no-with" if node.kind() == "with_statement" => {
+        "ts-no-with" => {
             let body = node
                 .child_by_field_name("body")
                 .context("With statement body is absent")?;
@@ -178,24 +403,208 @@ fn signal<'a>(
             }
             node.kind() == "variable_declaration"
         }
-        "ts-no-arguments" => typescript
+        "ts-no-alert" | "ts-no-eval" => {
+            let names: &[&str] = if id == "ts-no-eval" {
+                &["eval"]
+            } else {
+                &["alert", "confirm", "prompt"]
+            };
+            return bindings
+                .typescript
+                .as_ref()
+                .context("TypeScript binding evidence is absent")?
+                .global_call(node, view, names);
+        }
+        "ts-no-arguments" => bindings
+            .typescript
+            .as_ref()
             .context("TypeScript binding evidence is absent")?
             .implicit_arguments(node, view)?,
+        "ts-eqeqeq" => {
+            let operator = node
+                .child_by_field_name("operator")
+                .context("Missing binary operator")?;
+            return Ok(matches!(operator.kind(), "==" | "!=").then(|| operator.byte_range()));
+        }
         "shell-eval"
         | "shell-alias"
         | "shell-chmod-read"
         | "shell-trap-uncapturable"
         | "shell-assignment-spaces"
         | "shell-comparison-spaces" => language_shell::matches(id, node, view)?,
-        _ => false,
+        _ => anyhow::bail!("Unsupported language syntax rule: {id}"),
     };
     Ok(found.then(|| node.byte_range()))
 }
 
-fn sql_format(node: Node<'_>, view: &View<'_>) -> Result<bool> {
-    if node.kind() != "call" {
-        return Ok(false);
+fn java_call(
+    id: &str,
+    node: Node<'_>,
+    view: &View<'_>,
+    bindings: Option<&Java>,
+) -> Result<Option<Bytes<usize>>> {
+    if node.kind() != "method_invocation" {
+        return Ok(None);
     }
+    let Some(object) = node.child_by_field_name("object") else {
+        return Ok(None);
+    };
+    let method = node
+        .child_by_field_name("name")
+        .context("Missing Java method name")?;
+    let name = view.text(method);
+    let owner = match (id, name) {
+        ("java-implicit-locale", "toLowerCase" | "toUpperCase") => {
+            // The receiver may be an unrelated multiline expression. Only
+            // the method name and its empty argument list identify this signal.
+            return Ok(no_arguments(node, view)?.then(|| method.start_byte()..node.end_byte()));
+        }
+        ("java-manual-gc", "gc") => "System",
+        ("java-thread-yield", "yield") => "Thread",
+        _ => return Ok(None),
+    };
+    if !no_arguments(node, view)? {
+        return Ok(None);
+    }
+    let bindings = bindings.context("Java binding evidence is absent")?;
+    let object = view.unparen(object)?;
+    let resolved = if name == "gc" && object.kind() == "method_invocation" {
+        let Some(runtime) = object.child_by_field_name("object") else {
+            return Ok(None);
+        };
+        object
+            .child_by_field_name("name")
+            .is_some_and(|m| view.text(m) == "getRuntime")
+            && no_arguments(object, view)?
+            && bindings.standard_owner(view, runtime, "Runtime")?
+    } else {
+        bindings.standard_owner(view, object, owner)?
+    };
+    Ok(resolved.then(|| node.byte_range()))
+}
+
+fn no_arguments(node: Node<'_>, view: &View<'_>) -> Result<bool> {
+    let args = node
+        .child_by_field_name("arguments")
+        .context("Missing Java argument list")?;
+    Ok(view.children(args)?.is_empty())
+}
+
+/// Walk out to the nearest finally or the local target of a transfer.
+/// Intervening handlers can contain a throw inside this same finally.
+fn finally_exit<'a>(
+    node: Node<'a>,
+    view: &View<'a>,
+    types: &JavaTypes<'a>,
+) -> Result<Option<Bytes<usize>>> {
+    let kind = node.kind();
+    if !matches!(
+        kind,
+        "return_statement" | "throw_statement" | "break_statement" | "continue_statement"
+    ) {
+        // The keyword can make a retained exit relevant, but has no diagnostic itself.
+        return Ok(None);
+    }
+    let jump = matches!(kind, "break_statement" | "continue_statement");
+    let label = if jump {
+        view.children(node)?.first().map(|n| view.text(*n))
+    } else {
+        None
+    };
+    let mut scope = node.parent();
+    while let Some(parent) = scope {
+        view.charge()?;
+        match parent.kind() {
+            "finally_clause" => {
+                let keyword = parent
+                    .child(0)
+                    .filter(|n| n.kind() == "finally")
+                    .context("Missing finally keyword")?;
+                if kind == "throw_statement" && types.caught_inside(view, node, parent)? {
+                    return Ok(None);
+                }
+                return Ok(Some(if view.changed(keyword.byte_range()) {
+                    keyword.byte_range()
+                } else {
+                    node.byte_range()
+                }));
+            }
+            "lambda_expression"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "compact_constructor_declaration"
+            | "class_body"
+            | "interface_body"
+            | "enum_body" => break,
+            "for_statement" | "enhanced_for_statement" | "while_statement" | "do_statement"
+                if jump && label.is_none() =>
+            {
+                break;
+            }
+            "switch_expression" if kind == "break_statement" && label.is_none() => break,
+            "labeled_statement"
+                if label.is_some()
+                    && view.children(parent)?.first().map(|n| view.text(*n)) == label =>
+            {
+                break;
+            }
+            _ => {}
+        }
+        scope = parent.parent();
+    }
+    Ok(None)
+}
+
+/// A default may call a small file-local factory. Only a plain zero-argument
+/// function with a single literal return has a result we can identify here.
+/// Decorators, coroutines and generators can change what the caller receives.
+fn factory_target<'a>(view: &View<'a>, function: Node<'a>) -> Result<Target> {
+    if function
+        .parent()
+        .is_some_and(|p| p.kind() == "decorated_definition")
+        || function.child(0).is_none_or(|n| n.kind() != "def")
+    {
+        return Ok(Target::Other);
+    }
+    let params = function
+        .child_by_field_name("parameters")
+        .context("Missing Python factory parameters")?;
+    if !view.children(params)?.is_empty() {
+        return Ok(Target::Other);
+    }
+    let body = function
+        .child_by_field_name("body")
+        .context("Missing Python factory body")?;
+    let Some(expression) = view.single_return(body)? else {
+        return Ok(Target::Other);
+    };
+    if !mutable_literal(expression) {
+        return Ok(Target::Other);
+    }
+    let mut pending = vec![expression];
+    while let Some(node) = pending.pop() {
+        view.charge()?;
+        if node.kind() == "yield" {
+            return Ok(Target::Other);
+        }
+        pending.extend(view.children(node)?);
+    }
+    Ok(Target::MutableFactory)
+}
+
+fn mutable_literal(value: Node<'_>) -> bool {
+    matches!(
+        value.kind(),
+        "list"
+            | "dictionary"
+            | "set"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+    )
+}
+
+fn sql_format(node: Node<'_>, view: &View<'_>) -> Result<bool> {
     let Some(function) = node.child_by_field_name("function") else {
         return Ok(false);
     };
@@ -213,6 +622,10 @@ fn sql_format(node: Node<'_>, view: &View<'_>) -> Result<bool> {
     let Some(argument) = view.children(arguments)?.first().copied() else {
         return Ok(false);
     };
+    // Changing a later bound parameter does not change the query operation.
+    if !view.changed(function.start_byte()..argument.end_byte()) {
+        return Ok(false);
+    }
     let argument = view.unparen(argument)?;
     Ok(match argument.kind() {
         "binary_operator" => argument

@@ -13,12 +13,12 @@ pub mod agent_runtime {
 
 #[path = "../../src/qualitygate/check_planning"]
 pub mod check_planning {
-    #[path = "selection_contracts.rs"]
-    pub mod selection_contracts;
     #[path = "project.rs"]
     pub mod project;
     #[path = "runtime_contracts.rs"]
     pub mod runtime_contracts;
+    #[path = "selection_contracts.rs"]
+    pub mod selection_contracts;
 }
 
 #[path = "../../src/qualitygate/architecture_model"]
@@ -152,6 +152,8 @@ pub mod rule_engine {
     pub mod assertion_v4;
     #[path = "operators_v4_facts.rs"]
     pub mod operators_v4_facts;
+    #[path = "scalar_collections.rs"]
+    pub mod scalar_collections;
 }
 
 pub use rule_engine as rule_evaluation;

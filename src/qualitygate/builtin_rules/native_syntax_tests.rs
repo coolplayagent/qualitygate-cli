@@ -6,7 +6,11 @@ fn matches(id: &str, source: &str) -> usize {
     let mut pending = vec![tree.root_node()];
     let mut count = 0;
     while let Some(node) = pending.pop() {
-        count += usize::from(matches_rule(id, node, source.as_bytes(), deadline, &mut 0).unwrap());
+        if node.kind() == candidate_kind(id).unwrap() {
+            count += usize::from(
+                matches_candidate(id, node, source.as_bytes(), deadline, &mut 0).unwrap(),
+            );
+        }
         let mut cursor = node.walk();
         pending.extend(node.children(&mut cursor));
     }
@@ -146,6 +150,72 @@ fn numeric_macros_require_a_single_literal_expression() {
         matches("cpp-no-macro-constant", "#define FLAG\n#define F(x) 16\n"),
         0
     );
+}
+
+#[test]
+fn cached_native_positions_match_full_walks_after_literals_and_nested_calls() {
+    use crate::adapters::syntax::{Cache, review_tree};
+    let cache = Cache::default();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for (language, path, source) in [
+        (
+            "cpp",
+            "a.hpp",
+            r#"
+#define LIMIT 16
+using namespace std;
+const char *note = R"txt(ignore NULL)txt";
+void f() {
+    /* goto end; */ auto x = NULL;
+    auto n = std::atoi(convert("ignore\\n"));
+    auto p = std::unique_ptr<int>(new int(1));
+    auto q = reinterpret_cast<int*>(p.get());
+}"#,
+        ),
+        (
+            "c",
+            "a.c",
+            r#"
+char ch = 'x';
+void f(void) {
+    // ignore atoi("2");
+    if (atoi("1")) goto out;
+    system(name());
+    out: return;
+}"#,
+        ),
+    ] {
+        let source = source.as_bytes();
+        let first = review_tree(Some(&cache), path, language, source, deadline, || {
+            parse(source, language, deadline)
+        })
+        .unwrap();
+        let reused = review_tree(Some(&cache), path, language, source, deadline, || {
+            panic!("same immutable tree must be reusable")
+        })
+        .unwrap();
+        let positions = reused.native_positions().unwrap();
+        assert!(std::ptr::eq(positions, first.native_positions().unwrap()));
+        let mut pending = vec![first.tree.root_node()];
+        let mut indexed = reused.tree.walk();
+        for &(kind, index) in positions {
+            let expected = pending.pop().unwrap();
+            indexed.goto_descendant(index);
+            assert_eq!(indexed.descendant_index(), index);
+            assert_eq!(kind, expected.kind());
+            assert_eq!(indexed.node().kind(), expected.kind());
+            assert_eq!(indexed.node().byte_range(), expected.byte_range());
+            if !matches!(
+                expected.kind(),
+                "comment" | "string_literal" | "raw_string_literal" | "char_literal"
+            ) {
+                for child in (0..expected.child_count()).rev() {
+                    pending.push(expected.child(child as u32).unwrap());
+                }
+            }
+        }
+        assert!(pending.is_empty());
+    }
 }
 
 #[test]

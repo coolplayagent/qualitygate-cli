@@ -208,3 +208,56 @@ fn named_junit_selectors_are_bounded_distinct_and_opt_in() {
             .contains("ordinary full JUnit")
     );
 }
+
+#[test]
+fn test_inventory_pins_a_runner_and_rejects_ambiguous_or_unbounded_settings() {
+    let validate_report = |report| -> Result<()> {
+        validate(&serde_json::from_value(json!({
+            "schema_version":1,"checks":[{"id":"orders","argv":["orders"],
+            "tools":[{"id":"runner","argv":["runner","--version"]}],"reports":[report]}]
+        }))?)
+    };
+    let spec = json!({"runner":"google_test","tool_id":"runner","tool_version":"1.17.0",
+        "paths":["tests/**/*.cc"],"minimum_instances":2,"name_pattern":"^[A-Z]",
+        "required_instances":["Orders.Refund"]});
+    let report = json!({"path":"list.json","format":"test_inventory","inventory":spec});
+    validate_report(report.clone()).unwrap();
+    assert!(validate_report(json!({"path":"list.json","format":"test_inventory"})).is_err());
+    for (key, value) in [
+        ("format", json!("junit")),
+        ("mode", json!("changed_lines")),
+        ("minimum_tests", json!(1)),
+        ("baseline", json!("base.json")),
+        ("inventory", json!(null)),
+        ("coverage_paths", json!(["*.cc"])),
+        ("minimum_coverage", json!(75)),
+        ("maximum_flaky_tests", json!(0)),
+        ("expected_cases", json!([{"name":"a","classname":"b"}])),
+    ] {
+        let mut invalid = report.clone();
+        invalid[key] = value;
+        assert!(validate_report(invalid).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("runner", json!("unrecognized")),
+        ("tool_id", json!("unmeasured")),
+        ("tool_version", json!(" 1.17.0")),
+        ("minimum_instances", json!(0)),
+        ("minimum_instances", json!(50_001)),
+        ("paths", json!([])),
+        ("paths", json!([""])),
+        ("paths", json!(["["])),
+        ("paths", json!(["../test.cc"])),
+        ("paths", json!(vec!["a"; 129])),
+        ("required_instances", json!(["a", "a"])),
+        ("required_instances", json!(["bad\nid"])),
+        ("name_pattern", json!("[")),
+        ("name_pattern", json!("")),
+        ("name_pattern", json!("a".repeat(4097))),
+        ("unexpected", json!(true)),
+    ] {
+        let mut invalid = report.clone();
+        invalid["inventory"][key] = value;
+        assert!(validate_report(invalid).is_err(), "{key}");
+    }
+}

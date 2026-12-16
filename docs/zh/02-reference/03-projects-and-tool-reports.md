@@ -55,6 +55,60 @@ file、classname、name 和 failure type 元数据；
 配对测试有效性证据继续保留额外的用例身份与源码要求。
 失败消息为空时，反馈优先使用断言正文，其次使用可用的类名与用例名。只有失败标记仍算失败。
 
+### 运行器清单
+
+可选能力 `reports.test-inventory.v1` 将选定快照的声明与本次命令新生成的报告逐项关联。
+命令成功退出码须为零，报告使用完整模式。固定已声明工具探针去除首尾空白后的完整输出。
+应保护生成报告的命令，确认探针测量的是构建实际使用的运行器。下面的 Node.js 示例将事件逐行输出为 JSON。
+
+```yaml
+schema_version: 1
+requires:
+  capabilities: [reports.test-inventory.v1]
+checks:
+  - id: node-orders
+    argv:
+      - node
+      - --test
+      - "--test-reporter=data:text/javascript,export default async function*(events){for await (const event of events)yield JSON.stringify(event)+'%5Cn'}"
+      - orders.test.cjs
+    tools:
+      - id: node
+        argv: [node, --version]
+    reports:
+      - path: orders.events
+        from_stdout: true
+        format: test_inventory
+        minimum_tests: 5
+        inventory:
+          runner: node_test
+          tool_id: node
+          tool_version: v22.22.1
+          paths: [orders.test.cjs]
+          minimum_instances: 5
+```
+
+| `inventory.runner` | 输入与身份 | 统计口径 |
+| --- | --- | --- |
+| `node_test` | 使用上例的原生事件流。根据 `node:test` 静态导入、require 或回调上下文找到注册点。ID 为 `文件:行:列#序号 标题`，UTF-16 列从 1 开始，嵌套序号用点分隔。 | 核对成对的开始和结束事件、计划、各文件统计与最终汇总。无转义的字面量标题须与源码一致。套件失败须由本套件的失败子项证明。skip 和 todo 归入跳过。 |
+| `junit_jupiter` | Console Launcher 的传统 `TEST-junit-jupiter.xml`，每例含唯一 ID 和显示名。核对类、嵌套类型、方法签名、调用类型与序号。沿用引擎完整 ID。 | 支持普通测试、重复或参数化调用、工厂子项与动态容器。简化参数名有歧义、不支持的签名和重试会判未完成。 |
+| `google_test` | `--gtest_list_tests --gtest_output=json:listed.json`。用文件、行、套件、方法和参数后缀关联 `TEST`、`GTEST_TEST`、`TEST_F`、`TEST_P`、`TYPED_TEST`、`TYPED_TEST_P`。完整 ID 如 `Sizes/Checks.Renders/2`。 | 同一类型化套件必须报告同一参数类型。清单只证明实例发现，执行结果另取报告，列举清单拒绝 `minimum_tests`。 |
+
+- `paths` 从快照选择该运行器的全部测试源码，1 到 128 个仓库相对路径通配式都必须命中。
+  运行器路径按命令工作目录解析，或使用执行工作区内的绝对路径。拒绝越界和无法关联的实例。
+  Java 组合注解定义必须在快照中，可以位于测试路径外。转译位置必须能精确对应快照源码。
+- 每个支持的注册点均应出现。需要检测循环内某个实例缺失时，可用 `required_instances` 指定最多
+  4,096 个互异的完整 ID，单项最多 4,096 字节。顺序变化可能改变 ID。跳过的实例也算出现。
+  要求指定 JUnit 用例实际执行时，另用[指定用例](#指定用例与重试)。单看计数无法证明所有可能取值均已覆盖。
+- `minimum_instances` 默认 1，包含跳过项。执行报告还检查 `minimum_tests`，默认 1。
+  可选 `name_pattern` 分别匹配 Node 标题、Jupiter 显示名或 GoogleTest 完整 ID，沿用既有诊断范围。
+  测试失败、计数低于门槛或名称不符产生违规。证据缺失、相互矛盾或工具版本不符时不能完整通过。
+- `metadata["orders.events:inventory"]` 记录版本、快照与报告摘要、计数、缺项及每组最多 16 个样例。
+  首份报告的 `report-0-inventory.json` 保存完整标准化实例。单独保留的原始报告可能含日志或 Java 系统属性，应限制访问。
+- 每份原始报告最多 2 MiB，源码 32 MiB，索引键 8 MiB，注册点和实例各 50,000 个，标准化 JSON 16 MiB，
+  核对时间 30 秒。Node 最多 200,000 个事件、64 层。无法据此验证不支持的框架形式、语法覆盖范围外被省略的注册，
+  或证明报告生成程序真实可信。
+
 ### 指定用例与重试
 
 仓库命令或任务可在普通 full 模式的 JUnit 报告中指定必跑用例。照抄 XML 解码后的两个属性，

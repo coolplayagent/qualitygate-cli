@@ -4,6 +4,7 @@ pub(crate) mod artifact_hygiene;
 pub(crate) mod builtin_conventions;
 pub(crate) mod dependency_graph;
 pub mod dispatch;
+pub(crate) mod file_syntax;
 pub(crate) mod graph_cycles;
 pub(crate) mod language_allow_list;
 pub(crate) mod language_syntax;

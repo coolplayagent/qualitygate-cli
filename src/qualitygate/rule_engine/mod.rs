@@ -8,3 +8,4 @@ pub mod operators_v2;
 pub mod operators_v3;
 pub mod operators_v4;
 pub mod operators_v4_facts;
+pub(crate) mod scalar_collections;

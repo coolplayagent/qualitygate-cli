@@ -1,4 +1,4 @@
-//! File-local bindings for Go package references and JavaScript's implicit arguments.
+//! File-local bindings for Go package names, Java receivers and JavaScript values.
 use crate::source_analysis::syntax::review::View;
 use anyhow::{Result, ensure};
 use std::{
@@ -199,73 +199,7 @@ impl Go {
         let mut relevant: BTreeSet<_> = imports.named.keys().map(String::as_str).collect();
         relevant.extend(["Exit", "Goexit"]);
         relevant.extend(UNSAFE_NAMES.iter().copied());
-        let mut bindings = Bindings::default();
-        for &node in &view.nodes {
-            view.charge()?;
-            let (names, scope, from) = match node.kind() {
-                "parameter_declaration" | "variadic_parameter_declaration" => {
-                    let scope = view
-                        .ancestor(node, GO_FUNCTIONS)?
-                        .and_then(|owner| owner.child_by_field_name("body"));
-                    (
-                        named_fields(view, node, "name")?,
-                        scope,
-                        scope.map_or(0, |scope| scope.start_byte()),
-                    )
-                }
-                "var_spec" | "const_spec" | "type_spec" | "type_alias" => (
-                    named_fields(view, node, "name")?,
-                    view.ancestor(node, GO_SCOPES)?,
-                    node.end_byte(),
-                ),
-                "type_switch_statement" => {
-                    if let Some(alias) = node.child_by_field_name("alias") {
-                        let names = view.children(alias)?;
-                        for case in view.children(node)? {
-                            if !matches!(case.kind(), "type_case" | "default_case") {
-                                continue;
-                            }
-                            let body = view
-                                .children(case)?
-                                .into_iter()
-                                .find(|child| child.kind() == "statement_list");
-                            if let Some(body) = body {
-                                for &name in &names {
-                                    if relevant.contains(view.text(name)) {
-                                        bindings.add(view, name, case, body.start_byte());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    continue;
-                }
-                "short_var_declaration" | "range_clause" | "receive_statement" => {
-                    let mut cursor = node.walk();
-                    let mut declares = false;
-                    for child in node.children(&mut cursor) {
-                        view.charge()?;
-                        declares |= child.kind() == ":=";
-                    }
-                    if !declares {
-                        continue;
-                    }
-                    let names = match node.child_by_field_name("left") {
-                        Some(left) => view.children(left)?,
-                        None => Vec::new(),
-                    };
-                    (names, view.ancestor(node, GO_SCOPES)?, node.end_byte())
-                }
-                _ => continue,
-            };
-            if let Some(scope) = scope {
-                for name in names {
-                    if relevant.contains(view.text(name)) {
-                        bindings.add(view, name, scope, from);
-                    }
-                }
-            }
-        }
+        let bindings = go_bindings(view, &relevant)?;
         let mut exits = BTreeSet::new();
         let mut unsafe_uses = imports.unsafe_nodes.clone();
         for &node in &view.nodes {
@@ -306,6 +240,158 @@ impl Go {
     }
 }
 
+fn go_bindings(view: &View<'_>, relevant: &BTreeSet<&str>) -> Result<Bindings> {
+    let mut bindings = Bindings::default();
+    for &node in &view.nodes {
+        view.charge()?;
+        let (names, scope, from) = match node.kind() {
+            "function_declaration" => (
+                named_fields(view, node, "name")?,
+                view.ancestor(node, &["source_file"])?,
+                0,
+            ),
+            "parameter_declaration" | "variadic_parameter_declaration" => {
+                let scope = view
+                    .ancestor(node, GO_FUNCTIONS)?
+                    .and_then(|owner| owner.child_by_field_name("body"));
+                (
+                    named_fields(view, node, "name")?,
+                    scope,
+                    scope.map_or(0, |scope| scope.start_byte()),
+                )
+            }
+            "var_spec" | "const_spec" | "type_spec" | "type_alias" => (
+                named_fields(view, node, "name")?,
+                view.ancestor(node, GO_SCOPES)?,
+                node.end_byte(),
+            ),
+            "type_switch_statement" => {
+                if let Some(alias) = node.child_by_field_name("alias") {
+                    let names = view.children(alias)?;
+                    for case in view.children(node)? {
+                        if !matches!(case.kind(), "type_case" | "default_case") {
+                            continue;
+                        }
+                        let body = view
+                            .children(case)?
+                            .into_iter()
+                            .find(|child| child.kind() == "statement_list");
+                        if let Some(body) = body {
+                            for &name in &names {
+                                if relevant.contains(view.text(name)) {
+                                    bindings.add(view, name, case, body.start_byte());
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            "short_var_declaration" | "range_clause" | "receive_statement" => {
+                let mut cursor = node.walk();
+                let mut declares = false;
+                for child in node.children(&mut cursor) {
+                    view.charge()?;
+                    declares |= child.kind() == ":=";
+                }
+                if !declares {
+                    continue;
+                }
+                let names = match node.child_by_field_name("left") {
+                    Some(left) => view.children(left)?,
+                    None => Vec::new(),
+                };
+                (names, view.ancestor(node, GO_SCOPES)?, node.end_byte())
+            }
+            _ => continue,
+        };
+        if let Some(scope) = scope {
+            for name in names {
+                if relevant.contains(view.text(name)) {
+                    bindings.add(view, name, scope, from);
+                }
+            }
+        }
+    }
+
+    Ok(bindings)
+}
+
+/// Resolve only the standard time package, its aliases and dot imports.
+/// A local binding takes precedence over conventional names in snippets.
+pub(crate) fn go_sleeps<'a>(view: &View<'a>) -> Result<BTreeSet<usize>> {
+    let mut packages = BTreeSet::from(["time"]);
+    let mut aliases = BTreeSet::new();
+    let mut other_time = false;
+    for &node in &view.nodes {
+        view.charge()?;
+        if node.kind() != "import_spec" {
+            continue;
+        }
+        let path = node
+            .child_by_field_name("path")
+            .and_then(|p| go_string(view.text(p)))
+            .ok_or_else(|| anyhow::anyhow!("Go import string could not be decoded"))?;
+        let name = node.child_by_field_name("name").map(|n| view.text(n));
+        if path == "time" {
+            packages.remove("time");
+            if let Some(alias) = name {
+                if !matches!(alias, "_" | ".") {
+                    aliases.insert(alias);
+                }
+            } else {
+                aliases.insert("time");
+            }
+        } else if name.or_else(|| path.rsplit('/').next()) == Some("time") {
+            other_time = true;
+        }
+    }
+    packages.extend(aliases);
+    if other_time {
+        packages.remove("time");
+    }
+    let mut relevant = packages.clone();
+    relevant.extend(["sleep", "Sleep", "usleep", "nanosleep"]);
+    let bindings = go_bindings(view, &relevant)?;
+    let mut calls = BTreeSet::new();
+    for &node in &view.nodes {
+        view.charge()?;
+        if node.kind() != "call_expression" {
+            continue;
+        }
+        let Some(function) = node.child_by_field_name("function") else {
+            continue;
+        };
+        let function = view.unparen(function)?;
+        let receiver = match function.kind() {
+            "identifier"
+                if relevant.contains(view.text(function))
+                    && !packages.contains(view.text(function)) =>
+            {
+                function
+            }
+            "selector_expression"
+                if function
+                    .child_by_field_name("field")
+                    .is_some_and(|n| view.text(n) == "Sleep") =>
+            {
+                let Some(receiver) = function.child_by_field_name("operand") else {
+                    continue;
+                };
+                if !packages.contains(view.text(receiver)) {
+                    continue;
+                }
+                receiver
+            }
+            _ => continue,
+        };
+        if !bindings.shadows(view, view.text(receiver), node.start_byte(), None)? {
+            calls.insert(node.id());
+        }
+    }
+    Ok(calls)
+}
+
 fn named_fields<'a>(view: &View<'a>, node: Node<'a>, field: &str) -> Result<Vec<Node<'a>>> {
     let mut cursor = node.walk();
     let mut result = Vec::new();
@@ -318,7 +404,7 @@ fn named_fields<'a>(view: &View<'a>, node: Node<'a>, field: &str) -> Result<Vec<
     Ok(result)
 }
 
-fn go_string(value: &str) -> Option<String> {
+pub(crate) fn go_string(value: &str) -> Option<String> {
     if let Some(raw) = value
         .strip_prefix('`')
         .and_then(|value| value.strip_suffix('`'))
@@ -363,6 +449,218 @@ fn go_string(value: &str) -> Option<String> {
     Some(result)
 }
 
+/// Resolve explicit JDK owners. The scope index excludes file-local
+/// declarations with the same spelling, including value names used as receivers.
+#[derive(Default)]
+pub(crate) struct Java {
+    bindings: Bindings,
+    unit_imports: BTreeSet<String>,
+}
+
+impl Java {
+    pub const KINDS: &'static [&'static str] = &[
+        "method_invocation",
+        "method_declaration",
+        "import_declaration",
+        "variable_declarator",
+        "catch_formal_parameter",
+        "formal_parameter",
+        "enhanced_for_statement",
+        "resource",
+        "lambda_expression",
+        "class_declaration",
+        "record_declaration",
+        "enum_declaration",
+        "annotation_type_declaration",
+        "interface_declaration",
+    ];
+
+    pub fn new(view: &View<'_>) -> Result<Self> {
+        let mut index = Self::default();
+        for &node in &view.nodes {
+            view.charge()?;
+            if node.kind() == "lambda_expression" {
+                if let Some(params) = node.child_by_field_name("parameters") {
+                    match params.kind() {
+                        "identifier" => index.add(view, params, node, false),
+                        "inferred_parameters" => {
+                            for name in view.children(params)? {
+                                index.add(view, name, node, false);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if node.kind() == "import_declaration" {
+                let parts = view.children(node)?;
+                // An import on demand alone does not establish a local name.
+                if let [path] = parts.as_slice()
+                    && let Some(name) = path.child_by_field_name("name")
+                    && let Some(root) = node.parent()
+                {
+                    let owner = view.text(name);
+                    if Self::time_constant(owner)
+                        && node
+                            .children(&mut node.walk())
+                            .any(|n| n.kind() == "static")
+                        && path
+                            .child_by_field_name("scope")
+                            .and_then(|p| Self::qualified_owner(view, p, "TimeUnit"))
+                            .is_some()
+                    {
+                        index.unit_imports.insert(owner.to_owned());
+                    } else if Self::qualified_owner(view, *path, owner).is_none() {
+                        index.add(view, name, root, false);
+                    }
+                }
+                continue;
+            }
+            if matches!(node.kind(), "method_invocation" | "method_declaration") {
+                continue;
+            }
+            let Some(name) = node.child_by_field_name("name") else {
+                continue;
+            };
+            if !Self::relevant(view.text(name)) {
+                continue;
+            }
+            if let Some((scope, local)) = java_declaration_scope(view, node)? {
+                index.add(view, name, scope, local);
+            }
+        }
+        Ok(index)
+    }
+
+    fn relevant(name: &str) -> bool {
+        matches!(name, "Thread" | "System" | "Runtime" | "TimeUnit" | "java")
+            || Self::time_constant(name)
+    }
+
+    fn add(&mut self, view: &View<'_>, name: Node<'_>, scope: Node<'_>, local: bool) {
+        if Self::relevant(view.text(name)) {
+            let start = if local {
+                name.start_byte()
+            } else {
+                scope.start_byte()
+            };
+            self.bindings.add(view, name, scope, start);
+        }
+    }
+
+    fn time_constant(name: &str) -> bool {
+        matches!(
+            name,
+            "NANOSECONDS"
+                | "MICROSECONDS"
+                | "MILLISECONDS"
+                | "SECONDS"
+                | "MINUTES"
+                | "HOURS"
+                | "DAYS"
+        )
+    }
+
+    pub fn time_unit(&self, view: &View<'_>, node: Node<'_>) -> Result<bool> {
+        if node.kind() == "identifier" && self.unit_imports.contains(view.text(node)) {
+            return self.standard_owner(view, node, view.text(node));
+        }
+        if node.kind() == "field_access"
+            && node
+                .child_by_field_name("field")
+                .is_some_and(|n| Self::time_constant(view.text(n)))
+            && let Some(owner) = node.child_by_field_name("object")
+        {
+            return self.standard_owner(view, owner, "TimeUnit");
+        }
+        Ok(false)
+    }
+
+    fn qualified_owner<'a>(view: &View<'_>, node: Node<'a>, owner: &str) -> Option<Node<'a>> {
+        let (object, field) = match node.kind() {
+            "scoped_identifier" => ("scope", "name"),
+            "field_access" => ("object", "field"),
+            _ => return None,
+        };
+        let path: &[&str] = if owner == "TimeUnit" {
+            &["concurrent", "util"]
+        } else {
+            &["lang"]
+        };
+        let mut current = node;
+        for expected in std::iter::once(owner).chain(path.iter().copied()) {
+            if view.text(current.child_by_field_name(field)?) != expected {
+                return None;
+            }
+            current = current.child_by_field_name(object)?;
+        }
+        (current.kind() == "identifier" && view.text(current) == "java").then_some(current)
+    }
+
+    pub fn standard_owner(&self, view: &View<'_>, node: Node<'_>, owner: &str) -> Result<bool> {
+        let root = if node.kind() == "identifier" && view.text(node) == owner {
+            node
+        } else if let Some(root) = Self::qualified_owner(view, node, owner) {
+            root
+        } else {
+            return Ok(false);
+        };
+        Ok(!self
+            .bindings
+            .shadows(view, view.text(root), root.start_byte(), None)?)
+    }
+}
+
+/// Java names and their declared receiver types must use the same scope.
+pub(crate) fn java_declaration_scope<'a>(
+    view: &View<'a>,
+    node: Node<'a>,
+) -> Result<Option<(Node<'a>, bool)>> {
+    let scope = match node.kind() {
+        "enhanced_for_statement" => node.child_by_field_name("body"),
+        "catch_formal_parameter" => view.ancestor(node, &["catch_clause"])?,
+        "formal_parameter" => view.ancestor(node, JAVA_EXECUTABLES)?,
+        "resource" => view
+            .ancestor(node, &["try_with_resources_statement"])?
+            .and_then(|statement| statement.child_by_field_name("body")),
+        "variable_declarator"
+            if node
+                .parent()
+                .is_some_and(|p| p.kind() == "spread_parameter") =>
+        {
+            view.ancestor(node, JAVA_EXECUTABLES)?
+        }
+        _ => view.ancestor(
+            node,
+            &[
+                "block",
+                "for_statement",
+                "constructor_body",
+                "class_body",
+                "enum_body",
+                "interface_body",
+                "annotation_type_body",
+                "switch_block",
+                "program",
+            ],
+        )?,
+    };
+    Ok(scope.map(|scope| {
+        let local = matches!(
+            scope.kind(),
+            "block" | "for_statement" | "constructor_body" | "switch_block"
+        );
+        (scope, local)
+    }))
+}
+const JAVA_EXECUTABLES: &[&str] = &[
+    "method_declaration",
+    "constructor_declaration",
+    "lambda_expression",
+    "record_declaration",
+];
+
 const TS_FUNCTIONS: &[&str] = &[
     "function_declaration",
     "function_expression",
@@ -394,78 +692,206 @@ const TS_SCOPES: &[&str] = &[
     "catch_clause",
     "program",
 ];
+/// Test registrations and implicit arguments use the same declaration shapes
+/// and lexical scopes. Resolve only the declarations needed by each analysis.
+pub(crate) fn ts_binding_pattern(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "for_in_statement" if node.child_by_field_name("kind").is_some() => {
+            node.child_by_field_name("left")
+        }
+        "required_parameter" | "optional_parameter" => node
+            .child_by_field_name("pattern")
+            .or_else(|| node.child_by_field_name("name")),
+        "arrow_function" | "catch_clause" => node.child_by_field_name("parameter"),
+        "variable_declarator"
+        | "function_declaration"
+        | "generator_function_declaration"
+        | "class_declaration"
+        | "abstract_class_declaration"
+        | "class"
+        | "enum_declaration"
+        | "function_expression"
+        | "generator_function" => node.child_by_field_name("name"),
+        "import_specifier" => node
+            .child_by_field_name("alias")
+            .or_else(|| node.child_by_field_name("name")),
+        _ => None,
+    }
+}
+
+pub(crate) fn ts_binding_scope<'a>(view: &View<'a>, node: Node<'a>) -> Result<Option<Node<'a>>> {
+    let is_var = match node.kind() {
+        "for_in_statement" => node
+            .child_by_field_name("kind")
+            .is_some_and(|kind| kind.kind() == "var"),
+        "variable_declarator" => node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "variable_declaration"),
+        _ => false,
+    };
+    if is_var {
+        return match view.ancestor(node, TS_FUNCTIONS)? {
+            Some(function) => Ok(Some(function)),
+            None => view.ancestor(node, &["program"]),
+        };
+    }
+    match node.kind() {
+        "required_parameter" | "optional_parameter" => Ok(view
+            .ancestor(node, TS_PARAMETERS)?
+            .filter(|owner| owner.child_by_field_name("body").is_some())),
+        "arrow_function"
+        | "catch_clause"
+        | "for_in_statement"
+        | "class"
+        | "function_expression"
+        | "generator_function" => Ok(Some(node)),
+        "import_specifier" => view.ancestor(node, &["program"]),
+        _ => view.ancestor(node, TS_SCOPES),
+    }
+}
+
 pub(crate) struct TypeScript {
     bindings: Bindings,
 }
 impl TypeScript {
+    /// All value bindings used by ts_binding_pattern plus the actual calls.
+    pub const CALL_KINDS: &'static [&'static str] = &[
+        "call_expression",
+        "import_clause",
+        "import_require_clause",
+        "namespace_import",
+        "import_specifier",
+        "for_in_statement",
+        "required_parameter",
+        "optional_parameter",
+        "arrow_function",
+        "catch_clause",
+        "variable_declarator",
+        "function_declaration",
+        "generator_function_declaration",
+        "class_declaration",
+        "abstract_class_declaration",
+        "class",
+        "enum_declaration",
+        "function_expression",
+        "generator_function",
+    ];
+
     pub fn new(view: &View<'_>) -> Result<Self> {
         let mut bindings = Bindings::default();
         for &node in &view.nodes {
             view.charge()?;
-            if matches!(node.kind(), "function_expression" | "generator_function")
-                && let Some(name) = node.child_by_field_name("name")
-            {
-                bindings.declarations.insert(name.id());
-            }
-            let (pattern, scope) = match node.kind() {
-                "for_in_statement" if node.child_by_field_name("kind").is_some() => {
-                    let is_var = node
-                        .child_by_field_name("kind")
-                        .is_some_and(|kind| kind.kind() == "var");
-                    let scope = if is_var {
-                        view.ancestor(node, TS_FUNCTIONS)?
-                            .or(view.ancestor(node, &["program"])?)
-                    } else {
-                        Some(node)
-                    };
-                    (node.child_by_field_name("left"), scope)
-                }
-                "required_parameter" | "optional_parameter" => (
-                    node.child_by_field_name("pattern")
-                        .or_else(|| node.child_by_field_name("name")),
-                    view.ancestor(node, TS_PARAMETERS)?
-                        .filter(|owner| owner.child_by_field_name("body").is_some()),
-                ),
-                "arrow_function" => (node.child_by_field_name("parameter"), Some(node)),
-                "variable_declarator" => {
-                    let is_var = node
-                        .parent()
-                        .is_some_and(|parent| parent.kind() == "variable_declaration");
-                    let scope = if is_var {
-                        view.ancestor(node, TS_FUNCTIONS)?
-                            .or(view.ancestor(node, &["program"])?)
-                    } else {
-                        view.ancestor(node, TS_SCOPES)?
-                    };
-                    (node.child_by_field_name("name"), scope)
-                }
-                "catch_clause" => (node.child_by_field_name("parameter"), Some(node)),
-                "function_declaration"
-                | "generator_function_declaration"
-                | "class_declaration"
-                | "enum_declaration" => (
-                    node.child_by_field_name("name"),
-                    view.ancestor(node, TS_SCOPES)?,
-                ),
-                "import_specifier" => (
-                    node.child_by_field_name("alias")
-                        .or_else(|| node.child_by_field_name("name")),
-                    view.ancestor(node, &["program"])?,
-                ),
-                _ => continue,
+            let Some(pattern) = ts_binding_pattern(node) else {
+                continue;
             };
-            if let Some(pattern) = pattern {
-                for name in ts_pattern(view, pattern)? {
-                    if view.text(name) == "arguments" {
-                        bindings.declarations.insert(name.id());
-                        if let Some(scope) = scope {
-                            bindings.add(view, name, scope, scope.start_byte());
-                        }
+            if matches!(node.kind(), "function_expression" | "generator_function") {
+                bindings.declarations.insert(pattern.id());
+                continue;
+            }
+            let scope = ts_binding_scope(view, node)?;
+            for name in ts_pattern(view, pattern)? {
+                if view.text(name) == "arguments" {
+                    bindings.declarations.insert(name.id());
+                    if let Some(scope) = scope {
+                        bindings.add(view, name, scope, scope.start_byte());
                     }
                 }
             }
         }
         Ok(Self { bindings })
+    }
+
+    /// Browser globals require a value reference. A type-only import does not
+    /// shadow the runtime global, but default and namespace imports do.
+    pub fn browser(view: &View<'_>) -> Result<Self> {
+        let mut bindings = Bindings::default();
+        for &node in &view.nodes {
+            view.charge()?;
+            let import = matches!(
+                node.kind(),
+                "import_clause" | "import_require_clause" | "namespace_import" | "import_specifier"
+            );
+            let pattern = if import && node.kind() != "import_specifier" {
+                view.children(node)?
+                    .into_iter()
+                    .find(|name| name.kind() == "identifier")
+            } else {
+                ts_binding_pattern(node)
+            };
+            let Some(pattern) = pattern else { continue };
+            for name in ts_pattern(view, pattern)? {
+                if !matches!(
+                    view.text(name),
+                    "alert" | "confirm" | "prompt" | "eval" | "window" | "globalThis"
+                ) {
+                    continue;
+                }
+                if import {
+                    let specifier_type = node.kind() == "import_specifier"
+                        && node.child(0).is_some_and(|child| child.kind() == "type");
+                    if specifier_type
+                        || view
+                            .ancestor(node, &["import_statement"])?
+                            .is_some_and(|import| {
+                                import
+                                    .children(&mut import.walk())
+                                    .any(|n| n.kind() == "type")
+                            })
+                    {
+                        continue;
+                    }
+                }
+                if let Some(scope) = ts_binding_scope(view, node)? {
+                    bindings.add(view, name, scope, scope.start_byte());
+                }
+            }
+        }
+        Ok(Self { bindings })
+    }
+
+    pub fn global_call(
+        &self,
+        node: Node<'_>,
+        view: &View<'_>,
+        names: &[&str],
+    ) -> Result<Option<Range<usize>>> {
+        if node.kind() != "call_expression" {
+            return Ok(None);
+        }
+        let Some((function, args)) = node
+            .child_by_field_name("function")
+            .zip(node.child_by_field_name("arguments"))
+        else {
+            return Ok(None);
+        };
+        if args.kind() != "arguments" {
+            return Ok(None);
+        }
+        let callee = view.unparen(function)?;
+        let (root, name) = if callee.kind() == "identifier" {
+            (callee, view.text(callee))
+        } else if let Some((object, property)) =
+            crate::source_analysis::syntax::ts_member(callee, view.bytes)
+        {
+            let object = view.unparen(object)?;
+            if object.kind() != "identifier"
+                || !matches!(view.text(object), "window" | "globalThis")
+            {
+                return Ok(None);
+            }
+            (object, property)
+        } else {
+            return Ok(None);
+        };
+        if !names.contains(&name)
+            || self
+                .bindings
+                .shadows(view, view.text(root), root.start_byte(), None)?
+        {
+            return Ok(None);
+        }
+        // Edits to later arguments do not introduce a call.
+        Ok(Some(function.start_byte()..args.start_byte() + 1))
     }
 
     pub fn implicit_arguments(&self, node: Node<'_>, view: &View<'_>) -> Result<bool> {
@@ -491,13 +917,16 @@ impl TypeScript {
     }
 }
 
-fn ts_pattern<'a>(view: &View<'a>, pattern: Node<'a>) -> Result<Vec<Node<'a>>> {
+pub(crate) fn ts_pattern<'a>(view: &View<'a>, pattern: Node<'a>) -> Result<Vec<Node<'a>>> {
     let mut pending = vec![pattern];
     let mut names = Vec::new();
     while let Some(node) = pending.pop() {
         view.charge()?;
         match node.kind() {
-            "identifier" | "shorthand_property_identifier_pattern" => names.push(node),
+            // A class name is a type_identifier, but also shadows a value at runtime.
+            "identifier" | "type_identifier" | "shorthand_property_identifier_pattern" => {
+                names.push(node)
+            }
             "pair_pattern" => {
                 if let Some(value) = node.child_by_field_name("value") {
                     pending.push(value);

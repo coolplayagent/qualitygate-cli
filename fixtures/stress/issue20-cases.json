@@ -182,7 +182,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/Main.java": "catch (Exception e) { report(e); }\n"
+        "src/Main.java": "class Main {\n    String note = \"catch (Exception e) {}\";\n    void run() { try {} catch (RuntimeException e) { /* recover */ return; } }\n}\n"
       }
     }
   },
@@ -193,7 +193,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/Main.java": "catch (Exception e) {}\n"
+        "src/Main.java": "class Main {\n    void run() {\n        try {} catch (RuntimeException | Error problem) {\n            // silence\n        }\n    }\n}\n"
       }
     }
   },
@@ -204,7 +204,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/Main.java": "finally { cleanup(); }\n"
+        "src/Main.java": "class Main {\n    void run(int n) {\n        try {} finally {\n            inner: while (n-- > 0) { if (n == 2) break inner; else continue; }\n        }\n    }\n}\n"
       }
     }
   },
@@ -215,7 +215,7 @@
     "input": {
       "kind": "rule",
       "files": {
-        "src/Main.java": "finally { return result; }\n"
+        "src/Main.java": "class Main {\n    void run(int n) {\n        outer: while (n-- > 0) {\n            try {} finally {\n                for (int i = 0; i < n; i++) { if (i == 1) break outer; }\n            }\n        }\n    }\n}\n"
       }
     }
   },

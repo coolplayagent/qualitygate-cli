@@ -69,6 +69,7 @@ still needs a build that advertises it.
 | Compare analyzer findings against a fresh baseline | `reports.ratchet.v1` |
 | Keep project diagnostics on unchanged paths | `reports.project-diagnostics.v1` |
 | Match exact JUnit cases | `reports.junit.expected-cases.v1` |
+| Check [source-to-instance inventories](test-inventory.md) | `reports.test-inventory.v1` |
 | Require a specific test to expose an old assertion failure | `reports.junit.required-counterexamples.v1` |
 | Check status and counts across Cargo test summaries | `reports.cargo-test.outcomes.v1` |
 | Recognize Cargo's test alias, Node tests, qualified Gradle tasks and direct Maven test goals | `reports.test-command-selection.v1` |
@@ -88,6 +89,8 @@ still needs a build that advertises it.
 | Re-import a complete Qualitygate SARIF result with gate and count checks | `reports.sarif-reimport.v1` |
 | Verify declared constraint coverage | `constraints.coverage.v1` |
 | Use V2, V3 or V4 rule operators | `rules.operators.v2`, `rules.operators.v3`, `rules.operators.v4` respectively |
+| Transform one literal prefix or suffix in V3 or V4 | `rules.operators.anchored-replace.v1` |
+| Compute a V3 or V4 difference or inspect missing-item evidence | `rules.operators.difference.v1` |
 | Consume tool facts | `tool-facts.v1` |
 | Use native crapper or dryer evidence | `tool-facts.crapper.v1` or `tool-facts.dryer.v1` respectively |
 
@@ -105,6 +108,7 @@ still needs a build that advertises it.
 | Named collections and lexical lambdas | v1.0.0 | `b8cb5c8`; require `rules.operators.v3` and export `schema operator-rule-v3`; v1/v2 remain supported. |
 | Named JUnit targets, delivery eligibility and independent findings | v1.8.0 | Check for `reports.junit.expected-cases.v1`, `decision.delivery-eligibility.v1` and `rules.independent-findings.v1` respectively. |
 | Retry outcomes, required counterexamples and offline feedback verification | v1.9.0 | Check for `reports.junit.execution-outcomes.v1`, `reports.junit.required-counterexamples.v1` and `feedback.verify.v1` respectively. |
+| Test inventories, anchored replacements and set difference | v1.10.0 | Check for `reports.test-inventory.v1`, `rules.operators.anchored-replace.v1` and `rules.operators.difference.v1` respectively. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

@@ -122,6 +122,7 @@ pub(crate) fn annotation_dependency(
         &paths(setting)?,
         &["java".into()],
         false,
+        entity_changes::Discovery::Tests,
         result.deadline(),
         syntax,
     )?;
@@ -206,9 +207,19 @@ pub(crate) fn file_pattern(
     result: &mut crate::adapters::diagnostic_budget::BuiltinResult,
     setting: &RuleSetting,
     snapshot: &Snapshot,
+    structured: bool,
+    cache: Option<&crate::adapters::syntax::Cache>,
 ) -> Result<()> {
-    let pattern = parameter(setting, "pattern")?;
-    let regex = Regex::new(pattern)?;
+    // An explicit regex (including the old default) always means text.
+    let use_syntax = structured && !setting.parameters.contains_key("pattern");
+    let regex = if !use_syntax {
+        Some(Regex::new(parameter(setting, "pattern")?)?)
+    } else if result.id == "no-test-sleep" {
+        // Its path scope is language-neutral. Retain evidence in other formats.
+        Some(Regex::new(r"(?i)\b(?:sleep|usleep|nanosleep)\s*\(")?)
+    } else {
+        None
+    };
     let languages = file_languages(setting)?;
     let mut filter = GlobSetBuilder::new();
     for path in paths(setting)? {
@@ -229,13 +240,21 @@ pub(crate) fn file_pattern(
                 .files
                 .get(path)
                 .with_context(|| format!("Added file is absent from snapshot: {path}"))?;
-            Ok((path, file))
+            let lang = use_syntax
+                .then(|| crate::domain::language::for_text_source(path, &file.bytes))
+                .flatten();
+            Ok((path, file, lang))
         })
         .collect::<Result<Vec<_>>>()?;
     let (message, fix) = file_pattern_guidance(&result.id);
-    let batches = parallel::map(&selected, result.deadline(), |(path, file)| {
+    let batches = parallel::map(&selected, result.deadline(), |(path, file, lang)| {
         let source = std::str::from_utf8(&file.bytes)
             .with_context(|| format!("Added source is not UTF-8: {path}"))?;
+        if let Some(language) = lang {
+            return super::file_syntax::inspect(result, path, source, language, fix, cache);
+        }
+        let regex = regex.as_ref().context("No syntax adapter for added file")?;
+        let pattern = regex.as_str();
         let mut diagnostics = Vec::new();
         for (index, line) in source.lines().enumerate() {
             if index % 256 == 0 {
@@ -263,6 +282,20 @@ pub(crate) fn file_pattern(
         Ok(diagnostics)
     })?;
     result.matched_entities = selected.len();
+    if structured {
+        let parsed = selected
+            .iter()
+            .filter(|(_, _, lang)| lang.is_some())
+            .count();
+        result.metadata.insert(
+            "analysis".into(),
+            serde_json::json!({
+                "mode": if use_syntax {"file-syntax"} else {"explicit-pattern"},
+                "syntax_files":parsed,
+                "text_files":selected.len()-parsed
+            }),
+        );
+    }
     result.diagnostics.extend(batches.into_iter().flatten());
     result
         .metadata

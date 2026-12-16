@@ -105,6 +105,7 @@ struct ReportDelta {
     gap: Option<String>,
     tests: Option<reports::Tests>,
     output_error: Option<anyhow::Error>,
+    inventory: Option<Vec<u8>>,
 }
 
 pub(crate) async fn collect_with_evidence(
@@ -219,19 +220,38 @@ async fn collect_current(
                         gap: None,
                         tests: None,
                         output_error: None,
+                        inventory: None,
                     },
                     budget,
                 ));
             }
-            let (data, cases) =
-                reports::parse_with_expected_cases(spec.format, &bytes, &spec.expected_cases)?;
             let mut gap = None;
-            if !spec.expected_cases.is_empty() {
-                let (evidence, unresolved) = cases.evidence(&spec.path);
+            let mut inventory = None;
+            let data = if let Some(settings) = &spec.inventory {
+                let report = reports::test_inventory::collect(
+                    &bytes,
+                    settings,
+                    &snapshot,
+                    &workspace,
+                    next.execution.cwd.as_deref().unwrap_or("."),
+                    &next.id,
+                )?;
+                gap = report.gap;
                 next.metadata
-                    .insert(format!("{}:expected_cases", spec.path), evidence);
-                gap = unresolved;
-            }
+                    .insert(format!("{}:inventory", spec.path), report.metadata);
+                inventory = Some(report.artifact);
+                report.data
+            } else {
+                let (data, cases) =
+                    reports::parse_with_expected_cases(spec.format, &bytes, &spec.expected_cases)?;
+                if !spec.expected_cases.is_empty() {
+                    let (evidence, unresolved) = cases.evidence(&spec.path);
+                    next.metadata
+                        .insert(format!("{}:expected_cases", spec.path), evidence);
+                    gap = unresolved;
+                }
+                data
+            };
             let found = data.has_findings();
             let observed = data.tests.clone();
             let coverage = if coverage_ambiguous {
@@ -268,6 +288,7 @@ async fn collect_current(
                     coverage,
                     gap,
                     tests: observed,
+                    inventory,
                     output_error,
                 },
                 budget,
@@ -281,8 +302,18 @@ async fn collect_current(
             coverage,
             gap,
             tests,
+            inventory,
             output_error,
         } = delta;
+        if let Some(bytes) = inventory {
+            persist(
+                artifacts,
+                &format!("report-{index}-inventory.json"),
+                &bytes,
+                result,
+            )
+            .await?;
+        }
         if let Some(error) = output_error {
             // Preserve the bounded prefix and the raw artifact. Never commit
             // counters or a verdict for the unfinished report.

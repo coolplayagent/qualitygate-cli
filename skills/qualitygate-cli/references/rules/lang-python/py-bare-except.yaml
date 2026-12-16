@@ -1,8 +1,8 @@
 id: py-bare-except
-version: 1
-description: Review bare except clauses on changed Python lines
+version: 2
+description: Review changed Python exception headers without an exception type
 spec: "Catch the specific exceptions the operation can recover from."
-implementation: source-pattern
+implementation: language-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [python]
-    prohibited_patterns:
-      python: ['^\s*except\s*:']
 standard_refs:
   - {source_id: python-pep8, controls: [exception-handling]}
 lifecycle_inputs: [py-bare-except-review]

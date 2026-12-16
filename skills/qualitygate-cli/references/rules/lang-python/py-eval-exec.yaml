@@ -1,8 +1,8 @@
 id: py-eval-exec
-version: 1
+version: 2
 description: Review direct eval and exec calls on changed Python lines
 spec: "Parse input as data using a parser for the expected format."
-implementation: source-pattern
+implementation: language-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [python]
-    prohibited_patterns:
-      python: ['\b(?:eval|exec)\s*\(']
 standard_refs:
   - {source_id: ruff-rules, controls: [python-lint-patterns]}
 lifecycle_inputs: [py-eval-exec-review]

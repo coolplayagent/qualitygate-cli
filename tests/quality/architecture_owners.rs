@@ -45,6 +45,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("graph_cycles", "adapters"),
             ("artifact_hygiene", "adapters"),
             ("builtin_conventions", "adapters"),
+            ("file_syntax", "adapters"),
             ("dispatch", "adapters"),
             ("language_allow_list", "adapters"),
             ("language_syntax", "adapters"),
@@ -301,6 +302,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("operators_v3", "adapters"),
             ("operators_v4", "adapters"),
             ("operators_v4_facts", "domain"),
+            ("scalar_collections", "domain"),
         ],
     ),
     (

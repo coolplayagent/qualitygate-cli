@@ -196,3 +196,42 @@ fn typescript_patterns_find_changed_js_and_ts_lines_then_repair() {
         1
     );
 }
+
+#[test]
+fn typescript_eval_uses_lexical_values_and_static_global_members() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-typescript]\nrules: {ts-no-eval: {}}\n",
+    )
+    .unwrap();
+    let path = root.join("example.ts");
+    let source = r#"const docs="eval(code)";
+// eval(code)
+function call(eval: F) { eval(text); }
+checker.eval(text);
+(globalThis['eval'])(text);
+window /* browser */ .eval /* call */ (text);
+(eval)(text);
+"#;
+    fs::write(&path, source).unwrap();
+    let result = check(root, 1);
+    let row = rule(&result, "ts-no-eval");
+    let lines = row["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["range"]["start_line"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(lines, [5, 6, 7]);
+    assert_eq!(row["metadata"]["analysis"], "language-syntax");
+    fs::write(
+        &path,
+        "import {eval, window} from './lib'; eval(text); window.eval(text);",
+    )
+    .unwrap();
+    check(root, 0);
+    fs::write(&path, "eval(").unwrap();
+    assert!(rule(&check(root, 2), "ts-no-eval")["verdict"].is_null());
+}

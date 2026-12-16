@@ -1,8 +1,8 @@
 id: no-test-sleep
-version: 1
-description: Reject sleep call patterns in added test files
+version: 2
+description: Review sleep calls in added test files, including static aliases
 spec: "Synchronize tests on observable conditions with bounded waits."
-implementation: file-pattern
+implementation: file-syntax
 language: []
 requires_capabilities: [files]
 defaults:
@@ -10,7 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: []
-    pattern: '(?i)\b(?:sleep|usleep|nanosleep)\s*\('
     paths: ['**/test/**', '**/tests/**', '**/*_test.*', '**/*_test_*.*', '**/*Test.*']
 standard_refs:
   - {source_id: google-code-review, controls: [test-design, evidence-over-preference]}

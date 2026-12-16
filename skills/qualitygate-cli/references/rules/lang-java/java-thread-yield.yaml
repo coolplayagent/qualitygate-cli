@@ -1,8 +1,8 @@
 id: java-thread-yield
-version: 1
-description: Review direct Thread.yield scheduling calls
+version: 2
+description: Review direct zero-argument Thread.yield calls
 spec: "Use synchronization primitives for coordination between threads."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\bThread\.yield\s*\('
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
   - {source_id: internal-java-coding, controls: [concurrency]}

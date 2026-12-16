@@ -1,8 +1,8 @@
 id: java-empty-catch
-version: 1
-description: Review empty same-line catch blocks
+version: 2
+description: Review changed Java catch clauses with no executable statements
 spec: "Handle or propagate caught exceptions with enough context for the caller."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\bcatch\s*\([^)]*\)\s*\{\s*\}'
 standard_refs:
   - {source_id: huawei-codearts, controls: [coding-style]}
   - {source_id: internal-java-coding, controls: [errors]}

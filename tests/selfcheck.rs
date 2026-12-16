@@ -13,6 +13,42 @@ fn full_corpus_runs_real_evaluators_and_keeps_negative_cases_green_only_on_golde
     assert!(result["errors"].as_array().unwrap().is_empty());
     let cases = result["fixtures"].as_array().unwrap();
     assert_eq!(cases.len(), 1143, "Shipped fixture inventory changed");
+    for rule in [
+        "no-test-sleep",
+        "no-print",
+        "no-os-path",
+        "no-bare-except",
+        "go-dot-import",
+        "go-relative-import-path",
+        "java-empty-catch",
+        "java-finally-exit",
+        "java-implicit-locale",
+        "java-manual-gc",
+        "java-thread-stop",
+        "java-thread-yield",
+        "py-assert-in-production",
+        "py-bare-except",
+        "py-eval-exec",
+        "py-mutable-default-argument",
+        "ts-eqeqeq",
+        "ts-no-alert",
+        "ts-no-eval",
+        "ts-no-debugger",
+    ] {
+        for suite in ["minimal", "typical", "stress"] {
+            for verdict in ["pass", "fail"] {
+                assert!(
+                    cases.iter().any(|case| case["rule"] == rule
+                        && case["suite"] == suite
+                        && case["observed"]["rule_version"] == 2
+                        && case["observed"]["execution"]["status"] == "completed"
+                        && case["observed"]["verdict"] == verdict
+                        && case["decision"] == "pass"),
+                    "{rule} {suite} {verdict}"
+                );
+            }
+        }
+    }
     let graph: Vec<_> = cases
         .iter()
         .filter(|case| case["rule"] == "dependency-graph")

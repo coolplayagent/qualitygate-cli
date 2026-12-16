@@ -375,9 +375,55 @@ fn explicit_expected_cases<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct InventorySpec {
+    pub runner: InventoryRunner,
+    pub tool_id: String,
+    pub tool_version: String,
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_instances: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_instances: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+}
+
+impl InventorySpec {
+    pub fn names(&self) -> anyhow::Result<Option<regex::Regex>> {
+        self.name_pattern
+            .as_deref()
+            .map(|pattern| {
+                anyhow::ensure!(
+                    !pattern.trim().is_empty() && pattern.len() <= 4096,
+                    "Test inventory name_pattern must contain 1..4096 bytes"
+                );
+                Ok(regex::RegexBuilder::new(pattern)
+                    .size_limit(1 << 20)
+                    .build()?)
+            })
+            .transpose()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InventoryRunner {
+    GoogleTest,
+    NodeTest,
+    JunitJupiter,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReportSpec {
     pub path: String,
     pub format: ReportFormat,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "explicit_inventory"
+    )]
+    pub inventory: Option<InventorySpec>,
     #[serde(default)]
     pub from_stdout: bool,
     #[serde(default)]
@@ -408,6 +454,12 @@ pub struct ReportSpec {
     pub require_branch_coverage: bool,
 }
 
+fn explicit_inventory<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<InventorySpec>, D::Error> {
+    InventorySpec::deserialize(deserializer).map(Some)
+}
+
 fn explicit_flaky_limit<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<usize>, D::Error> {
@@ -424,6 +476,7 @@ pub enum ReportFormat {
     RuffJson,
     PyrightJson,
     Junit,
+    TestInventory,
     Checkstyle,
     Spotbugs,
     Pmd,

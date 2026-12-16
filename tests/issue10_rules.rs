@@ -217,3 +217,97 @@ fn test_sleep_uses_default_and_configured_test_paths_across_languages() {
     fs::write(root.join("tests/test_clock.py"), "clock.advance(1)\n").unwrap();
     assert_eq!(check(root, 0)["gate"]["decision"], "pass");
 }
+
+#[test]
+fn sleep_recognizes_executable_calls_in_eight_languages_without_matching_examples() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrules: {no-test-sleep: {}}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("tests")).unwrap();
+    for (name, source, hit) in [
+        (
+            "test_clock.py",
+            "\"\"\"sleep(1)\"\"\"\nfrom time import sleep as delay\ndelay(1)\ndef f(delay): delay(1)\n",
+            3,
+        ),
+        (
+            "clock_test.go",
+            "package clock\nimport tm \"time\"\n// time.Sleep(1)\nfunc TestIt(){tm.Sleep(1)}\nfunc skip(tm fake){tm.Sleep(1)}\n",
+            4,
+        ),
+        (
+            "ClockTest.java",
+            "class ClockTest {\n String docs=\"Thread.sleep(1)\";\n void run() throws Exception { java.lang.Thread /* wait */ .sleep(1); }\n void fake(Clock Thread){Thread.sleep(1);}\n}\n",
+            3,
+        ),
+        (
+            "clock.rs",
+            "use std::thread::sleep as wait;\n// sleep(1)\nfn run(){ wait(d); }\nfn skip(wait: F){ wait(d); }\n",
+            3,
+        ),
+        (
+            "clock.ts",
+            "import {setTimeout as pause} from 'node:timers/promises';\nconst docs='sleep(1)';\nawait pause(1);\nfunction skip(pause: F){pause(1);}\n",
+            3,
+        ),
+        (
+            "clock.c",
+            "#include <unistd.h>\n// usleep(3)\nvoid run(void){usleep(1);}\n",
+            3,
+        ),
+        (
+            "clock.cpp",
+            "#include <thread>\nconst char *docs = \"sleep(1)\";\nvoid run(){std::this_thread::sleep_for(duration);}\n",
+            3,
+        ),
+        (
+            "clock.sh",
+            "#!/bin/sh\nprintf '%s' 'sleep(1)'\n/bin/sleep 1\n",
+            3,
+        ),
+        ("note.txt", "sleep(1)\n", 1),
+    ] {
+        fs::write(root.join("tests").join(name), source).unwrap();
+        let failed = check(root, 1);
+        let before = verdict(&failed, "no-test-sleep");
+        let findings = before["diagnostics"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{name}: {findings:?}");
+        assert_eq!(findings[0]["range"]["start_line"], hit, "{name}");
+        assert_eq!(before["matched_entities"], 1);
+        if name.ends_with(".txt") {
+            assert_eq!(findings[0]["evidence"]["assertion"], "forbid_pattern");
+        } else {
+            assert_eq!(findings[0]["evidence"]["analysis"], "syntax");
+        }
+        fs::remove_file(root.join("tests").join(name)).unwrap();
+    }
+    fs::write(
+        root.join("tests/clock.go"),
+        "package clock\nfunc bad(){time.Sleep(\n",
+    )
+    .unwrap();
+    let blocked = check(root, 2);
+    assert_eq!(
+        verdict(&blocked, "no-test-sleep")["execution"]["status"],
+        "blocked"
+    );
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrules: {no-test-sleep: {parameters: {pattern: 'CUSTOM'}}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tests/clock.go"),
+        "// CUSTOM\nfunc bad(){time.Sleep(\n",
+    )
+    .unwrap();
+    let custom = check(root, 1);
+    assert_eq!(
+        verdict(&custom, "no-test-sleep")["diagnostics"][0]["evidence"]["pattern"],
+        "CUSTOM"
+    );
+}

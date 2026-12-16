@@ -42,8 +42,8 @@ execution evidence is incomplete validation, never a clean result.
 | `no-hardcoded-secrets` | Java | error | literal credential patterns in added files |
 | `no-printf-log` | C, C++ | error | `printf` or `fprintf` call patterns in added native files |
 | `no-unsafe-string` | C, C++ | error | `strcpy`, `sprintf`, `strcat`, or `gets` call patterns in added native files |
-| `no-test-sleep` | all languages | error | `sleep`, `usleep`, or `nanosleep` call patterns in added test paths |
-| `no-bare-except` | Python | error | bare exception handler patterns in added files |
+| `no-test-sleep` | all languages | error | sleep calls in newly added test files, including supported aliases |
+| `no-bare-except` | Python | error | untyped exception handlers in added files |
 | `no-os-path` | Python | error | selected `os.path` calls in added files |
 | `no-print` | Python | warning | `print` calls in added files |
 | `no-emoji` | all languages | error | configured emoji Unicode ranges in added UTF-8 files |
@@ -84,12 +84,18 @@ The three Issue 10 rules are also opt-in. `no-printf-log` and
 `no-unsafe-string` inspect added C/C++ files with a fixed `languages: [c, cpp]`
 scope, including `.h` headers. `no-test-sleep` uses an empty language scope
 and defaults to common test directory and filename globs; configure `paths`
-for a repository's test layout. All three scan UTF-8 file lines with bounded
-regular expressions. Matches in comments and strings can be false positives;
-they do not establish a parsed call or prove that a replacement API is safe.
-Files outside the selected paths, modified files, and nonmatching languages
-are not inspected. Unreadable selected bytes or exhausted analysis budgets
-make the check incomplete.
+for a repository's test layout. The two native rules scan UTF-8 file lines
+with bounded regular expressions. They can match comments and declarations.
+The v2 sleep rule uses syntax for Python, Java, Go, JavaScript/TypeScript,
+Rust, C, C++ and Shell. Java checks `Thread.sleep` and `TimeUnit` constants
+including explicit static imports. Local values can shadow their names.
+For JavaScript and TypeScript this includes imports
+and literal CommonJS bindings for `setTimeout` from `node:timers/promises`
+or `timers/promises` and `sleep` or `sleepSync` from `bun`. A locally
+declared `require` cannot establish one of those imports.
+Other text formats retain the original line pattern.
+Only added files within scope count. Unreadable selected bytes, incomplete
+syntax or exhausted analysis budgets make the check incomplete.
 
 The six Issue 11 rules are opt-in: the four added-file rules above, the
 `python-test-naming` syntax rule, and core `commit-message-format`.
@@ -98,10 +104,17 @@ Conventional Commits. `python-test-naming` sees `test`-prefixed Python
 functions, including names like `test1`, then applies
 the stricter default `test_` lower snake case pattern. Configure `paths` to
 select pytest test files; syntax parsing alone cannot prove file collection.
-`no-print` defaults
-to warning; its finding does not block an otherwise complete gate.
-The file rules scan UTF-8 text line by line and can match comments or
-strings. `no-emoji` covers only the configured ranges in files, not commit
+`no-print` defaults to warning. A finding leaves an otherwise complete
+gate eligible. In v2, it shares local Python binding resolution with
+`no-os-path` and `no-test-sleep`. The rules follow explicit imports and
+simple aliases. `no-bare-except` requires an untyped handler node.
+These four v2 file checks count added files and locate individual occurrences.
+Supplying `pattern` explicitly selects UTF-8 line matching, including in
+strings and comments. Frozen v1 assets always use their text patterns.
+`metadata.analysis` separates syntax and text file counts. No syntax failure
+can trigger an implicit switch to text.
+
+`no-emoji` covers only the configured ranges in files, not commit
 messages or every emoji sequence. PEP 8 allows narrow bare exception
 handlers, and PEP 428 does not require every project to replace `os.path`.
 
@@ -109,7 +122,7 @@ handlers, and PEP 428 does not require every project to replace `os.path`.
 
 Select `rulesets: [lang-typescript]` and the desired rule IDs. All fifteen
 rules are opt-in and fixed to `languages: [typescript]`, which includes
-`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`. The original twelve inspect changed UTF-8
+`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`. Eight inspect changed UTF-8
 lines with bounded `source-pattern` matching and accept `paths` and
 `prohibited_patterns.typescript` overrides. A pattern can match a comment or
 string and cannot establish data flow, receiver type or production reachability.
@@ -120,8 +133,8 @@ for semantic lint results.
 | Rule | Default | Review signal |
 | --- | --- | --- |
 | `ts-no-eval` | error | direct eval call |
-| `ts-no-debugger` | error | standalone debugger statement |
-| `ts-no-alert` | warning | browser dialog call |
+| `ts-no-debugger` | error | debugger statement, including inline statements |
+| `ts-no-alert` | warning | direct dialog call on an unshadowed browser global |
 | `ts-no-implied-eval` | error | string passed to timer callback |
 | `ts-no-new-function` | error | dynamic Function constructor |
 | `ts-eqeqeq` | warning | loose equality operator |
@@ -138,7 +151,7 @@ for semantic lint results.
 ## Go review signals
 
 Select `rulesets: [lang-go]` and the desired rule IDs. All fifteen rules are
-opt-in and fixed to `languages: [go]`. The original twelve inspect changed UTF-8 `.go` lines with
+opt-in and fixed to `languages: [go]`. Ten inspect changed UTF-8 `.go` lines with
 bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.go` overrides. Comments and strings can match. SQL
 formatting does not establish taint, `math/rand` may serve nonsecurity uses,
@@ -157,7 +170,7 @@ for semantic lint results.
 | `go-panic-in-exported-function` | warning | panic call for visibility review |
 | `go-cgo-cstring-without-defer-free` | warning | C.CString or C.CBytes allocation call |
 | `go-relative-import-path` | warning | relative import path |
-| `go-dot-import` | warning | dot import outside reviewed exceptions |
+| `go-dot-import` | warning | dot import in an individual or grouped import specification |
 | `go-sensitive-info-in-log` | warning | sensitive variable name in log call |
 | `go-float-loop-counter` | warning | floating literal for-loop initializer |
 | `go-unsafe-package` | warning | unsafe package usage |
@@ -249,7 +262,7 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 ## Python review signals
 
 Select `rulesets: [lang-python]` and the desired rule IDs. All seventeen rules
-are opt-in and fixed to `languages: [python]`. Thirteen inspect changed UTF-8 `.py`
+are opt-in and fixed to `languages: [python]`. Nine inspect changed UTF-8 `.py`
 lines with bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.python` overrides. Calls and names are review signals:
 they do not prove tainted input, credential validity, production use, safe YAML
@@ -267,7 +280,7 @@ for semantic lint results.
 | `py-hardcoded-credentials` | error | credential-like name assigned a literal |
 | `py-tempfile-mktemp` | error | tempfile.mktemp call |
 | `py-bare-except` | warning | bare except clause |
-| `py-mutable-default-argument` | warning | list, dict or set default in same-line function |
+| `py-mutable-default-argument` | warning | list, dict or set expression in a parameter default |
 | `py-assert-in-production` | warning | assert statement for context review |
 | `py-sensitive-info-in-log` | warning | credential-like name in logging call |
 | `py-pickle-load` | error | pickle, shelve or marshal load call |
@@ -278,16 +291,62 @@ for semantic lint results.
 
 ## Structured language reviews
 
-The sixteen rules `py-none-comparison`, `py-walrus-operator`,
-`py-lambda-assignment`, `go-unsafe-package`, `go-os-exit`, `go-import-alias`,
-`ts-no-with`, `ts-no-var`, `ts-no-arguments`, `shell-eval`, `shell-alias` and
-`shell-chmod-read`, plus `py-sql-string-format`, `shell-comparison-spaces` and
-`shell-trap-uncapturable` and `shell-assignment-spaces`, use `language-syntax`.
-They accept `paths` and their fixed
-`languages` only; regex overrides are rejected. Tree-sitter parses immutable
+The following 32 rules use `language-syntax`.
+
+| Language | Rules |
+| --- | --- |
+| Java | `java-empty-catch`, `java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale` |
+| Python | `py-eval-exec`, `py-bare-except`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
+| Go | `go-unsafe-package`, `go-os-exit`, `go-import-alias`, `go-dot-import`, `go-relative-import-path` |
+| TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-debugger` |
+| Shell | `shell-eval`, `shell-alias`, `shell-chmod-read`, `shell-comparison-spaces`, `shell-trap-uncapturable`, `shell-assignment-spaces` |
+
+These rules accept `paths` and their fixed `languages` only. Tree-sitter parses immutable
 selected source, including multiline syntax. Comments and literal text do not
 trigger findings, while expressions inside interpolated strings and command
 substitutions are inspected. Findings require changed syntax tokens.
+
+Version 2 of `ts-eqeqeq` requires a changed `==` or `!=` operator. The
+diagnostic spans its binary expression. `ts-no-debugger` recognizes inline
+statements. `go-dot-import` checks the dot binding and `go-relative-import-path`
+checks decoded paths equal to `.` or `..` or starting with `./` or `../`,
+including raw strings and aliased imports. `py-mutable-default-argument`
+requires a changed default value and recognizes list, dict and set literals,
+comprehensions and calls to the corresponding built-ins, including annotated and lambda
+parameters. Defaults use the enclosing scope. A parameter on the function being
+defined cannot shadow that default's constructor. `py-eval-exec` checks calls to
+the built-in functions of the same names. Both checks resolve explicit builtins
+imports, simple aliases and local bindings. An annotation without a value
+reserves a function local but does not assign a module or class attribute.
+Dynamic factories and runtime
+rebinding remain outside this analysis. `py-assert-in-production`
+checks actual assert statements. Set `paths` to select production files.
+
+Version 2 of `ts-no-alert` checks `alert`, `confirm` and `prompt`.
+`ts-no-eval` checks `eval`. Both check direct calls and static members of
+`window` or `globalThis`, including string keys. They require a changed callee
+or opening parenthesis, as does `py-eval-exec`. Local values shadow these globals.
+The Java call checks recognize zero-argument `System.gc()`, `Runtime.getRuntime().gc()`
+and `Thread.yield()`, including `java.lang` qualification. They exclude visible
+local owners with the same name. `java-implicit-locale` checks edits to the method
+name or empty arguments of `toLowerCase()` and `toUpperCase()` on explicit receivers.
+The `java-thread-stop` rule checks zero-argument calls on explicitly typed
+Thread instances, local subclasses, generic class bounds, casts, `new Thread()`, simple `var`
+initializers and `Thread.currentThread()`. It keeps the standalone
+`thread.stop();` fragment outside class bodies. Unresolved factory results,
+cross-file receiver types, static import aliases and runtime values need separate review.
+
+Use complete source files for exception checks. In version 2, `py-bare-except`
+requires a change in an untyped exception header through its colon.
+`java-empty-catch` treats comments and empty statements as an empty body.
+`java-finally-exit` reviews returns, explicit throws and jumps out of the
+nearest `finally` block. A change to the `finally` keyword also checks retained
+exits. Local jump targets, nested methods and lambda returns are excluded.
+A handler inside this same block suppresses a throw only if its protected
+body contains the throw and its catch types cover all inferred types. The
+check follows both branches of a conditional throw, local subclasses, type parameter bounds,
+selected JDK supertypes, multi-catch and rethrows. Unknown throws still need review unless a handler catches Throwable.
+Frozen version 1 definitions keep their text matching behavior.
 
 Python checks adjacent equality operands against `None`, assignment expressions,
 and named lambda assignments. Go resolves actual standard-library import paths,
@@ -306,7 +365,10 @@ this analysis. Their packaged severities apply; findings do not establish safety
 `py-sql-string-format` inspects the first positional argument of calls named
 `execute` or `executemany`, including attribute calls. It recognizes f-string
 interpolation, a direct `.format(...)` call, or a Python `%` operation, including
-multiline syntax. Literal DB-API placeholders such as `%s` and `%(name)s` with
+multiline syntax. Only changes through the first argument trigger review.
+Later bound parameters alone do not. A chained `py-none-comparison` finding
+requires a changed adjacent equality pair containing `None`.
+Literal DB-API placeholders such as `%s` and `%(name)s` with
 separately bound parameters do not match. It does not resolve database receiver
 types, query variables, keyword query arguments or taint; an f-string without
 interpolation does not produce a finding.
@@ -332,8 +394,10 @@ Parsing is bounded to 4 MiB per file, 200,000 traversal/binding work steps and a
 2-second per-file deadline, within shared rule time and diagnostic budgets.
 Invalid UTF-8, malformed syntax outside the specific comparison recovery, and
 exhausted budgets produce incomplete execution. Version 1 frozen definitions of
-the four migrated rules retain their original `source-pattern` implementation
-and regex parameters; version 2 definitions reject regex overrides.
+the 20 migrated rules retain their original `source-pattern` implementation
+and regex parameters. Version 2 definitions reject `prohibited_patterns`.
+Review local overrides before migrating. A distinct project text rule can
+preserve a custom expression when it remains appropriate.
 Selfcheck observations report the selected definition's version, including failed
 and incomplete evaluations.
 
@@ -516,7 +580,13 @@ Schema for an enabled rule's parameter object, run
 5. Follow [repository verification](verification.md) and report warnings,
    violations, and incomplete evidence separately.
 
-The optional `lang-java` package adds twelve fixed-Java source-pattern reviews for direct concurrency, resource, locale, exception and security signals. See the repository Java rule triage guide for exact scope; comments, strings, aliases and multiline forms limit lexical findings. The internal clauses come from the Java V5.4 language specification through the `internal-java-coding` source, alongside the public CodeArts Check rule-set source; type, ownership and data-flow clauses remain capability gaps rather than regex enforcement.
+The optional `lang-java` package adds six fixed-Java `source-pattern` reviews
+and six `language-syntax` reviews of calls and exception handling. See the repository Java rule triage
+guide for exact scope. Comments, strings, aliases and multiline forms limit
+lexical findings. The internal clauses come from the Java V5.4 language
+specification through the `internal-java-coding` source, alongside the public
+CodeArts Check rule-set source. Type, ownership and data-flow clauses still
+require additional evidence.
 
 The internal developer-testing (DT) specification family (Java/Go/Python V1.0, C++/JavaScript&TypeScript V1.1) is archived through the `internal-*-dt-coding` sources. Its naming clauses map to the existing `test-naming` review; structure, isolation, assertion and behavioral clauses need test execution evidence and remain review guidance. The `internal-dt-clean-code` and `internal-dt-guide` sources are advisory guides and do not define executable rules.
 

@@ -139,3 +139,9 @@ for a nonempty table can pass under the same name with two A rows. Record
 such a discrepancy even when the gate passed. Sequential replay leaves
 concurrent requests and crash recovery untested. Never run an untrusted ZIP
 just to inspect its contents.
+
+## Runner inventories
+
+For source-to-instance checks see [runner inventories](test-inventory.md).
+To require the execution of a specific named JUnit case use the task
+contract above. An inventory can include skipped instances.

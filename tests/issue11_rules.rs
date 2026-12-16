@@ -219,3 +219,81 @@ fn python_naming_detects_all_pytest_prefixes_and_commit_format_is_configurable()
     );
     assert_eq!(rule(&accepted, "commit-message-format")["verdict"], "pass");
 }
+
+#[test]
+fn added_python_rules_follow_aliases_and_exclude_documentation_and_local_names() {
+    let repo = fixture();
+    let root = repo.path();
+    let policy = "schema_version: 1\nrules: {no-bare-except: {}, no-os-path: {}, no-print: {}}\n";
+    fs::write(root.join("qualitygate.yaml"), policy).unwrap();
+    let path = root.join("actions.py");
+    let source = r#""""Reference
+except:
+    os.path.join("docs", "file")
+print('docs')
+"""
+from os import path as fs
+from os.path import exists as present
+from builtins import print as emit
+import os as files
+def run(name):
+    try:
+        if present(name): emit("found")
+        if True: print("recovered")
+        return fs.join(files.path.dirname(name), "data")
+    except \
+        :
+        raise
+def skip(print, files, present, fs):
+    print(files.path.exists("docs"))
+    return fs.join("x", present("foo"))
+"#;
+    fs::write(&path, source).unwrap();
+    let result = check(root, 1);
+    assert_eq!(result["gate"]["complete"], true);
+    for (id, lines) in [
+        ("no-print", vec![12, 13]),
+        ("no-bare-except", vec![15]),
+        ("no-os-path", vec![12, 14, 14]),
+    ] {
+        let found = rule(&result, id);
+        assert_eq!(found["matched_entities"], 1);
+        let diagnostics = found["diagnostics"].as_array().unwrap();
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|d| d["range"]["start_line"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            lines,
+            "{id}: {diagnostics:?}"
+        );
+        assert_eq!(found["rule_version"], 2);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d["evidence"]["analysis"] == "syntax")
+        );
+    }
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "existing application"]);
+    fs::write(&path, format!("{source}\nprint('modified')\n")).unwrap();
+    let modified = check(root, 0);
+    assert_eq!(rule(&modified, "no-print")["matched_entities"], 0);
+    fs::write(root.join("incomplete.py"), "print(\n").unwrap();
+    let incomplete = check(root, 2);
+    for id in ["no-print", "no-os-path", "no-bare-except"] {
+        assert_eq!(rule(&incomplete, id)["execution"]["status"], "blocked");
+        assert!(rule(&incomplete, id)["verdict"].is_null());
+    }
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrules: {no-print: {parameters: {pattern: 'TEXT_ONLY'}}}\n",
+    )
+    .unwrap();
+    fs::write(root.join("incomplete.py"), "# TEXT_ONLY\nprint(\n").unwrap();
+    let text = check(root, 0);
+    let found = rule(&text, "no-print");
+    assert_eq!(found["verdict"], "fail");
+    assert_eq!(found["diagnostics"][0]["range"]["start_line"], 1);
+    assert_eq!(found["diagnostics"][0]["evidence"]["pattern"], "TEXT_ONLY");
+}

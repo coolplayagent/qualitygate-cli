@@ -1,8 +1,8 @@
 id: java-thread-stop
-version: 1
+version: 2
 description: Review deprecated Thread.stop calls
 spec: "Use cooperative cancellation with predictable cleanup."
-implementation: source-pattern
+implementation: language-syntax
 language: [java]
 requires_capabilities: [files]
 defaults:
@@ -10,9 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [java]
-    prohibited_patterns:
-      java:
-        - '\b[Tt]hread[A-Za-z0-9_]*\.stop\s*\('
 standard_refs:
   - {source_id: huawei-codearts, controls: [security-quality]}
   - {source_id: internal-java-coding, controls: [concurrency]}

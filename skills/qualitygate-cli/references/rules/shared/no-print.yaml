@@ -1,8 +1,8 @@
 id: no-print
-version: 1
-description: Warn on print calls in added Python files
+version: 2
+description: Warn on Python print calls in added files
 spec: "Route diagnostic output through the project's logger."
-implementation: file-pattern
+implementation: file-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,7 +10,6 @@ defaults:
   severity: warning
   parameters:
     languages: [python]
-    pattern: '^\s*print\s*\('
 standard_refs:
   - {source_id: google-python, controls: [lint]}
 lifecycle_inputs: [python-print-review]

@@ -85,6 +85,74 @@ test-effectiveness evidence keeps its additional identity and source requirement
 For an empty failure message, feedback uses the assertion text if present,
 otherwise the available class and case identity. A bare marker still fails.
 
+### Runner inventory
+
+Opt into `reports.test-inventory.v1` for an exact join between the selected
+sources and a fresh report. Use a full report on a command with success exit
+code zero. Pin the trimmed output of a declared tool probe. Choose the probe
+and protect the producer so they measure the actual runner used by the build.
+For example, this Node.js check writes one JSON event per line to stdout.
+
+```yaml
+schema_version: 1
+requires:
+  capabilities: [reports.test-inventory.v1]
+checks:
+  - id: node-orders
+    argv:
+      - node
+      - --test
+      - "--test-reporter=data:text/javascript,export default async function*(events){for await (const event of events)yield JSON.stringify(event)+'%5Cn'}"
+      - orders.test.cjs
+    tools:
+      - id: node
+        argv: [node, --version]
+    reports:
+      - path: orders.events
+        from_stdout: true
+        format: test_inventory
+        minimum_tests: 5
+        inventory:
+          runner: node_test
+          tool_id: node
+          tool_version: v22.22.1
+          paths: [orders.test.cjs]
+          minimum_instances: 5
+```
+
+| `inventory.runner` | Input and identity | Counted evidence |
+| --- | --- | --- |
+| `node_test` | Native reporter events as above. A statically bound `node:test` import, require or callback context establishes a registration. The ID is `file:line:column#sequence title`, using one-based UTF-16 columns and dot-separated test numbers. | Paired outcomes, plans, file summaries and the terminal run summary must agree. Unescaped literal titles must agree with the source. Suite failures need a failing child in that suite. Skip and todo count as skipped. |
+| `junit_jupiter` | Console Launcher legacy `TEST-junit-jupiter.xml` with a unique ID and display name for each case. Class, enclosing types, method signature, invocation kind and index must agree. Use the full engine ID. | Ordinary tests, repeated or parameterized calls and factory children, including dynamic containers. Ambiguous simple parameter names, unsupported signatures and retries make the report incomplete. |
+| `google_test` | `--gtest_list_tests --gtest_output=json:listed.json`. Bind the file, line, suite, method and value or type suffix to `TEST`, `GTEST_TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST` or `TYPED_TEST_P`. IDs include all prefixes and suffixes, e.g. `Sizes/Checks.Renders/2`. | All tests in one typed suite must report the same type. Use a separate execution report for pass/fail counts. This format rejects `minimum_tests` for a listing. |
+
+- `paths` selects the runner's entire test source set from the snapshot. Each of
+  1–128 repository-relative globs must match. Runner paths resolve from the command
+  directory or an absolute path inside its workspace. Traversal and unbound cases
+  are errors. Include Java composition sources in the snapshot. They need not be
+  selected test files. Keep generated or transpiled locations out of this check
+  unless they match the captured sources exactly.
+- Every supported registration must appear. To detect individual missing cases in
+  data-dependent loops, supply `required_instances` with up to 4,096 distinct exact
+  IDs of up to 4,096 bytes. IDs can change with ordering. Presence includes skipped
+  cases. Use [required JUnit cases](#required-cases-and-retries) separately when
+  a specific case must execute. Counts alone cannot prove all possible input values.
+- `minimum_instances` defaults to one and includes skipped cases. Execution reports
+  additionally apply `minimum_tests` (default one). Optional `name_pattern` follows
+  the ordinary diagnostic scope and matches the Node title, Jupiter display name or
+  GoogleTest ID. A failed test, insufficient count or bad name is a finding. Missing
+  or contradictory evidence, including a version mismatch, prevents a complete pass.
+- See `metadata["orders.events:inventory"]` for the snapshot and report digests,
+  tool version, counts, missing items and up to 16 examples per list. The
+  `report-0-inventory.json` artifact contains the complete normalized instance list
+  for the first report. The separate raw report may contain sensitive logs or Java
+  system properties. Keep it within the evidence boundary.
+- Limits per inventory include 2 MiB raw, 32 MiB selected source, 8 MiB index keys,
+  50,000 registrations and 50,000 instances, 16 MiB normalized JSON and 30 seconds
+  for evaluation. Node is limited to 200,000 events and 64 levels. Unknown framework
+  shapes and deliberately omitted registrations outside the supported syntax cannot
+  be verified. Freshness checks cannot authenticate producer honesty.
+
 ### Required cases and retries
 
 A command or task can require an exact case in an ordinary full JUnit report.

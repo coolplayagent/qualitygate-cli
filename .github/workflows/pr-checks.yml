@@ -450,6 +450,7 @@ jobs:
         rule_catalog::operator_v4_types::
         rule_engine::assertion_v4::
         rule_engine::operators_v4_facts::
+        rule_engine::scalar_collections::
         rule_catalog::rule_guidance::
         rule_catalog::rule_lifecycle::
         rule_catalog::rule_parameters::

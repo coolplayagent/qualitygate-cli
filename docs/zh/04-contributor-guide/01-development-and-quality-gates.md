@@ -131,6 +131,32 @@ cargo run --release --locked --example guardrail_cli_benchmark -- \
 执行前后的输入、原始 XML 字节及诊断数量。完整 JSON 须与原件一致，反馈须指向大小与摘要一致的
 原件。任何不符都使测量失败。每次 CLI 运行限时
 60 秒，预热 3 对后采样 31 对，分别报告中位数和最近秩法 p95。该合成测量不能推出真实项目的耗时。
+
+按同样的配对和计时方式测量规则检查。
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --rules "$CONTROL_CLI" "$CANDIDATE_CLI"
+```
+
+两端使用基准程序所在仓库的同一套规则资产。选择两端均支持的定义，隔离仓库内的测试策略将其
+设为必需的 error 级规则。头文件场景新增 8 个 C++ 头文件，每个含 480 个函数。违规时 10 条
+原生语法规则必须在每个文件各命中 1 处。稀疏修改场景只改 6 个 Python 文件的首行，每个文件
+保留 60,000 行。9 条 Python 文本规则、`security-sensitive-api` 和 `todo-marker` 各检查 6 行。
+违规时只有 `security-sensitive-api` 命中变更的 `eval` 调用，使稀疏变更负载继续使用 v1 文本规则。两组通过场景均要求
+零诊断。每对样本核对落盘的完整报告、诊断位置、计数、诊断摘要、快照、策略、交付范围和完成状态。
+跳过或未完成的检查会使对照失效。保留原始 JSON Lines 供复核。
+
+两端都支持相同 v2 定义时，使用 `--bindings` 替换 `--rules`。新增的 4 个 Python 测试文件各含
+1,400 个用参数遮蔽 `print` 的函数。违规组每个文件各有 1 处打印、路径拼接、休眠、动态求值和
+可变默认值构造器的别名调用。对照组使用其他调用目标。先验证零条或 20 条诊断，以及各规则的文件或实体
+计数，再比较耗时。
+
+使用 `--sparse-syntax` 单独测量 `py-eval-exec` v2。六个文件各保留 60,000 行，
+分别在文件开头、末尾、依赖后置导入的函数中修改一行，每种两份。
+通过组要求零个调用命中，违规组要求每个文件仅在预期的第 1、60,002 或 2 行报告一次。
+工作量超限时测量无效。
+
 保留 `cargo test --locked --test benchmarks` 和完整的正确性
 门禁。要实际运行 Skill 的任务示例，在 PATH 中提供 pytest 8.4.2，执行
 `cargo test --locked --test junit_live -- --ignored`。CI 的真实工具作业使用同一任务验证

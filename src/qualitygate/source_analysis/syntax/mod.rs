@@ -1,20 +1,27 @@
 //! Framework-aware syntax facts from bounded Tree-sitter parsing.
 
 mod cache;
+mod java_annotations;
+pub(crate) mod java_types;
+pub(crate) mod python_calls;
 pub(crate) mod review;
+pub(crate) mod runner_declarations;
+pub(crate) mod sleep_calls;
 mod tests_in_source;
+mod typescript_registrations;
 pub use cache::Cache;
-pub(crate) use cache::parse_cached;
+pub(crate) use cache::{
+    TestSources, parse_cached, python_calls as cached_python_calls, review_tree,
+};
 
 use crate::domain::Range;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    ops::ControlFlow,
     time::{Duration, Instant},
 };
-use tree_sitter::{Language, Node, ParseOptions, Parser};
+use tree_sitter::Node;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entity {
@@ -52,9 +59,26 @@ pub struct Structure {
     /// Byte ranges into the corresponding Rust import texts, in import order.
     #[serde(skip)]
     rust_use_arguments: Vec<std::ops::Range<usize>>,
+    /// Composed annotations affect test classification, never marker evidence.
+    #[serde(skip)]
+    java_methods: Vec<(usize, java_annotations::Kind)>,
+    #[serde(skip)]
+    java_package: String,
 }
 
 impl Structure {
+    pub(crate) fn is_parameterized(&self, test: &Entity) -> bool {
+        if self.language == "java" {
+            return self
+                .java_methods
+                .binary_search_by_key(&test.byte_range.start, |(start, _)| *start)
+                .is_ok_and(|i| self.java_methods[i].1 == java_annotations::Kind::Parameterized);
+        }
+        ["parametrize", "rstest", "parameterized", "test_case"]
+            .iter()
+            .any(|key| test.annotations.contains_key(*key))
+    }
+
     pub(crate) fn declared_import_text(&self, index: usize) -> Result<&str> {
         let import = self
             .imports
@@ -84,6 +108,15 @@ pub(crate) fn parse_before(
     bytes: &[u8],
     deadline: Instant,
 ) -> Result<Option<Structure>> {
+    parse_in(path, bytes, deadline, None)
+}
+
+fn parse_in(
+    path: &str,
+    bytes: &[u8],
+    deadline: Instant,
+    java: Option<&java_annotations::Index>,
+) -> Result<Option<Structure>> {
     let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
     let check_deadline = || -> Result<()> {
         anyhow::ensure!(
@@ -96,32 +129,9 @@ pub(crate) fn parse_before(
     let Some(language) = language(path) else {
         return Ok(None);
     };
-    std::str::from_utf8(bytes).with_context(|| format!("Source file is not UTF-8: {path}"))?;
-    let grammar: Language = match language {
-        "java" => tree_sitter_java::LANGUAGE.into(),
-        "python" => tree_sitter_python::LANGUAGE.into(),
-        "typescript" if path.ends_with("tsx") || path.ends_with("jsx") => {
-            tree_sitter_typescript::LANGUAGE_TSX.into()
-        }
-        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "go" => tree_sitter_go::LANGUAGE.into(),
-        "rust" => tree_sitter_rust::LANGUAGE.into(),
-        "shell" => tree_sitter_bash::LANGUAGE.into(),
-        _ => unreachable!(),
-    };
-    let mut parser = Parser::new();
-    parser.set_language(&grammar)?;
-    let mut progress = |_: &tree_sitter::ParseState| {
-        if Instant::now() >= deadline {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    };
-    let options = ParseOptions::new().progress_callback(&mut progress);
-    let tree = parser
-        .parse_with_options(&mut |offset, _| &bytes[offset..], None, Some(options))
-        .context("Syntax parsing exceeded its budget")?;
+    let source =
+        std::str::from_utf8(bytes).with_context(|| format!("Source file is not UTF-8: {path}"))?;
+    let tree = review::parse_grammar(bytes, language, path, deadline)?;
     if tree.root_node().has_error() {
         bail!("Source syntax could not be parsed completely: {path}");
     }
@@ -131,7 +141,9 @@ pub(crate) fn parse_before(
         comments: Vec::new(),
         imports: Vec::new(),
         rust_use_arguments: Vec::new(),
-        nonblank_lines: std::str::from_utf8(bytes)?
+        java_methods: Vec::new(),
+        java_package: String::new(),
+        nonblank_lines: source
             .lines()
             .enumerate()
             .filter_map(|(index, line)| (!line.trim().is_empty()).then_some(index + 1))
@@ -139,6 +151,7 @@ pub(crate) fn parse_before(
     };
     let mut pending = vec![tree.root_node()];
     let mut imports = Vec::new();
+    let mut tests = tests_in_source::Candidates::default();
     let mut visited = 0;
     while let Some(node) = pending.pop() {
         check_deadline()?;
@@ -167,14 +180,14 @@ pub(crate) fn parse_before(
         {
             imports.push(node);
         }
-        if let Some(test) = tests_in_source::extract(language, path, node, bytes) {
-            result.tests.push(test);
-        }
+        tests.visit(language, node);
         let mut cursor = node.walk();
+        let start = pending.len();
         pending.extend(node.named_children(&mut cursor));
+        // Pop siblings in source order, including declarations on the same line.
+        pending[start..].reverse();
     }
-    result.tests.sort_by_key(|test| test.range.start_line);
-    imports.sort_by_key(|node| node.start_position().row);
+    tests.extract(&mut result, path, bytes, &imports, deadline, java)?;
     for node in imports {
         check_deadline()?;
         if language == "rust" {
@@ -195,11 +208,79 @@ pub(crate) fn parse_before(
             range: range(node),
         });
     }
-    result
-        .comments
-        .sort_by_key(|comment| comment.range.start_line);
     check_deadline()?;
     Ok(Some(result))
+}
+
+pub(crate) fn ts_literal<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    if node.kind() != "string" {
+        return None;
+    }
+    let raw = text(node, bytes);
+    raw.get(1..raw.len().checked_sub(1)?)
+}
+
+/// In brackets only a literal string names a known property. A variable
+/// named after an API can contain an unrelated key at run time.
+pub(crate) fn ts_member<'tree, 'src>(
+    node: Node<'tree>,
+    bytes: &'src [u8],
+) -> Option<(Node<'tree>, &'src str)> {
+    let name = match node.kind() {
+        "member_expression" => text(node.child_by_field_name("property")?, bytes),
+        "subscript_expression" => ts_literal(node.child_by_field_name("index")?, bytes)?,
+        _ => return None,
+    };
+    Some((node.child_by_field_name("object")?, name))
+}
+
+fn ts_property<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    match node.kind() {
+        "identifier" | "property_identifier" => Some(text(node, bytes)),
+        "computed_property_name" => {
+            let key = node
+                .named_children(&mut node.walk())
+                .find(|n| !n.is_extra())?;
+            ts_literal(key, bytes)
+        }
+        _ => ts_literal(node, bytes),
+    }
+}
+
+/// A literal CommonJS import can expose a module or one static property.
+fn ts_require<'a>(value: Node<'_>, bytes: &'a [u8]) -> Option<(&'a str, Option<&'a str>)> {
+    let (call, member) =
+        ts_member(value, bytes).map_or((value, None), |(call, key)| (call, Some(key)));
+    if call.kind() != "call_expression"
+        || text(call.child_by_field_name("function")?, bytes) != "require"
+    {
+        return None;
+    }
+    let args = call.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    let mut values = args.named_children(&mut cursor).filter(|n| !n.is_extra());
+    let module = ts_literal(values.next()?, bytes)?;
+    values.next().is_none().then_some((module, member))
+}
+
+/// Recover the imported key for a direct, aliased or defaulted local in a
+/// first-level object pattern. Deeper destructuring and dynamic keys are unknown.
+fn ts_destructured_key<'a>(pattern: Node<'_>, name: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    if pattern.kind() != "object_pattern" {
+        return None;
+    }
+    let binding = name
+        .parent()
+        .filter(|n| matches!(n.kind(), "assignment_pattern" | "object_assignment_pattern"))
+        .unwrap_or(name);
+    let parent = binding.parent()?;
+    if parent == pattern {
+        Some(text(name, bytes))
+    } else if parent.kind() == "pair_pattern" && parent.parent() == Some(pattern) {
+        ts_property(parent.child_by_field_name("key")?, bytes)
+    } else {
+        None
+    }
 }
 
 fn text<'a>(node: Node<'_>, bytes: &'a [u8]) -> &'a str {

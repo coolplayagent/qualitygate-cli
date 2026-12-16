@@ -175,3 +175,35 @@ fn observation_pointers_use_assertion_and_report_truncated_paths_without_ranges(
     assert!(located.file_truncated);
     assert!(located.range.is_none());
 }
+
+#[test]
+fn typed_difference_keeps_exact_decimals_and_related_producer_locations() {
+    let values = json!({"op":"map","input":{"op":"source","name":"metrics"},"as":"m","body":{"op":"field","name":"value"}});
+    let accepted = json!({"op":"map","input":{"op":"entities"},"as":"e","body":{"op":"decimal","value":{"coefficient":"8","scale":1}}});
+    let diff = json!({"op":"difference","left":values,"right":accepted});
+    let expr = expression(
+        json!({"op":"compare","relation":"eq","left":{"op":"count","input":diff},"right":{"op":"number","value":1}}),
+    );
+    let outcome = evaluate(&expr, &collections()).unwrap();
+    assert!(outcome.passed);
+    let details = outcome.missing_items.unwrap();
+    assert_eq!(details.total, 1);
+    let item = &details.samples[0];
+    assert_eq!(item.expression_path, "/assertion/left/input");
+    assert!(item.expected_path.is_none());
+    let origin = item.origin.as_ref().unwrap();
+    assert_eq!(origin.source, "metrics");
+    assert_eq!(origin.entity_index, 0);
+    assert_eq!((origin.related.len(), origin.related[0].start_line), (1, 2));
+    let path = json!({"op":"map","input":{"op":"source","name":"metrics"},"as":"m","body":{"op":"replace_prefix","value":{"op":"field","name":"path"},"from":"src/","to":"tests/"}});
+    let empty =
+        json!({"op":"map","input":{"op":"entities"},"as":"e","body":{"op":"field","name":"path"}});
+    let subset = expression(json!({"op":"subset","left":path,"right":empty}));
+    let result = evaluate(&subset, &collections()).unwrap();
+    let samples = result.missing_items.unwrap();
+    assert_eq!(samples.total, 2);
+    assert_eq!(
+        samples.samples[0].expected_path.as_deref(),
+        Some("tests/lib.rs")
+    );
+}

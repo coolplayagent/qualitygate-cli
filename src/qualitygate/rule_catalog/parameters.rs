@@ -17,7 +17,7 @@ pub(crate) fn names(implementation: &str) -> Result<&'static [&'static str]> {
         "test-naming" => &["pattern", "patterns", "paths", "languages"],
         "test-naming-strict" => &["pattern", "paths", "languages"],
         "test-annotation-dependency" => &["annotation", "group", "artifact", "paths", "languages"],
-        "file-pattern" => &["pattern", "paths", "languages"],
+        "file-pattern" | "file-syntax" => &["pattern", "paths", "languages"],
         "language-syntax" | "native-syntax" | "shell-shebang" | "shell-commented-code" => {
             &["paths", "languages"]
         }
@@ -69,6 +69,7 @@ fn describe_contract(
 ) -> Result<Vec<Value>> {
     names(implementation)?.iter().map(|name| {
         let (kind, description, schema) = match *name {
+            "pattern" if implementation == "file-syntax" => ("string", "Optional line regex. Supplying it explicitly selects text matching instead of the default added-file syntax check.", json!({"type":"string","minLength":1,"maxLength":512})),
             "pattern" => ("string", "Regular expression matched against the selected commit subject, test name or source line.", json!({"type":"string","minLength":1,"maxLength":512})),
             "annotation" => ("string", "Simple Java annotation name selecting test methods.", json!({"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z_$][A-Za-z0-9_$]*$"})),
             "group" | "artifact" => ("string", "Required Maven dependency coordinate component.", json!({"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_.-]+$"})),
@@ -450,6 +451,7 @@ mod tests {
             "test-naming-strict",
             "test-annotation-dependency",
             "file-pattern",
+            "file-syntax",
             "language-syntax",
             "native-syntax",
             "shell-shebang",

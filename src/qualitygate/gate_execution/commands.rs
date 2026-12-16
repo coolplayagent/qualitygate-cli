@@ -264,6 +264,22 @@ async fn execute_checked(
             return result;
         }
     };
+    for spec in check
+        .reports
+        .iter()
+        .filter_map(|report| report.inventory.as_ref())
+    {
+        if !tools
+            .iter()
+            .any(|tool| tool.id == spec.tool_id && tool.version == spec.tool_version)
+        {
+            result.block(
+                ExecutionStatus::ToolError,
+                "Tool version probe does not match the pinned test inventory contract",
+            );
+            return result;
+        }
+    }
     if let Some(spec) = &check.tool_facts
         && !tools
             .iter()

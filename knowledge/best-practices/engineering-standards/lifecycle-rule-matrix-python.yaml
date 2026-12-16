@@ -9,9 +9,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [ruff-rules]
-    evidence: [changed-python-line, regex-pattern]
-    applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: Lexical calls do not prove tainted input and may match comments or strings.
+    evidence: [changed-python-line, syntax-node, file-local-context]
+    applicability: Changed calls to eval or exec with file-local built-in or alias bindings.
+    critical_adoption: A direct call does not establish the origin of the input.
   - id: py-shell-equals-true-review
     status: enforced
     rule_id: py-shell-equals-true
@@ -105,9 +105,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [python-pep8]
-    evidence: [changed-python-line, regex-pattern]
-    applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: PEP 8 documents narrow cases for bare except; reviewers assess context.
+    evidence: [changed-python-line, syntax-node]
+    applicability: Selected Python except headers with a changed token.
+    critical_adoption: A bare handler can be intentional. Review its recovery or propagation behavior.
   - id: py-mutable-default-argument-review
     status: enforced
     rule_id: py-mutable-default-argument
@@ -117,9 +117,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [ruff-rules]
-    evidence: [changed-python-line, regex-pattern]
+    evidence: [changed-python-line, syntax-node, file-local-context]
     applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: Same-line list, dict and set defaults are recognized; indirect defaults need analysis.
+    critical_adoption: Defaults use enclosing-scope constructor bindings. Runtime rebinding and indirect factories require review.
   - id: py-assert-in-production-review
     status: enforced
     rule_id: py-assert-in-production
@@ -129,9 +129,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [ruff-rules]
-    evidence: [changed-python-line, regex-pattern]
+    evidence: [changed-python-line, syntax-node, file-local-context]
     applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: Tests and debug assertions are legitimate; production use is not inferred.
+    critical_adoption: Tests and debug assertions are legitimate. Use paths to select production files.
   - id: py-sensitive-info-in-log-review
     status: enforced
     rule_id: py-sensitive-info-in-log

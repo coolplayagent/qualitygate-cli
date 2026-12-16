@@ -56,8 +56,8 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     (
         "py-bare-except",
         "warning",
-        "except:\n",
-        "except ValueError:\n",
+        "try:\n    run()\nexcept:\n    recover()\n",
+        "try:\n    run()\nexcept ValueError:\n    recover()\n",
     ),
     (
         "py-mutable-default-argument",
@@ -109,6 +109,67 @@ fn rule<'a>(report: &'a Value, id: &str) -> &'a Value {
         .iter()
         .find(|check| check["id"] == id)
         .unwrap()
+}
+
+#[test]
+fn sparse_python_call_edits_preserve_bindings_and_validate_unedited_syntax() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-python]\nrules: {py-eval-exec: {}}\n",
+    )
+    .unwrap();
+    let path = root.join("orders.py");
+    let tail = "value += 1\n".repeat(25_000);
+    let write = |expr: &str| {
+        fs::write(
+            &path,
+            format!("from builtins import eval as read\nvalue = {expr}\n{tail}"),
+        )
+        .unwrap();
+    };
+    write("0");
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "Large Python module"]);
+    write("read(raw)");
+    let found = check(root, 1);
+    let call = rule(&found, "py-eval-exec");
+    assert_eq!(call["matched_entities"], 1);
+    assert_eq!(call["diagnostics"][0]["range"]["start_line"], 2);
+    write("parse(raw)");
+    assert_eq!(rule(&check(root, 0), "py-eval-exec")["matched_entities"], 0);
+
+    // A statement near the end may use a chain of earlier aliases. A
+    // deferred body may instead see an import after the changed line.
+    let large = |body: &str, last: &str, origin: &str| {
+        fs::write(
+            &path,
+            format!("def check(text):\n    return {body}(text)\nvalue = 0\n{tail}from {origin} import eval as run\nread = run\nuse = read\nvalue = {last}(text)\n"),
+        ).unwrap();
+    };
+    large("parse", "parse", "builtins");
+    common::git(
+        root,
+        &["commit", "-qam", "Late imports in a large Python module"],
+    );
+    large("run", "use", "builtins");
+    let verdict = check(root, 1);
+    let calls = rule(&verdict, "py-eval-exec");
+    assert_eq!(calls["matched_entities"], 2);
+    assert_eq!(calls["diagnostics"][0]["range"]["start_line"], 2);
+    assert_eq!(calls["diagnostics"][1]["range"]["start_line"], 25_007);
+    large("run", "use", "app");
+    assert_eq!(rule(&check(root, 0), "py-eval-exec")["matched_entities"], 0);
+
+    // A malformed suffix is still a parse failure even if only line one changed.
+    let edit = |expr: &str| fs::write(&path, format!("value = {expr}\nunclosed = (\n")).unwrap();
+    edit("0");
+    common::git(root, &["commit", "-qam", "Existing incomplete source"]);
+    edit("parse(raw)");
+    let broken = check(root, 2);
+    assert_eq!(broken["gate"]["decision"], "incomplete");
+    assert!(rule(&broken, "py-eval-exec")["verdict"].is_null());
 }
 
 #[test]
@@ -245,4 +306,60 @@ fn sql_query_review_accepts_bound_parameters_and_reports_actual_formatting() {
     assert_eq!(check(root, 2)["gate"]["decision"], "incomplete");
     fs::write(root.join("qualitygate.yaml"), "schema_version: 1\nrulesets: [lang-python]\nrules: {py-sql-string-format: {parameters: {prohibited_patterns: {python: ['%']}}}}\n").unwrap();
     report(&cli(root, &["config", "--show", "--format", "json"]), 2);
+}
+
+#[test]
+fn python_default_constructors_and_direct_calls_use_the_enclosing_binding() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join("qualitygate.yaml"),"schema_version: 1\nrulesets: [lang-python]\nrules: {py-mutable-default-argument: {}, py-eval-exec: {}}\n").unwrap();
+    let source = r#"import builtins as b
+from builtins import list as build, exec as run
+def outer(dict, eval):
+    def inner(value=dict()): return value
+    eval("local")
+def top(list, items=list()): return items
+def other(a=build(), b=b.set()): return a,b
+def skip(value=None): return value
+object.eval("ordinary")
+"exec(code)"
+run(text)
+(b.eval)(text)
+def deferred():
+    make = later
+    def nested(items=make()): return items
+    read = parse
+    read(text)
+    shadow = eval
+    return shadow(text)
+from builtins import list as later, eval as parse
+from app import eval
+"#;
+    let path = root.join("module.py");
+    fs::write(&path, source).unwrap();
+    let report = check(root, 1);
+    for (id, lines) in [
+        ("py-mutable-default-argument", vec![6, 7, 7, 15]),
+        ("py-eval-exec", vec![11, 12, 17]),
+    ] {
+        let row = rule(&report, id);
+        let observed = row["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["range"]["start_line"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(observed, lines, "{id}");
+        assert_eq!(row["metadata"]["analysis"], "language-syntax");
+    }
+    fs::write(
+        &path,
+        "from app import dict as list, eval\ndef f(value=list()): return eval(value)\n",
+    )
+    .unwrap();
+    let clean = check(root, 0);
+    assert_eq!(
+        rule(&clean, "py-mutable-default-argument")["matched_entities"],
+        0
+    );
 }

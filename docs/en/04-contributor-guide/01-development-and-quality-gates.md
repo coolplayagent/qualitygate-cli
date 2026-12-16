@@ -175,6 +175,42 @@ a 60-second deadline per sample. Three warm-up pairs precede 31 measured pairs.
 Report the median and nearest-rank p95 with host conditions. These synthetic
 checks do not establish performance on the user's projects. Keep
 `cargo test --locked --test benchmarks` and the full correctness gates.
+
+Use the same pairing and timing protocol to measure rule checks.
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --rules "$CONTROL_CLI" "$CANDIDATE_CLI"
+```
+
+Both CLIs use the same bundled assets from the harness checkout. Select only
+definitions understood by both binaries. All measured rules run as required
+errors in the isolated benchmark policy. The header fixture adds eight C++
+headers with 480 functions each. Each of ten native rules must report one
+finding per file in the failing run. The sparse fixture changes just the first
+line in six Python files with 60,000 retained lines each. Nine Python text rules, `security-sensitive-api`
+and `todo-marker` must each visit six lines. Only `security-sensitive-api` fires
+on the changed `eval` call. This keeps the sparse workload on v1 text rules.
+Both passing runs require zero diagnostics. The harness verifies the saved
+full report, exact locations, match counts, diagnostic digests, snapshot,
+policy, delivery scope and completion for every pair. A skipped or incomplete
+check invalidates the comparison. Keep the raw JSON Lines for review.
+
+For two builds supporting the same v2 definitions, use `--bindings` in place
+of `--rules`. The four added Python test files each contain 1,400 functions
+with a parameter that shadows `print`. The failing case adds one call per file
+to each of five aliases for printing, path joining, sleeping, evaluation and
+a mutable default constructor. The control changes those calls to unrelated
+targets. Verify zero or twenty findings and the distinct matched-file and
+matched-entity counts before comparing time.
+
+Use `--sparse-syntax` for `py-eval-exec` v2. Each of six files retains 60,000
+lines. Edit one line at the beginning, at the end or in a function referring
+to a later import, with two files per case. The passing case requires zero
+matched calls. The failing case requires one diagnostic per file on the
+expected line (1, 60,002 or 2). Exceeding the work budget invalidates the
+measurement.
+
 For a real execution of the Skill task, put pytest 8.4.2 on PATH and run
 `cargo test --locked --test junit_live -- --ignored`. The CI producer job
 checks the same task against a SQLite-backed duplicate-order fixture.

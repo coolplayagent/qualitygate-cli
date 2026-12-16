@@ -1,7 +1,7 @@
 schema_version: 3
 id: source-test-correspondence
-version: 1
-source: {"content_hash": "sha256:f6f26f39e46b09ae5e4f160c2151a1b9508e8c807e13789a771fd2692ecf2116", "document": "skills/qualitygate-cli/references/operators-v3.md", "section": "File correspondence"}
+version: 2
+source: {"content_hash": "sha256:8bf803af066fdb44b8688773513d8315592a5c0d2aa4cf1b4ec8b650fd6f332b", "document": "skills/qualitygate-cli/references/operators-v3.md", "section": "File correspondence"}
 language: []
 requires_capabilities: [files]
 when: {entity: file, change: any}
@@ -20,9 +20,9 @@ expression:
       input: {op: entities}
       as: source
       body:
-        op: replace
+        op: replace_suffix
         value:
-          op: replace
+          op: replace_prefix
           value: {op: field, name: path, of: {op: var, name: source}}
           from: 'src/'
           to: 'tests/'

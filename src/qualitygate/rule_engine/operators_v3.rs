@@ -1,4 +1,6 @@
 //! Bounded lexical evaluation over complete, snapshot-owned named collections.
+use super::scalar_collections::{self, Atom, Replacement, SetOperation, Work};
+pub use super::scalar_collections::{MissingItem, MissingItems};
 use crate::domain::{
     Range,
     operator::*,
@@ -8,11 +10,13 @@ use crate::rule_engine::operators_v2::Entity;
 use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::{
-    cmp::Ordering,
     collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+type Item = scalar_collections::Item<i64>;
+type Value = scalar_collections::Value<i64>;
 
 pub struct Collection<'a> {
     pub entities: Vec<Entity<'a>>,
@@ -28,6 +32,8 @@ pub struct Outcome {
     pub sources: BTreeMap<String, usize>,
     pub false_observations: Vec<Observation>,
     pub omitted_observations: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_items: Option<MissingItems<Location>>,
 }
 #[derive(Debug, Serialize)]
 pub struct Location {
@@ -43,58 +49,6 @@ pub struct Observation {
     pub current: Option<Location>,
     pub bindings: BTreeMap<String, Location>,
 }
-#[derive(Clone)]
-enum Atom {
-    Bool(bool),
-    Number(i64),
-    String(Arc<str>),
-    Entity(usize),
-}
-#[derive(Clone)]
-struct Item {
-    atom: Atom,
-    origin: Option<usize>,
-}
-enum Value {
-    Item(Item),
-    Collection(Vec<Item>),
-}
-enum ScalarIndex {
-    Small(Vec<usize>),
-    Ordered(Vec<usize>),
-}
-impl Value {
-    fn item(self) -> Result<Item> {
-        match self {
-            Self::Item(v) => Ok(v),
-            _ => bail!("Expected scalar or entity"),
-        }
-    }
-    fn collection(self) -> Result<Vec<Item>> {
-        match self {
-            Self::Collection(v) => Ok(v),
-            _ => bail!("Expected collection"),
-        }
-    }
-    fn boolean(self) -> Result<bool> {
-        match self.item()?.atom {
-            Atom::Bool(v) => Ok(v),
-            _ => bail!("Expected boolean"),
-        }
-    }
-    fn string(self) -> Result<Arc<str>> {
-        match self.item()?.atom {
-            Atom::String(v) => Ok(v),
-            _ => bail!("Expected string"),
-        }
-    }
-    fn scalar(atom: Atom, current: Option<&Item>) -> Self {
-        Self::Item(Item {
-            atom,
-            origin: current.and_then(|v| v.origin),
-        })
-    }
-}
 struct Fact<'a> {
     entity: &'a Entity<'a>,
     source: &'a str,
@@ -105,10 +59,7 @@ struct Engine<'a> {
     sources: BTreeMap<String, Vec<usize>>,
     checked: Validated,
     variables: BTreeMap<String, Item>,
-    started: Instant,
-    operations: usize,
-    scanned_bytes: usize,
-    materialized_bytes: usize,
+    work: Work<'a, Location>,
     observations: Vec<Observation>,
     omitted: usize,
 }
@@ -173,25 +124,24 @@ fn evaluate_since(
         .iter()
         .map(|(name, values)| (name.clone(), values.len()))
         .collect();
+    let expired = || started.elapsed() >= Duration::from_secs(MAX_SECONDS);
     let mut engine = Engine {
         facts,
         sources,
         checked,
         variables: BTreeMap::new(),
-        started,
-        operations: 0,
-        scanned_bytes: 0,
-        materialized_bytes: 0,
+        work: Work::new(&expired),
         observations: Vec::new(),
         omitted: 0,
     };
     let passed = engine.eval(expression, None, "/expression")?.boolean()?;
-    engine.deadline()?;
+    engine.work.deadline()?;
     Ok(Outcome {
         passed,
-        operations: engine.operations,
-        scanned_bytes: engine.scanned_bytes,
-        materialized_bytes: engine.materialized_bytes,
+        operations: engine.work.operations,
+        scanned_bytes: engine.work.scanned_bytes,
+        materialized_bytes: engine.work.materialized_bytes,
+        missing_items: engine.work.missing_items,
         entities: engine.facts.len(),
         sources: counts,
         false_observations: engine.observations,
@@ -199,58 +149,9 @@ fn evaluate_since(
     })
 }
 impl Engine<'_> {
-    fn deadline(&self) -> Result<()> {
-        ensure!(
-            self.started.elapsed() < Duration::from_secs(MAX_SECONDS),
-            "Expression exceeded its 30-second deadline"
-        );
-        Ok(())
-    }
-    fn step(&mut self, count: usize) -> Result<()> {
-        self.deadline()?;
-        self.operations = self.operations.saturating_add(count);
-        ensure!(
-            self.operations <= MAX_STEPS,
-            "Expression exceeded 100000 operations"
-        );
-        Ok(())
-    }
-    fn scan(&mut self, bytes: usize) -> Result<()> {
-        self.deadline()?;
-        self.scanned_bytes = self.scanned_bytes.saturating_add(bytes);
-        ensure!(
-            self.scanned_bytes <= MAX_SCAN_BYTES,
-            "Expression exceeded 32 MiB scanned bytes"
-        );
-        Ok(())
-    }
-    fn allocate(&mut self, bytes: usize) -> Result<()> {
-        self.deadline()?;
-        self.materialized_bytes = self.materialized_bytes.saturating_add(bytes);
-        ensure!(
-            self.materialized_bytes <= MAX_FACT_BYTES,
-            "Expression exceeded 32 MiB materialized bytes"
-        );
-        Ok(())
-    }
     fn string(&mut self, text: &str, current: Option<&Item>) -> Result<Value> {
-        self.allocate(text.len())?;
+        self.work.allocate(text.len())?;
         Ok(Value::scalar(Atom::String(Arc::from(text)), current))
-    }
-    fn push(&mut self, output: &mut Vec<Item>, item: Item) -> Result<()> {
-        ensure!(
-            output.len() < MAX_ENTITIES,
-            "Intermediate collection exceeds 50000 items"
-        );
-        self.allocate(
-            std::mem::size_of::<Item>()
-                + match &item.atom {
-                    Atom::String(s) => s.len(),
-                    _ => 0,
-                },
-        )?;
-        output.push(item);
-        Ok(())
     }
     fn source(&mut self, name: &str) -> Result<Value> {
         let len = self
@@ -258,8 +159,9 @@ impl Engine<'_> {
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("Unavailable source: {name}"))?
             .len();
-        self.step(len)?;
-        self.allocate(len.saturating_mul(std::mem::size_of::<Item>()))?;
+        self.work.step(len)?;
+        self.work
+            .allocate(len.saturating_mul(std::mem::size_of::<Item>()))?;
         Ok(Value::Collection(
             self.sources[name]
                 .iter()
@@ -270,14 +172,17 @@ impl Engine<'_> {
                 .collect(),
         ))
     }
-    fn location(&self, index: usize) -> Location {
-        let fact = &self.facts[index];
+    fn location(facts: &[Fact<'_>], index: usize) -> Location {
+        let fact = &facts[index];
         let file = fact.entity.path.map(|p| p.chars().take(1024).collect());
         Location {
             source: fact.source.into(),
             entity_index: fact.index,
             file,
-            file_truncated: fact.entity.path.is_some_and(|p| p.chars().count() > 1024),
+            file_truncated: fact
+                .entity
+                .path
+                .is_some_and(|p| p.chars().nth(1024).is_some()),
             range: fact.entity.range.cloned(),
         }
     }
@@ -288,170 +193,21 @@ impl Engine<'_> {
         }
         self.observations.push(Observation {
             expression_path: pointer.into(),
-            current: current.and_then(|v| v.origin).map(|i| self.location(i)),
+            current: current
+                .and_then(|v| v.origin)
+                .map(|i| Self::location(&self.facts, i)),
             bindings: self
                 .variables
                 .iter()
-                .filter_map(|(name, item)| item.origin.map(|i| (name.clone(), self.location(i))))
+                .filter_map(|(name, item)| {
+                    item.origin
+                        .map(|i| (name.clone(), Self::location(&self.facts, i)))
+                })
                 .collect(),
         });
     }
-    fn order(&mut self, a: &Item, b: &Item) -> Result<Ordering> {
-        self.step(1)?;
-        Ok(match (&a.atom, &b.atom) {
-            (Atom::Bool(a), Atom::Bool(b)) => a.cmp(b),
-            (Atom::Number(a), Atom::Number(b)) => a.cmp(b),
-            (Atom::String(a), Atom::String(b)) => {
-                self.scan(a.len().saturating_add(b.len()))?;
-                a.cmp(b)
-            }
-            _ => bail!("Inconsistent scalar comparison"),
-        })
-    }
-    fn compare(&mut self, a: &Item, relation: Relation, b: &Item) -> Result<bool> {
-        let order = self.order(a, b)?;
-        Ok(match relation {
-            Relation::Eq => order.is_eq(),
-            Relation::Ne => !order.is_eq(),
-            Relation::Lt => order.is_lt(),
-            Relation::Le => !order.is_gt(),
-            Relation::Gt => order.is_gt(),
-            Relation::Ge => !order.is_lt(),
-        })
-    }
-    fn contains(&mut self, items: &[Item], value: &Item) -> Result<bool> {
-        let mut found = false;
-        for item in items {
-            found |= self.compare(item, Relation::Eq, value)?;
-        }
-        Ok(found)
-    }
-
-    fn contains_indices(
-        &mut self,
-        items: &[Item],
-        indices: &[usize],
-        value: &Item,
-    ) -> Result<bool> {
-        self.deadline()?;
-        let mut found = false;
-        for &index in indices {
-            found |= self.compare(&items[index], Relation::Eq, value)?;
-        }
-        Ok(found)
-    }
-
-    fn scalar_index(&mut self, items: &[Item]) -> Result<ScalarIndex> {
-        // Few distinct values need only linear work, even with many duplicates.
-        // Bound this probe before choosing the general ordered index.
-        let mut indices = Vec::new();
-        for index in 0..items.len() {
-            if !self.contains_indices(items, &indices, &items[index])? {
-                if indices.len() == 16 {
-                    return Ok(ScalarIndex::Ordered(self.ordered_indices(items)?));
-                }
-                self.allocate(std::mem::size_of::<usize>())?;
-                indices.push(index);
-            }
-        }
-        Ok(ScalarIndex::Small(indices))
-    }
-
-    /// Stable merge ordering permits each comparison and index move to fail at
-    /// the shared budget boundary. Sorting indices leaves values and origins intact.
-    fn ordered_indices(&mut self, items: &[Item]) -> Result<Vec<usize>> {
-        let len = items.len();
-        self.allocate(len.saturating_mul(2 * std::mem::size_of::<usize>()))?;
-        self.step(len)?;
-        let mut indices: Vec<_> = (0..len).collect();
-        let mut scratch = vec![0; len];
-        let mut width = 1;
-        while width < len {
-            for start in (0..len).step_by(2 * width) {
-                let middle = (start + width).min(len);
-                let end = (middle + width).min(len);
-                let (mut left, mut right) = (start, middle);
-                for slot in &mut scratch[start..end] {
-                    self.step(1)?;
-                    let take_left = right == end
-                        || left < middle
-                            && self.order(&items[indices[left]], &items[indices[right]])?
-                                != Ordering::Greater;
-                    *slot = if take_left {
-                        let index = indices[left];
-                        left += 1;
-                        index
-                    } else {
-                        let index = indices[right];
-                        right += 1;
-                        index
-                    };
-                }
-            }
-            std::mem::swap(&mut indices, &mut scratch);
-            width *= 2;
-        }
-        Ok(indices)
-    }
-
-    fn distinct(&mut self, items: Vec<Item>) -> Result<Vec<Item>> {
-        let indices = match self.scalar_index(&items)? {
-            ScalarIndex::Ordered(indices) => indices,
-            ScalarIndex::Small(indices) => {
-                let mut output = Vec::new();
-                for index in indices {
-                    self.push(&mut output, items[index].clone())?;
-                }
-                return Ok(output);
-            }
-        };
-        self.allocate(items.len())?;
-        let mut keep = vec![false; items.len()];
-        let mut previous: Option<usize> = None;
-        for index in indices {
-            self.step(1)?;
-            let unique = match previous {
-                Some(previous) => self.order(&items[previous], &items[index])? != Ordering::Equal,
-                None => true,
-            };
-            if unique {
-                keep[index] = true;
-                previous = Some(index);
-            }
-        }
-        let mut output = Vec::new();
-        for (index, item) in items.into_iter().enumerate() {
-            self.step(1)?;
-            if keep[index] {
-                self.push(&mut output, item)?;
-            }
-        }
-        Ok(output)
-    }
-
-    fn indexed_contains(
-        &mut self,
-        items: &[Item],
-        index: &ScalarIndex,
-        value: &Item,
-    ) -> Result<bool> {
-        let indices = match index {
-            ScalarIndex::Small(indices) => return self.contains_indices(items, indices, value),
-            ScalarIndex::Ordered(indices) => indices,
-        };
-        let (mut start, mut end) = (0, indices.len());
-        while start < end {
-            let middle = start + (end - start) / 2;
-            match self.order(&items[indices[middle]], value)? {
-                Ordering::Equal => return Ok(true),
-                Ordering::Less => start = middle + 1,
-                Ordering::Greater => end = middle,
-            }
-        }
-        Ok(false)
-    }
     fn eval(&mut self, expression: &Expr, current: Option<&Item>, pointer: &str) -> Result<Value> {
-        self.step(1)?;
+        self.work.step(1)?;
         use Expr::*;
         let value = match expression {
             Bool { value } => Value::scalar(Atom::Bool(*value), current),
@@ -484,7 +240,13 @@ impl Engine<'_> {
                         .path
                         .ok_or_else(|| anyhow::anyhow!("Missing path fact"))?,
                 };
-                self.string(text, Some(&item))?
+                let value = self.string(text, Some(&item))?;
+                use crate::domain::operator::Field;
+                if matches!(name, Field::Path) {
+                    value.path()?
+                } else {
+                    value
+                }
             }
             And { args } | Or { args } => {
                 let all = matches!(expression, And { .. });
@@ -528,7 +290,7 @@ impl Engine<'_> {
                 let mut result = matches!(expression, All { .. });
                 let mut output = Vec::new();
                 for item in items {
-                    self.step(1)?;
+                    self.work.step(1)?;
                     if let Some(name) = binding {
                         self.variables.insert(name.clone(), item.clone());
                     }
@@ -543,7 +305,7 @@ impl Engine<'_> {
                         Any { .. } => result |= passed,
                         _ => {
                             if passed {
-                                self.push(&mut output, item)?;
+                                self.work.push(&mut output, item)?;
                             }
                         }
                     }
@@ -564,11 +326,11 @@ impl Engine<'_> {
                     .collection()?;
                 let mut output = Vec::new();
                 for item in items {
-                    self.step(1)?;
+                    self.work.step(1)?;
                     self.variables.insert(binding.clone(), item.clone());
                     let outcome = self.eval(body, Some(&item), &format!("{pointer}/body"));
                     self.variables.remove(binding);
-                    self.push(&mut output, outcome?.item()?)?;
+                    self.work.push(&mut output, outcome?.item()?)?;
                 }
                 Value::Collection(output)
             }
@@ -582,7 +344,7 @@ impl Engine<'_> {
                 let items = self
                     .eval(input, current, &format!("{pointer}/input"))?
                     .collection()?;
-                Value::Collection(self.distinct(items)?)
+                Value::Collection(self.work.distinct(items)?)
             }
             Contains { input, value } => {
                 let items = self
@@ -591,30 +353,24 @@ impl Engine<'_> {
                 let value = self
                     .eval(value, current, &format!("{pointer}/value"))?
                     .item()?;
-                Value::scalar(Atom::Bool(self.contains(&items, &value)?), current)
+                Value::scalar(Atom::Bool(self.work.contains(&items, &value)?), current)
             }
-            Subset { left, right } => {
+            Subset { left, right } | Difference { left, right } => {
                 let left = self
                     .eval(left, current, &format!("{pointer}/left"))?
                     .collection()?;
                 let right = self
                     .eval(right, current, &format!("{pointer}/right"))?
                     .collection()?;
-                let mut result = true;
-                // A few full scans cost less than building the ordered index.
-                // Estimate its comparison and move passes before indexing.
-                let scan_limit = 2 * right.len().max(1).ilog2() as usize + 1;
-                if left.len() <= scan_limit {
-                    for item in &left {
-                        result &= self.contains(&right, item)?;
-                    }
+                let mode = if matches!(expression, Subset { .. }) {
+                    SetOperation::Subset
                 } else {
-                    let index = self.scalar_index(&right)?;
-                    for item in &left {
-                        result &= self.indexed_contains(&right, &index, item)?;
-                    }
-                }
-                Value::scalar(Atom::Bool(result), current)
+                    SetOperation::Difference
+                };
+                self.work
+                    .set_operation(left, &right, mode, current, pointer, |i| {
+                        Self::location(&self.facts, i)
+                    })?
             }
             Compare {
                 left,
@@ -627,7 +383,10 @@ impl Engine<'_> {
                 let right = self
                     .eval(right, current, &format!("{pointer}/right"))?
                     .item()?;
-                Value::scalar(Atom::Bool(self.compare(&left, *relation, &right)?), current)
+                Value::scalar(
+                    Atom::Bool(self.work.compare(&left, *relation, &right)?),
+                    current,
+                )
             }
             In { value, set } => {
                 let value = self
@@ -641,7 +400,7 @@ impl Engine<'_> {
                         Scalar::String(v) => self.string(v, current)?,
                     }
                     .item()?;
-                    found |= self.compare(&value, Relation::Eq, &item)?;
+                    found |= self.work.compare(&value, Relation::Eq, &item)?;
                 }
                 Value::scalar(Atom::Bool(found), current)
             }
@@ -649,7 +408,7 @@ impl Engine<'_> {
                 let value = self
                     .eval(value, current, &format!("{pointer}/value"))?
                     .string()?;
-                self.scan(value.len())?;
+                self.work.scan(value.len())?;
                 Value::scalar(
                     Atom::Bool(self.checked.patterns[pattern].is_match(&value)),
                     current,
@@ -661,26 +420,24 @@ impl Engine<'_> {
                     let value = self
                         .eval(arg, current, &format!("{pointer}/args/{index}"))?
                         .string()?;
-                    self.scan(value.len())?;
-                    self.allocate(value.len())?;
+                    self.work.scan(value.len())?;
+                    self.work.allocate(value.len())?;
                     output.push_str(&value);
                 }
                 self.string(&output, current)?
             }
-            Replace { value, from, to } => {
+            Replace { value, from, to }
+            | ReplacePrefix { value, from, to }
+            | ReplaceSuffix { value, from, to } => {
                 let value = self
                     .eval(value, current, &format!("{pointer}/value"))?
-                    .string()?;
-                self.scan(value.len().saturating_add(from.len()))?;
-                let count = value.matches(from).count();
-                let size = value
-                    .len()
-                    .saturating_sub(count.saturating_mul(from.len()))
-                    .saturating_add(count.saturating_mul(to.len()));
-                self.allocate(size)?;
-                self.scan(value.len())?;
-                let output = value.replace(from, to);
-                self.string(&output, current)?
+                    .item()?;
+                let mode = match expression {
+                    ReplacePrefix { .. } => Replacement::Prefix,
+                    ReplaceSuffix { .. } => Replacement::Suffix,
+                    _ => Replacement::All,
+                };
+                self.work.replace(value, from, to, mode)?
             }
         };
         if matches!(

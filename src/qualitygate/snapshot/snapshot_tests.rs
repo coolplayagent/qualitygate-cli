@@ -374,6 +374,85 @@ async fn commit_snapshots_ignore_dirty_files_and_collect_messages() {
 }
 
 #[test]
+fn changed_rows_keep_physical_lf_coordinates_and_exact_bytes() {
+    let files = |bytes: &[u8]| {
+        BTreeMap::from([(
+            "src/lib.rs".into(),
+            File {
+                bytes: bytes.to_vec(),
+                executable: false,
+            },
+        )])
+    };
+    for (before, after, lines) in [
+        (&b"a\rb\r\nold\n"[..], &b"a\rb\r\nnew\n"[..], vec![2]),
+        (b"a\nb", b"a\nb\n", vec![2]),
+        (b"a\r\nb", b"a\nb", vec![1]),
+        (b"\xff\nok", b"\xfe\nok", vec![1]),
+        (b"\xff\nok", "\u{fffd}\nok".as_bytes(), vec![1]),
+        (b"a\r\nb\n", b"a\r\nb\n\n", vec![3]),
+    ] {
+        let changes = compare_files(&files(before), &files(after));
+        assert_eq!(
+            changes["src/lib.rs"].added_lines,
+            lines.iter().copied().collect()
+        );
+        let reverse = compare_files(&files(after), &files(before));
+        assert_eq!(
+            reverse["src/lib.rs"].removed_lines,
+            lines.into_iter().collect()
+        );
+    }
+    let new = files(b"a\rb\r\nb\n\nend");
+    assert_eq!(
+        compare_files(&BTreeMap::new(), &new)["src/lib.rs"].added_lines,
+        (1..=4).collect()
+    );
+    assert_eq!(
+        compare_files(&new, &files(b""))["src/lib.rs"].removed_lines,
+        (1..=4).collect()
+    );
+}
+
+#[test]
+fn changed_rows_match_text_diff_for_repeated_lines_and_sparse_edits() {
+    use similar::{ChangeTag, TextDiff};
+    let files = |text: &str| {
+        BTreeMap::from([(
+            "a.txt".into(),
+            File {
+                bytes: text.as_bytes().to_vec(),
+                executable: false,
+            },
+        )])
+    };
+    let old = "a\nb\r\nc\nd\na\n".repeat(61);
+    for position in [0, 5, 90, 163, 298, 305] {
+        for replacement in ["", "a\n", "b\r\nc\n", "new line\nsecond\n"] {
+            let new = old
+                .split_inclusive('\n')
+                .take(position)
+                .chain([replacement])
+                .chain(old.split_inclusive('\n').skip(position + 3))
+                .collect::<String>();
+            if old == new {
+                continue;
+            }
+            let diff = TextDiff::from_lines(&old, &new);
+            let expected = |tag| {
+                diff.iter_all_changes()
+                    .filter(|change| change.tag() == tag)
+                    .map(|change| change.old_index().or(change.new_index()).unwrap() + 1)
+                    .collect::<BTreeSet<_>>()
+            };
+            let changes = compare_files(&files(&old), &files(&new));
+            assert_eq!(changes["a.txt"].added_lines, expected(ChangeTag::Insert));
+            assert_eq!(changes["a.txt"].removed_lines, expected(ChangeTag::Delete));
+        }
+    }
+}
+
+#[test]
 fn rename_is_not_new_content_and_digest_includes_path_and_mode() {
     let file = File {
         bytes: b"same\n".to_vec(),
