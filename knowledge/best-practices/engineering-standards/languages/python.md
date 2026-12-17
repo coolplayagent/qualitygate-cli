@@ -16,7 +16,18 @@ in CI.[1] [2] [3]
 | test-naming | recognized test entities | generic pattern must not supersede pytest discovery |
 | parameterized-tests | similar parsed test shapes | warning because structural similarity is not semantic equivalence |
 | comment-language | changed parsed comments | warning with terminology exemptions |
-| thirteen opt-in `py-*` review rules | selected changed Python lines | bounded lexical signals with declared false-positive and false-negative limits |
+| ten opt-in `py-*` syntax rules | changed tokens and their enclosing syntax | lexical scope and selected file-local bindings |
+| eight opt-in `py-*` text rules | selected changed Python lines | bounded pattern matches can include documentation |
+
+## Explicit state ownership
+
+Ruff distinguishes [updates through global declarations](https://docs.astral.sh/ruff/rules/global-statement/)
+from [declarations without assignment](https://docs.astral.sh/ruff/rules/global-variable-not-assigned/).
+[Issue #117](https://github.com/coolplayagent/qualitygate-cli/issues/117) covers
+both. The opt-in `py-no-global-in-function` rule reports each changed statement
+in function scope once. Removing an unnecessary declaration is enough for
+reads. For writes, return the new value or pass a caller-owned registry.
+Aliased mutable objects and indirect writes still require review.
 
 ## Security and static analysis
 

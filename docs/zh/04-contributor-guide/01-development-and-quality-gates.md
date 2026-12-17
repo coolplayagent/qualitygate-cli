@@ -68,7 +68,9 @@ Windows 的 a–d 作业还执行 PowerShell 和 Git Bash 原生预检。所有�
 
 发布流程先核验版本和格式，再并行执行三项作业。编译、Clippy 与包校验共用一个作业，
 全目标测试和覆盖率分别独立运行。每项作业都检查受跟踪输入是否被改写。全部通过后才开始
-各平台构建。打包时只读取一次压缩包清单，再逐项核对必需路径。手动运行 `workflow_dispatch`
+各平台构建。新增内置规则时，将包名和规则 ID 加入[发布工作流](../../../.github/workflows/release.yml)
+的 `required_rules`。Rust 质量测试将这份清单与规则目录逐项比对。打包时用同一份清单核验
+YAML 文件、CLI 发现的规则 ID 和来源，并一次读取压缩包目录核对归档路径。手动运行 `workflow_dispatch`
 并将 `dry_run_tag` 设为与清单一致的版本，即可验证构建与打包流程，且不会发布。
 
 ESLint 验收与 ClawHub 发布步骤使用 action 运行时为 Node 24 的 `actions/setup-node@v7`，

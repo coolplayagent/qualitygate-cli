@@ -83,8 +83,12 @@ profiles keep their existing settings.
 For a release, version and formatting checks run first. Compilation, linting
 and packaging share one job while all-target tests and coverage run on separate
 runners. Each job checks for changes to tracked inputs. All must pass before
-platform builds start. Packaging reads the compressed archive directory once
-and checks every required path against it. Use `workflow_dispatch` with a
+platform builds start. When adding a built-in rule, include its package and ID
+in `required_rules` in the [release workflow](../../../.github/workflows/release.yml).
+The Rust quality test checks this list against the catalog. Packaging uses the
+same list to validate the YAML files, the CLI's discovered IDs and origins,
+and the paths in a single listing of the compressed archive.
+Use `workflow_dispatch` with a
 `dry_run_tag` matching the manifest version to exercise the entire build and
 archive validation without publishing.
 

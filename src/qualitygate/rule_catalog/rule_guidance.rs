@@ -12,6 +12,16 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// Keep catalog loading and direct evaluation consistent about which
+    /// implementations consume rule-specific wording.
+    pub fn validate_for(&self, implementation: &str) -> Result<()> {
+        ensure!(
+            matches!(implementation, "source-pattern" | "language-syntax"),
+            "Builtin diagnostic presentation requires source-pattern or language-syntax"
+        );
+        self.validate()
+    }
+
     pub fn validate(&self) -> Result<()> {
         for (name, text) in [("message", &self.message), ("fix", &self.fix)] {
             ensure!(
@@ -33,7 +43,9 @@ mod tests {
             message: "Review the evidence".into(),
             fix: "Inspect the call".into(),
         };
-        good.validate().unwrap();
+        good.validate_for("source-pattern").unwrap();
+        good.validate_for("language-syntax").unwrap();
+        assert!(good.validate_for("line-ending").is_err());
         for invalid in [
             String::new(),
             " \n\t".into(),

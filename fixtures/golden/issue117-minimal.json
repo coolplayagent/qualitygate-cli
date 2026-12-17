@@ -1,0 +1,21 @@
+{
+  "issue117-injected-state-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/diagnostic_count": 0
+  },
+  "issue117-global-setter-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": true,
+    "/severity": "error",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "agent.py",
+    "/diagnostics/0/range/start_line": 4,
+    "/diagnostics/0/range/end_line": 4,
+    "/diagnostics/0/evidence/language": "python",
+    "/diagnostics/0/evidence/node_kind": "global_statement",
+    "/diagnostics/0/fix": {"$contains": "pass a state object"}
+  }
+}

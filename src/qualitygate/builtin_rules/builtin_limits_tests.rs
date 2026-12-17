@@ -104,6 +104,71 @@ fn parallel_file_workers_share_one_budget_before_retaining_batches() {
 }
 
 #[test]
+fn syntax_guidance_is_charged_at_its_serialized_size() {
+    use crate::domain::rule_guidance::{Diagnostic, MAX_TEXT_BYTES};
+
+    // Both fields fit the literal limit. Each backslash takes two JSON bytes.
+    let guidance = Diagnostic {
+        message: "\\".repeat(MAX_TEXT_BYTES),
+        fix: "\\".repeat(MAX_TEXT_BYTES),
+    };
+    let count = MAX_DIAGNOSTIC_BYTES / (4 * MAX_TEXT_BYTES) + 1;
+    let source = format!("def update():\n{}", "    global state\n".repeat(count));
+    let result = evaluate_with_guidance(
+        "py-no-global-in-function",
+        "language-syntax",
+        &RuleSetting {
+            parameters: [("languages".into(), json!(["python"]))].into(),
+            ..Default::default()
+        },
+        &snapshot("state.py", &source),
+        &crate::rule_engine::evaluation_facts::RuleFacts::default(),
+        Some(&guidance),
+    );
+    bounded_incomplete(&result);
+    assert!(!result.diagnostics.is_empty());
+    assert!(result.diagnostics.len() < count);
+    assert_eq!(result.diagnostics[0].message, guidance.message);
+}
+
+#[test]
+fn global_declarations_require_complete_source_and_a_live_deadline() {
+    let id = "py-no-global-in-function";
+    let settings = RuleSetting {
+        parameters: [("languages".into(), json!(["python"]))].into(),
+        ..Default::default()
+    };
+    let mut input = snapshot("state.py", "def set_value(): global value\n");
+    let mut expired = crate::adapters::diagnostic_budget::BuiltinResult::new(CheckResult::pending(
+        id,
+        true,
+        Severity::Error,
+    ));
+    expired.expire_deadline();
+    assert!(
+        crate::builtin_rules::language_syntax::evaluate(
+            &mut expired,
+            &settings,
+            &input,
+            None,
+            None
+        )
+        .is_err()
+    );
+    assert!(expired.verdict.is_none());
+    assert!(expired.diagnostics.is_empty());
+    input.files.get_mut("state.py").unwrap().bytes.push(0xff);
+    for message in ["UTF-8", "absent from snapshot"] {
+        let result = evaluate_as(id, "language-syntax", &settings, &input);
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+        assert!(result.execution.reason.unwrap().contains(message));
+        assert!(result.verdict.is_none());
+        assert!(result.diagnostics.is_empty());
+        input.files.clear();
+    }
+}
+
+#[test]
 fn added_python_calls_need_no_retained_tree_until_a_partial_multiline_edit() {
     use crate::adapters::syntax::{self, python_calls, review};
     use std::time::{Duration, Instant};

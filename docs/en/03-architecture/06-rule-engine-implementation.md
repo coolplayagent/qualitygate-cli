@@ -193,7 +193,7 @@ globs are the only parameters; regex overrides are rejected.
 
 ### `language-syntax`
 
-`builtin_rules::language_syntax` evaluates 35 Java/Python/Go/Shell/TypeScript
+`builtin_rules::language_syntax` evaluates 36 Java/Python/Go/Shell/TypeScript
 reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
 and changed-token traversal; `language_bindings` owns file-local Go imports, Java receivers and
 TypeScript scopes; `language_shell` decodes static command operands without
@@ -204,11 +204,20 @@ Each selected file is limited to 4 MiB, 200,000 work steps and two seconds;
 shared built-in time/output limits still apply. Parse errors, invalid UTF-8 and
 budget exhaustion remain incomplete, never successful empty results.
 
-The 142 built-in definitions use 21 implementation IDs. Of those definitions,
-67 use `source-pattern`, 35 use `language-syntax`, 10 use `native-syntax`,
+The 143 built-in definitions use 21 implementation IDs. Of those definitions,
+67 use `source-pattern`, 36 use `language-syntax`, 10 use `native-syntax`,
 four use `file-pattern` and four use `file-syntax`. Since v1.9.0, nineteen
 changed-code and four added-file rules have moved to syntax.
 The catalog still requires explicit policy selection.
+
+`py-no-global-in-function` selects `global_statement` nodes with a token
+on a changed line. It uses `python_calls::scope` to find the nearest lexical
+owner without building a call index. Both `def` and `async def` have a
+`function_definition` body. Control-flow blocks leave that scope intact.
+A class body starts its own scope, including inside a function. Methods
+start a new function scope. The statement's byte range identifies the
+finding, so two declarations on one line have distinct fingerprints and
+one multiline declaration has a single diagnostic. No write is required.
 
 The expression range in a diagnostic can exceed the trigger. For Python
 comparison chains, only a changed adjacent equality pair involving `None`
@@ -376,10 +385,12 @@ and exact pattern keys; `subset` is explicit for `security-sensitive-api`.
 Subset selection must contain at least one declared language after defaults are
 merged. An empty list cannot turn an `all` pattern into an unrestricted scan.
 Renaming a source-pattern rule no longer removes its declared language scope.
-Builtin-only `diagnostic: {message, fix}` supplies literal text, each nonblank
-and at most 4,096 UTF-8 bytes. Unknown fields and use outside source-pattern are
-rejected. Policy parameters cannot replace this metadata; missing metadata uses
-generic presentation. Configuration compatibility accessors retain the previous
+The `source-pattern` and `language-syntax` implementations accept built-in
+`diagnostic: {message, fix}` metadata. Both literal fields must be nonblank
+and at most 4,096 UTF-8 bytes each. Catalog loading and evaluation share this
+validation. Unknown fields and other implementations are rejected. Policy
+parameters cannot replace this metadata. Missing metadata uses generic wording.
+Configuration compatibility accessors retain the previous
 two exceptional scopes and three review messages for frozen definitions without
 rewriting their serialized bytes. Check and selfcheck consume the same effective
 metadata. Text changes do not change the finding fingerprint.

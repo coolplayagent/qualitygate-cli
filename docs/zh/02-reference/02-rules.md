@@ -43,7 +43,7 @@ API 规则可识别 `(atoi)(s)` 和 `(std::system)(cmd)` 等带括号的调用�
 
 内部 Python V3.4、Go V3.4、Shell V2.2 与 JavaScript/TypeScript V3.2 规则分别引用
 `internal-python-coding`、`internal-go-coding`、`internal-shell-coding` 和
-`internal-typescript-coding` 来源。含六条 Java 规则在内，35 条结构化规则采用有界
+`internal-typescript-coding` 来源。含六条 Java 规则在内，36 条结构化规则采用有界
 `language-syntax` 语法树分析，结合 Go 导入绑定、
 TypeScript 局部作用域和 Shell 命令操作数。注释与字面文本不触发诊断，插值中的执行表达式仍受检查。
 解析失败或预算耗尽报告未完成；跨文件类型、运行时展开和数据流仍需外部分析器或人工复核。
@@ -77,6 +77,31 @@ JavaScript 与 TypeScript 检查未被遮蔽的全局 `alert`、`confirm`、`pro
 例如执行 `const saved = eval; window.eval = parse;` 后，`saved(code)` 仍调用原函数。
 局部声明只遮蔽直接使用的名称。仅类型导入不会遮蔽运行时的值。
 动态键、任意对象的属性改写、包装函数与实际执行路径仍需另证。
+
+**Python 函数中的全局状态。** 在 `lang-python` 包中显式启用
+[`py-no-global-in-function`](../../../skills/qualitygate-cli/references/rules/lang-python/py-no-global-in-function.yaml)，
+即可阻止在 `.py` 文件的函数内新增或修改 `global` 声明。该规则归入 `style`，
+启用后默认为 `required: true` 和 `severity: error`。
+
+```yaml
+schema_version: 1
+rulesets: [lang-python]
+rules:
+  py-no-global-in-function: {}
+```
+
+普通函数、嵌套函数、`async def` 和类方法均在检查范围内。每条声明只报一次，
+例如 `global x, y` 即使后面没有赋值也会命中。规则按变更行筛选，改动续行时报告整条声明，
+只修改另起一行的赋值时不重报原声明。同一变更行里的两条声明分别报告。
+模块顶层、类体、`nonlocal`、注释和字符串文本均被排除。
+通过 `globals()` 等方式间接修改状态不在本规则的检测范围内。
+
+例如，可让调用方持有注册表并将它显式传入函数。
+
+```python
+def set_agent_instance_invalidator(invalidator, registry):
+    registry.agent_instance_invalidator = invalidator
+```
 
 Python 检查内置 `eval`、`exec` 和 `tempfile.mktemp` 的调用，支持显式导入和简单别名。
 例如 `run, create = eval, tmp.mktemp` 按位置绑定两个名称，`run, create = create, run`

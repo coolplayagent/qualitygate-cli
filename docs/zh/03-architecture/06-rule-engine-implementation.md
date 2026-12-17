@@ -146,16 +146,23 @@ glob 参数，不允许正则覆盖。
 
 ### `language-syntax`
 
-`builtin_rules::language_syntax` 基于不可变快照检查 35 条 Java/Python/Go/Shell/TypeScript 规则。
+`builtin_rules::language_syntax` 基于不可变快照检查 36 条 Java/Python/Go/Shell/TypeScript 规则。
 `syntax::review` 负责有界解析和变更 token 遍历；`language_bindings` 负责文件内 Go 导入、Java 接收者及
 TypeScript 作用域；`language_shell` 解码静态命令操作数，不执行展开。
 注释和字面文本不触发诊断，插值中的执行表达式仍受检查。证据记录语言、节点种类和局部绑定边界。
 固定语言校验拒绝正则覆盖。每个选定文件最多 4 MiB、200,000 工作步骤和两秒，
 同时受共享内置规则时间及输出预算约束。解析错误、无效 UTF-8 和超限均报告未完成。
 
-142 条内置定义共用 21 个实现 ID，其中 67 条使用 `source-pattern`，35 条使用
+143 条内置定义共用 21 个实现 ID，其中 67 条使用 `source-pattern`，36 条使用
 `language-syntax`，10 条使用 `native-syntax`，各 4 条使用 `file-pattern` 和 `file-syntax`。
 自 v1.9.0 以来迁移了 19 条变更代码规则和 4 条新增文件规则，仍由项目策略选择启用。
+
+`py-no-global-in-function` 只选择有语法标记落在变更行的 `global_statement`，
+复用 `python_calls::scope` 定位最近的词法作用域，无需构建调用索引。
+`def` 与 `async def` 的函数体都属于 `function_definition`。控制流块沿用所在的作用域。
+类体即使嵌在函数内也有独立作用域，类方法则重新进入函数作用域。
+诊断以整条声明的字节范围标识位置，同一行的两条声明各有独立指纹，跨行的单条声明只报一次。
+是否发生赋值不影响判断。
 
 诊断展示完整结构，触发范围可以更小。Python 链式比较只检查涉及 `None` 的相邻等值比较，
 SQL 格式化只复核调用目标或首个参数的变化，仅修改后续绑定参数不会重新报告旧问题。
@@ -257,9 +264,10 @@ C 和 C++ 检查跳过注释和字面量内部，记录完整遍历总数。候�
 
 builtin 声明的语言与可选 `language_scope` 元数据共同提供发现/校验契约。固定 scope 保留语言顺序
 及精确模式 key；`security-sensitive-api` 显式使用 `subset`，合并默认值后须至少选择一个声明语言。
-空列表不能将 `all` 模式变为无限定扫描；更改 source-pattern 规则名也不会移除声明的语言约束。仅 builtin 可声明
-`diagnostic: {message, fix}` 字面文案，两字段均须非空白且不超过 4,096 UTF-8 字节；未知字段和
-用于非 source-pattern 的配置均被拒绝。策略参数不能替换该元数据，缺省使用通用文案。
+空列表不能将 `all` 模式变为无限定扫描，更改 source-pattern 规则名也不会移除声明的语言约束。
+仅 `source-pattern` 和 `language-syntax` 内置定义可声明 `diagnostic: {message, fix}` 字面文案。
+加载目录与执行规则时共用校验逻辑，要求两个字段均非空白且各不超过 4,096 UTF-8 字节，
+拒绝未知字段和其他实现。策略参数不能替换该元数据，缺省使用通用文案。
 配置兼容访问器为旧冻结定义保留原有两种特殊范围及三条审查文案，不改写其序列化字节；check 和
 selfcheck 使用相同的有效元数据。文案变化不会改变诊断 fingerprint。
 

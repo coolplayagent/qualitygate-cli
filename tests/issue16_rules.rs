@@ -60,6 +60,12 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "try:\n    run()\nexcept ValueError:\n    recover()\n",
     ),
     (
+        "py-no-global-in-function",
+        "error",
+        "def configure(value):\n    global invalidator\n    invalidator = value\n",
+        "def configure(value, registry):\n    registry.invalidator = value\n",
+    ),
+    (
         "py-mutable-default-argument",
         "warning",
         "def collect(items=[]): pass\n",
@@ -305,6 +311,8 @@ fn python_rules_are_discoverable_opt_in_and_reject_scope_drift() {
     }
     for invalid in [
         "schema_version: 1\nrulesets: [lang-python]\nrules: {py-eval-exec: {parameters: {languages: [go]}}}\n",
+        "schema_version: 1\nrulesets: [lang-python]\nrules: {py-no-global-in-function: {parameters: {languages: [go]}}}\n",
+        "schema_version: 1\nrulesets: [lang-python]\nrules: {py-no-global-in-function: {parameters: {prohibited_patterns: {python: ['global']}}}}\n",
         "schema_version: 1\nrulesets: [lang-python]\nrules: {py-bare-except: {parameters: {prohibited_patterns: {go: ['except:']}}}}\n",
         "schema_version: 1\nrulesets: [lang-python]\nrules: {py-pickle-load: {parameters: {prohibited_patterns: {python: ['[']}}}}\n",
     ] {
@@ -316,6 +324,99 @@ fn python_rules_are_discoverable_opt_in_and_reject_scope_drift() {
             Some(2)
         );
     }
+}
+
+#[test]
+fn python_global_declarations_follow_the_selected_snapshot_and_policy() {
+    let repo = fixture();
+    let root = repo.path();
+    let id = "py-no-global-in-function";
+    let config = root.join("qualitygate.yaml");
+    let policy = format!(
+        "schema_version: 1\nrulesets: [lang-python]\nrules:\n  {id}:\n    parameters:\n      paths: ['src/**']\n"
+    );
+    fs::write(&config, &policy).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    let module = root.join("src/agent.py");
+    let base = "def existing():\n    global old\n    old = 0\n";
+    fs::write(&module, base).unwrap();
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "Existing global declaration"]);
+
+    let detail = report(
+        &cli(root, &["rules", "describe", id, "--format", "json"]),
+        0,
+    );
+    assert_eq!(detail["category"], "style");
+    assert!(detail["spec"].as_str().unwrap().contains("global"));
+    let source = r#"def existing():
+    global old
+    old = 1
+global module_name
+def outer():
+    local = "global text"
+    # global comment
+    def inner():
+        nonlocal local
+        global nested
+    class Local:
+        global class_name
+        @classmethod
+        def reset(cls): global method_name
+async def configure():
+    if ready:
+        global first, \
+            second
+"#;
+    fs::write(&module, source).unwrap();
+    fs::write(root.join("outside.py"), "def excluded(): global ignored\n").unwrap();
+    common::git(root, &["add", "."]);
+    fs::write(&module, base.replace("old = 0", "old = 1")).unwrap();
+    let clean = check(root, 0);
+    assert_eq!(rule(&clean, id)["matched_entities"], 0);
+    let staged = report(
+        &cli(
+            root,
+            &["check", "--staged", "--profile", "full", "--format", "json"],
+        ),
+        1,
+    );
+    assert_eq!(staged["gate"]["complete"], true);
+    assert_eq!(staged["gate"]["decision"], "fail");
+    let row = rule(&staged, id);
+    assert_eq!(row["rule_version"], 1);
+    assert_eq!(row["required"], true);
+    assert_eq!(row["severity"], "error");
+    assert_eq!(row["metadata"]["analysis"], "language-syntax");
+    assert_eq!(row["matched_entities"], 3);
+    let findings = row["diagnostics"].as_array().unwrap();
+    assert_eq!(findings.len(), 3);
+    for (finding, (start, end)) in findings.iter().zip([(10, 10), (14, 14), (17, 18)]) {
+        assert_eq!(finding["file"], "src/agent.py");
+        assert_eq!(finding["range"]["start_line"], start);
+        assert_eq!(finding["range"]["end_line"], end);
+        assert_eq!(finding["evidence"]["node_kind"], "global_statement");
+        assert!(finding["message"].as_str().unwrap().contains("global"));
+        assert!(finding["fix"].as_str().unwrap().contains("state object"));
+    }
+
+    fs::write(&config, format!("{policy}    severity: warning\n")).unwrap();
+    fs::write(&module, source).unwrap();
+    let warning = check(root, 0);
+    assert_eq!(warning["gate"]["decision"], "pass");
+    assert_eq!(rule(&warning, id)["verdict"], "fail");
+    assert_eq!(rule(&warning, id)["severity"], "warning");
+    assert_eq!(rule(&warning, id)["matched_entities"], 3);
+    fs::write(
+        &module,
+        "def broken():\n    global active\n    active = (\n",
+    )
+    .unwrap();
+    let broken = check(root, 2);
+    assert_eq!(broken["gate"]["complete"], false);
+    assert_eq!(broken["gate"]["decision"], "incomplete");
+    assert_eq!(rule(&broken, id)["execution"]["status"], "blocked");
+    assert!(rule(&broken, id)["verdict"].is_null());
 }
 
 #[test]

@@ -255,7 +255,8 @@ pub(crate) struct Python<'a> {
     redirects: BTreeMap<(&'a str, usize), bool>,
 }
 
-fn scope<'a>(view: &View<'a>, mut child: Node<'a>) -> Result<Node<'a>> {
+/// The nearest lexical owner, including a class suite nested inside a function.
+pub(crate) fn scope<'a>(view: &View<'a>, mut child: Node<'a>) -> Result<Node<'a>> {
     while let Some(parent) = child.parent() {
         view.charge()?;
         match parent.kind() {

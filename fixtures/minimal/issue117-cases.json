@@ -1,0 +1,24 @@
+[
+  {
+    "id": "issue117-injected-state-minimal",
+    "rule": "py-no-global-in-function",
+    "description": "A caller-owned registry carries the new invalidator.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "agent.py": "def configure(invalidator, registry):\n    registry.invalidator = invalidator\n"
+      }
+    }
+  },
+  {
+    "id": "issue117-global-setter-minimal",
+    "rule": "py-no-global-in-function",
+    "description": "The setter declares a module name before assigning it.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "agent.py": "_invalidator = None\n\ndef configure(invalidator):\n    global _invalidator\n    _invalidator = invalidator\n"
+      }
+    }
+  }
+]

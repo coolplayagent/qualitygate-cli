@@ -93,6 +93,7 @@ fn origin(entry: &Entry) -> &str {
         | "ai-code-traceability" => "test",
         "file-pattern" | "file-syntax" if rule.id == "no-test-sleep" => "test",
         "shell-shebang" | "shell-commented-code" => "style",
+        "language-syntax" if rule.id == "py-no-global-in-function" => "style",
         "source-pattern" | "language-syntax"
             if rule.id.starts_with("shell-")
                 && ![

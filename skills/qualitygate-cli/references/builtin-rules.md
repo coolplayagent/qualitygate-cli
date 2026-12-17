@@ -263,7 +263,7 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 
 ## Python review signals
 
-Select `rulesets: [lang-python]` and the desired rule IDs. All seventeen rules
+Select `rulesets: [lang-python]` and the desired rule IDs. All eighteen rules
 are opt-in and fixed to `languages: [python]`. Eight inspect changed UTF-8 `.py`
 lines with bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.python` overrides. Calls and names are review signals:
@@ -282,6 +282,7 @@ for semantic lint results.
 | `py-hardcoded-credentials` | error | credential-like name assigned a literal |
 | `py-tempfile-mktemp` | error | tempfile.mktemp call, including imported and assigned aliases |
 | `py-bare-except` | warning | bare except clause |
+| `py-no-global-in-function` | error | a changed `global` statement in a function or method |
 | `py-mutable-default-argument` | warning | list, dict or set expression in a parameter default |
 | `py-assert-in-production` | warning | assert statement for context review |
 | `py-sensitive-info-in-log` | warning | credential-like name in logging call |
@@ -293,12 +294,12 @@ for semantic lint results.
 
 ## Structured language reviews
 
-The following 35 rules use `language-syntax`.
+The following 36 rules use `language-syntax`.
 
 | Language | Rules |
 | --- | --- |
 | Java | `java-empty-catch`, `java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale` |
-| Python | `py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
+| Python | `py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-no-global-in-function`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
 | Go | `go-unsafe-package`, `go-os-exit`, `go-import-alias`, `go-dot-import`, `go-relative-import-path` |
 | TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-new-function`, `ts-no-implied-eval`, `ts-no-debugger` |
 | Shell | `shell-eval`, `shell-alias`, `shell-chmod-read`, `shell-comparison-spaces`, `shell-trap-uncapturable`, `shell-assignment-spaces` |
@@ -307,6 +308,22 @@ These rules accept `paths` and their fixed `languages` only. Tree-sitter parses 
 selected source, including multiline syntax. Comments and literal text do not
 trigger findings, while expressions inside interpolated strings and command
 substitutions are inspected. Findings require changed syntax tokens.
+
+[`py-no-global-in-function`](rules/lang-python/py-no-global-in-function.yaml)
+reports one finding per changed `global` statement in a `def` or `async def`,
+including methods and nested functions. A declaration such as `global x, y`
+counts once even without an assignment. A change on a continuation line
+selects the entire declaration. Editing only an assignment on another line
+leaves it out of scope. Module and class bodies, `nonlocal`, comments and string
+contents are excluded. For writes, pass a state object to the function or
+return the updated value. This rule does not track indirect state changes.
+
+```yaml
+schema_version: 1
+rulesets: [lang-python]
+rules:
+  py-no-global-in-function: {}
+```
 
 Version 2 of `ts-eqeqeq` requires a changed `==` or `!=` operator. The
 diagnostic spans its binary expression. `ts-no-debugger` recognizes inline
