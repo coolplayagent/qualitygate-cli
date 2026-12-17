@@ -10,7 +10,7 @@ inputs:
     outcome: violation
     source_ids: [ruff-rules]
     evidence: [changed-python-line, syntax-node, file-local-context]
-    applicability: Changed calls to eval or exec with file-local built-in or alias bindings.
+    applicability: Changed calls to eval or exec with file-local built-in or alias bindings, including fixed tuple and list unpacking.
     critical_adoption: A direct call does not establish the origin of the input.
   - id: py-shell-equals-true-review
     status: enforced
@@ -93,9 +93,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [ruff-rules]
-    evidence: [changed-python-line, regex-pattern]
-    applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: Aliased imports and wrappers are outside same-line matching.
+    evidence: [changed-python-line, syntax-node]
+    applicability: Changed tempfile.mktemp calls, including explicit imports, simple local aliases and fixed tuple and list unpacking.
+    critical_adoption: The conventional tempfile receiver is recognized in fragments. Dynamic imports and wrappers require review.
   - id: py-bare-except-review
     status: enforced
     rule_id: py-bare-except

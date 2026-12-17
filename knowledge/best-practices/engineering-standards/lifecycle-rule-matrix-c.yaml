@@ -106,8 +106,8 @@ inputs:
     outcome: warning
     source_ids: [internal-c-coding, internal-cpp-coding]
     evidence: [changed-c-family-line, syntax-node]
-    applicability: Selected changed C and C++ lines when this optional rule is enabled.
-    critical_adoption: The atoi family has no error channel for overflow or malformed input; a call name alone does not prove the input is untrusted.
+    applicability: Changed direct calls to the atoi family, including parenthesized global and std-qualified names.
+    critical_adoption: A call name alone cannot establish whether input is untrusted. Review shadowing and casts with ambiguous syntax.
   - id: c-no-goto-review
     status: enforced
     rule_id: c-no-goto
@@ -130,5 +130,5 @@ inputs:
     outcome: warning
     source_ids: [internal-c-coding, internal-cpp-coding]
     evidence: [changed-c-family-line, syntax-node]
-    applicability: Selected changed C and C++ lines when this optional rule is enabled.
-    critical_adoption: Process-launch calls are high-risk review signals; argument provenance, white-listing and platform APIs require semantic analysis.
+    applicability: Changed direct process-launch calls, including parenthesized global and std-qualified names.
+    critical_adoption: Process-launch calls require review of argument provenance, allowlists, platform APIs and ambiguous casts.

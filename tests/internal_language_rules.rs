@@ -546,6 +546,7 @@ fn migrated_syntax_rules_reject_legacy_regex_overrides() {
         ("java", "java-thread-yield"),
         ("java", "java-thread-stop"),
         ("python", "py-eval-exec"),
+        ("python", "py-tempfile-mktemp"),
         ("python", "py-bare-except"),
         ("python", "py-assert-in-production"),
         ("python", "py-mutable-default-argument"),
@@ -554,6 +555,8 @@ fn migrated_syntax_rules_reject_legacy_regex_overrides() {
         ("typescript", "ts-eqeqeq"),
         ("typescript", "ts-no-alert"),
         ("typescript", "ts-no-eval"),
+        ("typescript", "ts-no-implied-eval"),
+        ("typescript", "ts-no-new-function"),
         ("typescript", "ts-no-debugger"),
     ] {
         let config = serde_json::json!({
@@ -690,6 +693,63 @@ fn review_rules_ignore_documentation_properties_and_non_command_arguments() {
                 .is_empty(),
             "{id}"
         );
+    }
+}
+
+#[test]
+fn many_sibling_scopes_keep_only_the_unshadowed_java_and_go_targets() {
+    use std::fmt::Write;
+
+    let repository = fixture();
+    let root = repository.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-java, lang-go]\nrules:\n  java-manual-gc: {}\n  go-os-exit: {severity: error}\n",
+    ).unwrap();
+    let go = "package example\nimport proc \"os\"\nvar _ = proc.Environ\ntype local struct{}\nfunc (local) Exit(code int) {}\n";
+    fs::write(root.join("scoped.go"), go).unwrap();
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "retain Go import"]);
+    let mut go = go.to_owned();
+    let mut java = String::from("class Scoped {\n  interface Local { void gc(); }\n");
+    for n in 0..1_600 {
+        writeln!(go, "func f{n}(proc local) {{ proc.Exit(0) }}").unwrap();
+        writeln!(java, "  void f{n}(Local System) {{ System.gc(); }}").unwrap();
+    }
+    let examples = [
+        (
+            "go-os-exit",
+            "scoped.go",
+            go,
+            "func finish() { proc.Exit(0) }\n",
+            "func finish(proc local) { proc.Exit(0) }\n",
+        ),
+        (
+            "java-manual-gc",
+            "Scoped.java",
+            java,
+            "  void finish() { System.gc(); }\n}\n",
+            "  void finish(Local System) { System.gc(); }\n}\n",
+        ),
+    ];
+    for (_, path, body, hit, _) in &examples {
+        fs::write(root.join(path), format!("{body}{hit}")).unwrap();
+    }
+    let result = check(root, 1);
+    for (id, path, body, _, clean) in &examples {
+        let issues = rule(&result, id)["diagnostics"].as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["file"], *path);
+        let line = body.lines().count() + 1;
+        assert_eq!(
+            issues[0]["range"],
+            serde_json::json!({"start_line":line,"end_line":line})
+        );
+        fs::write(root.join(path), format!("{body}{clean}")).unwrap();
+    }
+    let fixed = check(root, 0);
+    for (id, ..) in examples {
+        assert_eq!(rule(&fixed, id)["diagnostics"], serde_json::json!([]));
     }
 }
 

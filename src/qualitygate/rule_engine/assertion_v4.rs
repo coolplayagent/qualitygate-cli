@@ -1,6 +1,6 @@
 //! Bounded version-four evaluation over complete, typed named collections.
 pub use super::operators_v4_facts::{Collection, Record};
-use super::scalar_collections::{self, Atom, Replacement, SetOperation, Work};
+use super::scalar_collections::{self, Atom, Replacement, SetOperation, Text, Work};
 pub use super::scalar_collections::{MissingItem, MissingItems};
 use crate::domain::{Range, operator::*};
 use crate::rule_catalog::operator_v4::Scalar;
@@ -10,8 +10,8 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
 
-type Item = scalar_collections::Item<ExactDecimal>;
-type Value = scalar_collections::Value<ExactDecimal>;
+type Item<'a> = scalar_collections::Item<'a, ExactDecimal>;
+type Value<'a> = scalar_collections::Value<'a, ExactDecimal>;
 
 #[derive(Debug, Serialize)]
 pub struct Outcome {
@@ -48,9 +48,9 @@ struct Fact<'a> {
 }
 struct Engine<'a> {
     facts: Vec<Fact<'a>>,
-    sources: BTreeMap<String, Vec<usize>>,
+    sources: BTreeMap<&'a str, std::ops::Range<usize>>,
     checked: Validated,
-    variables: BTreeMap<String, Item>,
+    variables: Vec<(&'a str, Item<'a>)>,
     work: Work<'a, Location>,
     observations: Vec<Observation>,
     omitted: usize,
@@ -83,7 +83,7 @@ pub fn evaluate_with_budget(
     let mut bytes = 0usize;
     for (name, collection) in collections {
         ensure!(collection.complete, "Source {name} is incomplete");
-        let mut indices = Vec::new();
+        let start = facts.len();
         for (index, record) in collection.records.iter().enumerate() {
             ensure!(!expired(), "Expression exceeded its 30-second deadline");
             record.validate(&collection.source_type, checked.required_fields.get(name))?;
@@ -92,29 +92,30 @@ pub fn evaluate_with_budget(
                 bytes <= MAX_FACT_BYTES && facts.len() < MAX_ENTITIES,
                 "Expression sources exceed 50000 entities or 32 MiB facts"
             );
-            indices.push(facts.len());
             facts.push(Fact {
                 record,
                 source: name,
                 index,
             });
         }
-        sources.insert(name.clone(), indices);
+        sources.insert(name.as_str(), start..facts.len());
     }
     let counts = sources
         .iter()
-        .map(|(name, values)| (name.clone(), values.len()))
+        .map(|(name, values)| ((*name).to_owned(), values.len()))
         .collect();
     let mut engine = Engine {
         facts,
         sources,
         checked,
-        variables: BTreeMap::new(),
+        variables: Vec::new(),
         work: Work::new(expired),
         observations: Vec::new(),
         omitted: 0,
     };
-    let passed = engine.eval(expression, None, "/assertion")?.boolean()?;
+    let passed = engine
+        .eval(expression, None, format_args!("/assertion"))?
+        .boolean()?;
     engine.work.deadline()?;
     Ok(Outcome {
         passed,
@@ -128,12 +129,12 @@ pub fn evaluate_with_budget(
         omitted_observations: engine.omitted,
     })
 }
-impl Engine<'_> {
-    fn string(&mut self, text: &str, current: Option<&Item>) -> Result<Value> {
+impl<'a> Engine<'a> {
+    fn string(&mut self, text: &'a str, current: Option<&Item<'a>>) -> Result<Value<'a>> {
         self.work.allocate(text.len())?;
-        Ok(Value::scalar(Atom::String(Arc::from(text)), current))
+        Ok(Value::scalar(Atom::Text(Text::Input(text)), current))
     }
-    fn scalar(&mut self, scalar: &Scalar, current: Option<&Item>) -> Result<Value> {
+    fn scalar(&mut self, scalar: &'a Scalar, current: Option<&Item<'a>>) -> Result<Value<'a>> {
         Ok(match scalar {
             Scalar::Bool(v) => Value::scalar(Atom::Bool(*v), current),
             Scalar::Number(v) => Value::scalar(Atom::Number(ExactDecimal::from_i64(*v)), current),
@@ -141,21 +142,21 @@ impl Engine<'_> {
             Scalar::String(v) => self.string(v, current)?,
         })
     }
-    fn source(&mut self, name: &str) -> Result<Value> {
-        let len = self
+    fn source(&mut self, name: &str) -> Result<Value<'a>> {
+        let indices = self
             .sources
             .get(name)
-            .ok_or_else(|| anyhow::anyhow!("Unavailable source: {name}"))?
-            .len();
+            .ok_or_else(|| anyhow::anyhow!("Unavailable source: {name}"))?;
+        let len = indices.len();
         self.work.step(len)?;
         self.work
             .allocate(len.saturating_mul(std::mem::size_of::<Item>()))?;
         Ok(Value::Collection(
-            self.sources[name]
-                .iter()
+            indices
+                .clone()
                 .map(|i| Item {
-                    atom: Atom::Entity(*i),
-                    origin: Some(*i),
+                    atom: Atom::Entity(i),
+                    origin: Some(i),
                 })
                 .collect(),
         ))
@@ -197,13 +198,14 @@ impl Engine<'_> {
         }
     }
 
-    fn observe(&mut self, pointer: &str, current: Option<&Item>) {
+    // Keep paths on the evaluation stack. Only retained evidence needs a string.
+    fn observe(&mut self, pointer: std::fmt::Arguments<'_>, current: Option<&Item<'a>>) {
         if self.observations.len() >= 64 {
             self.omitted += 1;
             return;
         }
         self.observations.push(Observation {
-            expression_path: pointer.into(),
+            expression_path: pointer.to_string(),
             current: current
                 .and_then(|v| v.origin)
                 .map(|i| Self::location(&self.facts, i)),
@@ -212,12 +214,35 @@ impl Engine<'_> {
                 .iter()
                 .filter_map(|(name, item)| {
                     item.origin
-                        .map(|i| (name.clone(), Self::location(&self.facts, i)))
+                        .map(|i| ((*name).to_owned(), Self::location(&self.facts, i)))
                 })
                 .collect(),
         });
     }
-    fn eval(&mut self, expression: &Expr, current: Option<&Item>, pointer: &str) -> Result<Value> {
+    // Validation bounds lexical depth. A binding lives for one recursive call.
+    fn eval_bound(
+        &mut self,
+        expression: &'a Expr,
+        binding: Option<&'a str>,
+        item: &Item<'a>,
+        pointer: std::fmt::Arguments<'_>,
+    ) -> Result<Value<'a>> {
+        if let Some(name) = binding {
+            self.variables.push((name, item.clone()));
+        }
+        let outcome = self.eval(expression, Some(item), pointer);
+        if binding.is_some() {
+            self.variables.pop();
+        }
+        outcome
+    }
+
+    fn eval(
+        &mut self,
+        expression: &'a Expr,
+        current: Option<&Item<'a>>,
+        pointer: std::fmt::Arguments<'_>,
+    ) -> Result<Value<'a>> {
         self.work.step(1)?;
         use Expr::*;
         let value = match expression {
@@ -231,13 +256,17 @@ impl Engine<'_> {
             Source { name } => self.source(name)?,
             Var { name } => Value::Item(
                 self.variables
-                    .get(name)
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value)
                     .ok_or_else(|| anyhow::anyhow!("Unbound variable: {name}"))?
                     .clone(),
             ),
             Field { name, of } => {
                 let item = if let Some(of) = of {
-                    self.eval(of, current, &format!("{pointer}/of"))?.item()?
+                    self.eval(of, current, format_args!("{pointer}/of"))?
+                        .item()?
                 } else {
                     current
                         .cloned()
@@ -246,13 +275,12 @@ impl Engine<'_> {
                 let Atom::Entity(index) = item.atom else {
                     bail!("Field target must be an entity");
                 };
-                let scalar = self.facts[index]
-                    .record
+                let record = self.facts[index].record;
+                let scalar = record
                     .fields
                     .get(name)
-                    .ok_or_else(|| anyhow::anyhow!("Required typed field unavailable: {name:?}"))?
-                    .clone();
-                let value = self.scalar(&scalar, Some(&item))?;
+                    .ok_or_else(|| anyhow::anyhow!("Required typed field unavailable: {name:?}"))?;
+                let value = self.scalar(scalar, Some(&item))?;
                 use crate::rule_catalog::operator_v4::Field;
                 if matches!(name, Field::Path | Field::LeftPath | Field::RightPath) {
                     value.path()?
@@ -265,7 +293,7 @@ impl Engine<'_> {
                 let mut result = all;
                 for (index, arg) in args.iter().enumerate() {
                     let v = self
-                        .eval(arg, current, &format!("{pointer}/args/{index}"))?
+                        .eval(arg, current, format_args!("{pointer}/args/{index}"))?
                         .boolean()?;
                     if all {
                         result &= v;
@@ -277,7 +305,7 @@ impl Engine<'_> {
             }
             Not { arg } => {
                 let value = self
-                    .eval(arg, current, &format!("{pointer}/arg"))?
+                    .eval(arg, current, format_args!("{pointer}/arg"))?
                     .boolean()?;
                 Value::scalar(Atom::Bool(!value), current)
             }
@@ -297,21 +325,20 @@ impl Engine<'_> {
                 predicate,
             } => {
                 let items = self
-                    .eval(input, current, &format!("{pointer}/input"))?
+                    .eval(input, current, format_args!("{pointer}/input"))?
                     .collection()?;
                 let mut result = matches!(expression, All { .. });
                 let mut output = Vec::new();
                 for item in items {
                     self.work.step(1)?;
-                    if let Some(name) = binding {
-                        self.variables.insert(name.clone(), item.clone());
-                    }
-                    let outcome =
-                        self.eval(predicate, Some(&item), &format!("{pointer}/predicate"));
-                    if let Some(name) = binding {
-                        self.variables.remove(name);
-                    }
-                    let passed = outcome?.boolean()?;
+                    let passed = self
+                        .eval_bound(
+                            predicate,
+                            binding.as_deref(),
+                            &item,
+                            format_args!("{pointer}/predicate"),
+                        )?
+                        .boolean()?;
                     match expression {
                         All { .. } => result &= passed,
                         Any { .. } => result |= passed,
@@ -334,21 +361,24 @@ impl Engine<'_> {
                 body,
             } => {
                 let items = self
-                    .eval(input, current, &format!("{pointer}/input"))?
+                    .eval(input, current, format_args!("{pointer}/input"))?
                     .collection()?;
                 let mut output = Vec::new();
                 for item in items {
                     self.work.step(1)?;
-                    self.variables.insert(binding.clone(), item.clone());
-                    let outcome = self.eval(body, Some(&item), &format!("{pointer}/body"));
-                    self.variables.remove(binding);
-                    self.work.push(&mut output, outcome?.item()?)?;
+                    let outcome = self.eval_bound(
+                        body,
+                        Some(binding),
+                        &item,
+                        format_args!("{pointer}/body"),
+                    )?;
+                    self.work.push(&mut output, outcome.item()?)?;
                 }
                 Value::Collection(output)
             }
             Count { input } => {
                 let items = self
-                    .eval(input, current, &format!("{pointer}/input"))?
+                    .eval(input, current, format_args!("{pointer}/input"))?
                     .collection()?;
                 Value::scalar(
                     Atom::Number(ExactDecimal::from_i64(items.len() as i64)),
@@ -357,25 +387,25 @@ impl Engine<'_> {
             }
             Distinct { input } => {
                 let items = self
-                    .eval(input, current, &format!("{pointer}/input"))?
+                    .eval(input, current, format_args!("{pointer}/input"))?
                     .collection()?;
                 Value::Collection(self.work.distinct(items)?)
             }
             Contains { input, value } => {
                 let items = self
-                    .eval(input, current, &format!("{pointer}/input"))?
+                    .eval(input, current, format_args!("{pointer}/input"))?
                     .collection()?;
                 let value = self
-                    .eval(value, current, &format!("{pointer}/value"))?
+                    .eval(value, current, format_args!("{pointer}/value"))?
                     .item()?;
                 Value::scalar(Atom::Bool(self.work.contains(&items, &value)?), current)
             }
             Subset { left, right } | Difference { left, right } => {
                 let left = self
-                    .eval(left, current, &format!("{pointer}/left"))?
+                    .eval(left, current, format_args!("{pointer}/left"))?
                     .collection()?;
                 let right = self
-                    .eval(right, current, &format!("{pointer}/right"))?
+                    .eval(right, current, format_args!("{pointer}/right"))?
                     .collection()?;
                 let mode = if matches!(expression, Subset { .. }) {
                     SetOperation::Subset
@@ -393,10 +423,10 @@ impl Engine<'_> {
                 right,
             } => {
                 let left = self
-                    .eval(left, current, &format!("{pointer}/left"))?
+                    .eval(left, current, format_args!("{pointer}/left"))?
                     .item()?;
                 let right = self
-                    .eval(right, current, &format!("{pointer}/right"))?
+                    .eval(right, current, format_args!("{pointer}/right"))?
                     .item()?;
                 Value::scalar(
                     Atom::Bool(self.work.compare(&left, *relation, &right)?),
@@ -405,7 +435,7 @@ impl Engine<'_> {
             }
             In { value, set } => {
                 let value = self
-                    .eval(value, current, &format!("{pointer}/value"))?
+                    .eval(value, current, format_args!("{pointer}/value"))?
                     .item()?;
                 let mut found = false;
                 for scalar in set {
@@ -416,11 +446,12 @@ impl Engine<'_> {
             }
             Matches { value, pattern } => {
                 let value = self
-                    .eval(value, current, &format!("{pointer}/value"))?
+                    .eval(value, current, format_args!("{pointer}/value"))?
                     .string()?;
+                let value = value.as_str();
                 self.work.scan(value.len())?;
                 Value::scalar(
-                    Atom::Bool(self.checked.patterns[pattern].is_match(&value)),
+                    Atom::Bool(self.checked.patterns[pattern].is_match(value)),
                     current,
                 )
             }
@@ -428,19 +459,21 @@ impl Engine<'_> {
                 let mut output = std::string::String::new();
                 for (index, arg) in args.iter().enumerate() {
                     let value = self
-                        .eval(arg, current, &format!("{pointer}/args/{index}"))?
+                        .eval(arg, current, format_args!("{pointer}/args/{index}"))?
                         .string()?;
+                    let value = value.as_str();
                     self.work.scan(value.len())?;
                     self.work.allocate(value.len())?;
-                    output.push_str(&value);
+                    output.push_str(value);
                 }
-                self.string(&output, current)?
+                self.work.allocate(output.len())?;
+                Value::scalar(Atom::Text(Text::Computed(Arc::from(output))), current)
             }
             Replace { value, from, to }
             | ReplacePrefix { value, from, to }
             | ReplaceSuffix { value, from, to } => {
                 let value = self
-                    .eval(value, current, &format!("{pointer}/value"))?
+                    .eval(value, current, format_args!("{pointer}/value"))?
                     .item()?;
                 let mode = match expression {
                     ReplacePrefix { .. } => Replacement::Prefix,

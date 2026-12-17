@@ -125,7 +125,9 @@ fn evaluate_since(expression: &Expr, facts: Facts<'_>, started: Instant) -> Resu
         observations: Vec::new(),
         omitted_observations: 0,
     };
-    let passed = engine.eval(expression, None, "/expression")?.boolean()?;
+    let passed = engine
+        .eval(expression, None, format_args!("/expression"))?
+        .boolean()?;
     engine.deadline()?;
     Ok(Outcome {
         passed,
@@ -138,7 +140,8 @@ fn evaluate_since(expression: &Expr, facts: Facts<'_>, started: Instant) -> Resu
 }
 
 impl<'a> Engine<'a> {
-    fn observe(&mut self, location: &str, current: Option<usize>) {
+    // Keep paths on the evaluation stack. Only retained evidence needs a string.
+    fn observe(&mut self, location: std::fmt::Arguments<'_>, current: Option<usize>) {
         if self.observations.len() >= 64 {
             self.omitted_observations += 1;
             return;
@@ -152,7 +155,7 @@ impl<'a> Engine<'a> {
         let name = entity.map(|e| preview(e.name, 256));
         let file = entity.and_then(|e| e.path).map(|p| preview(p, 1024));
         self.observations.push(Observation {
-            expression_path: location.into(),
+            expression_path: location.to_string(),
             entity_index: current,
             name_truncated: name.as_ref().is_some_and(|(_, t)| *t),
             name: name.map(|(s, _)| s),
@@ -212,7 +215,7 @@ impl<'a> Engine<'a> {
         &mut self,
         expression: &'e Expr,
         current: Option<usize>,
-        location: &str,
+        location: std::fmt::Arguments<'_>,
     ) -> Result<Value<'e>>
     where
         'a: 'e,
@@ -243,7 +246,7 @@ impl<'a> Engine<'a> {
                 let mut result = conjunction;
                 for (index, arg) in args.iter().enumerate() {
                     let value = self
-                        .eval(arg, current, &format!("{location}/args/{index}"))?
+                        .eval(arg, current, format_args!("{location}/args/{index}"))?
                         .boolean()?;
                     result = if conjunction {
                         result & value
@@ -255,14 +258,14 @@ impl<'a> Engine<'a> {
             }
             Expr::Not { arg } => Ok(Value::Bool(
                 !self
-                    .eval(arg, current, &format!("{location}/arg"))?
+                    .eval(arg, current, format_args!("{location}/arg"))?
                     .boolean()?,
             )),
             Expr::All { input, predicate }
             | Expr::Any { input, predicate }
             | Expr::Filter { input, predicate } => {
                 let collection = self
-                    .eval(input, current, &format!("{location}/input"))?
+                    .eval(input, current, format_args!("{location}/input"))?
                     .collection()?;
                 let all = matches!(expression, Expr::All { .. });
                 let filter = matches!(expression, Expr::Filter { .. });
@@ -271,7 +274,7 @@ impl<'a> Engine<'a> {
                 for index in collection {
                     self.step(1)?;
                     let value = self
-                        .eval(predicate, Some(index), &format!("{location}/predicate"))?
+                        .eval(predicate, Some(index), format_args!("{location}/predicate"))?
                         .boolean()?;
                     result = if all { result & value } else { result | value };
                     if filter && value {
@@ -285,7 +288,7 @@ impl<'a> Engine<'a> {
                 })
             }
             Expr::Count { input } => Ok(Value::Number(
-                self.eval(input, current, &format!("{location}/input"))?
+                self.eval(input, current, format_args!("{location}/input"))?
                     .collection()?
                     .len() as i64,
             )),
@@ -294,12 +297,12 @@ impl<'a> Engine<'a> {
                 relation,
                 right,
             } => {
-                let left = self.eval(left, current, &format!("{location}/left"))?;
-                let right = self.eval(right, current, &format!("{location}/right"))?;
+                let left = self.eval(left, current, format_args!("{location}/left"))?;
+                let right = self.eval(right, current, format_args!("{location}/right"))?;
                 Ok(Value::Bool(self.compare(&left, *relation, &right)?))
             }
             Expr::In { value, set } => {
-                let value = self.eval(value, current, &format!("{location}/value"))?;
+                let value = self.eval(value, current, format_args!("{location}/value"))?;
                 let mut found = false;
                 for item in set {
                     self.step(1)?;
@@ -309,7 +312,7 @@ impl<'a> Engine<'a> {
             }
             Expr::Matches { value, pattern } => {
                 let value = self
-                    .eval(value, current, &format!("{location}/value"))?
+                    .eval(value, current, format_args!("{location}/value"))?
                     .string()?;
                 self.scan(value.len())?;
                 let regex = self

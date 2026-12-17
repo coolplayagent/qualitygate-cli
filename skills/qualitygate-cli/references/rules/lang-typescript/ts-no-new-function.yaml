@@ -1,8 +1,8 @@
 id: ts-no-new-function
-version: 1
-description: Review dynamic Function constructor calls
+version: 2
+description: Review Function constructor calls with or without new on changed JavaScript or TypeScript lines
 spec: "Use declared functions or an explicit dispatch table for dynamic behavior."
-implementation: source-pattern
+implementation: language-syntax
 language: [typescript]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [typescript]
-    prohibited_patterns:
-      typescript: ['\bnew\s+Function\s*\(']
 standard_refs:
   - {source_id: eslint-rules, controls: [javascript-lints]}
 lifecycle_inputs: [ts-no-new-function-review]

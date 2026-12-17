@@ -273,6 +273,8 @@ pub mod source_analysis {
     pub mod language_shell;
     #[path = "syntax/mod.rs"]
     pub mod syntax;
+    #[path = "typescript_calls.rs"]
+    pub(crate) mod typescript_calls;
 }
 
 #[path = "../../src/qualitygate/test_effectiveness"]

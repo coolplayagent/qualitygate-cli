@@ -35,21 +35,26 @@ rules:
 `cpp-no-reinterpret-cast` 到 `cpp-no-using-namespace-in-header` 的七条 C++ 规则。
 它们跳过注释和字面量，识别跨行语法，并检查与新增行相交的节点；已有头文件的修改也在范围内，
 C++ 规则将 `.h` 按 C++ 解析。只支持 `paths` 与固定的 `languages` 参数。
-API 规则排除成员调用和其他命名空间，但不能解析非限定名称的遮蔽关系。宏展开、条件编译和
+API 规则可识别 `(atoi)(s)` 和 `(std::system)(cmd)` 等带括号的调用，排除成员调用和其他命名空间。
+非限定名称的遮蔽和有歧义的 C++ 类型转换仍需复核。对 `std::unique_ptr` 和 `std::shared_ptr`，
+只检查首个实参中的直接 `new`，允许用括号包裹分配表达式。同一声明有多个变量时，修改共享类型会检查
+各个变量，修改单个初始化式只检查对应的变量。宏展开、条件编译和
 类型/符号解析仍需外部分析器。语法错误和资源超限报告未完成。原有正则规则继续保留明确的文本局限。
 
 内部 Python V3.4、Go V3.4、Shell V2.2 与 JavaScript/TypeScript V3.2 规则分别引用
 `internal-python-coding`、`internal-go-coding`、`internal-shell-coding` 和
-`internal-typescript-coding` 来源。含六条 Java 规则在内，32 条结构化规则采用有界
+`internal-typescript-coding` 来源。含六条 Java 规则在内，35 条结构化规则采用有界
 `language-syntax` 语法树分析，结合 Go 导入绑定、
 TypeScript 局部作用域和 Shell 命令操作数。注释与字面文本不触发诊断，插值中的执行表达式仍受检查。
 解析失败或预算耗尽报告未完成；跨文件类型、运行时展开和数据流仍需外部分析器或人工复核。
 具体边界见[内置规则指南](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews)。
 
-**已有策略升级。** `go-dot-import`、`go-relative-import-path`、`java-empty-catch`、
+**已有策略升级。** 自 v1.9.0 以来，以下 19 条变更代码规则已迁移到 v2 语法检查。
+`go-dot-import`、`go-relative-import-path`、`java-empty-catch`、
 `java-finally-exit`、`java-manual-gc`、`java-thread-yield`、`java-thread-stop`、`java-implicit-locale`、
-`py-eval-exec`、`py-bare-except`、`py-mutable-default-argument`、
-`py-assert-in-production`、`ts-eqeqeq`、`ts-no-alert`、`ts-no-eval` 和 `ts-no-debugger` 的 v2 按命中变更 token 的语法结构计数，
+`py-eval-exec`、`py-tempfile-mktemp`、`py-bare-except`、`py-mutable-default-argument`、
+`py-assert-in-production`、`ts-eqeqeq`、`ts-no-alert`、`ts-no-eval`、
+`ts-no-new-function`、`ts-no-implied-eval` 和 `ts-no-debugger` 按命中变更 token 的语法结构计数，
 一行可以有多个命中。支持 `paths` 和固定 `languages`。升级前应复核并移除 `prohibited_patterns`
 覆盖参数。冻结的 v1 定义仍按原正则检查并统计新增行。本次变更不会自动启用规则。
 
@@ -60,10 +65,27 @@ Java 检查显式调用的 `System.gc()`、`Runtime.getRuntime().gc()` 和 `Thre
 `thread.stop();` 的识别。静态导入和外部工厂的返回类型需要其他证据。
 
 JavaScript 与 TypeScript 检查未被遮蔽的全局 `alert`、`confirm`、`prompt`、`eval` 调用，
-以及 `window`、`globalThis` 上的静态成员调用。Python 检查内置 `eval` 与 `exec`，
-支持显式导入和简单别名。只改后续行参数不会重新报告已有调用。
+以及 `window`、`globalThis` 上的静态成员调用。也识别 `(0, eval)(code)` 和
+`const {prompt: ask} = window; ask(message)` 等间接调用。调用目标或左括号有改动才触发。
+标签模板和以 `new` 调用对话框函数或 `eval` 的形式不在这两条规则的范围内。
+`ts-no-new-function` 检查全局
+`Function` 的直接调用和带 `new` 的构造，含省略括号的 `new Function`。触发范围从
+表达式起始位置到左括号，没有括号时到构造目标末尾。`ts-no-implied-eval` 还会复核
+`setTimeout` 和 `setInterval` 首个参数的改动，识别字符串、模板、简单字符串别名和
+含已知字符串的拼接。只改延迟时间不会触发。四条规则均支持简单赋值、局部别名、全局对象的静态成员和
+第一层对象解构。改写已知全局函数或删除对应的静态属性，会影响通过 `window`、`globalThis` 及其别名读取的值。
+例如执行 `const saved = eval; window.eval = parse;` 后，`saved(code)` 仍调用原函数。
+局部声明只遮蔽直接使用的名称。仅类型导入不会遮蔽运行时的值。
+动态键、任意对象的属性改写、包装函数与实际执行路径仍需另证。
+
+Python 检查内置 `eval`、`exec` 和 `tempfile.mktemp` 的调用，支持显式导入和简单别名。
+例如 `run, create = eval, tmp.mktemp` 按位置绑定两个名称，`run, create = create, run`
+读取交换前的两个值。解包限于一层名称和等长的元组或列表，不推断星号展开和动态可迭代对象。
+独立片段可直接写 `tempfile.mktemp()`，单独的 `mktemp()` 需要有明确的来源绑定。
+跨行调用也要求调用目标或左括号有变更。只改后续行参数不会重新报告已有调用。
 函数内的别名按外层函数和模块中最后可见的绑定解析。同一函数中后续的赋值仍会占用局部名称。
 这种静态近似不能确定函数实际调用与外层重新赋值的先后顺序。
+
 Python 可变默认值按外层作用域解析。例如 `def f(list, x=list()): ...` 中的形参
 `list` 不会遮蔽求默认值时使用的外部构造器。仅有类型注解、没有赋值的名称在函数中占用局部名称，
 在模块或类中保留原值。调用本地无参函数或其别名时，若唯一语句直接返回列表、字典、

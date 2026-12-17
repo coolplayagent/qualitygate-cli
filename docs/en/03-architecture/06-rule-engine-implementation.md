@@ -180,6 +180,11 @@ missing files and budget exhaustion propagate as incomplete execution.
 
 The rules inspect goto statements, direct calls, cast call nodes, delete/this,
 NULL expressions, explicit smart-pointer construction and using-directives.
+For a parenthesized C++ callee, the parser can emit a cast. The matcher
+accepts that form only for a bare qualified API name with a parenthesized
+operand. Pointer declarators and type qualifiers disqualify it. Smart-pointer
+matches require a direct allocation in the first argument. A declarator and
+its shared type provide the changed tokens for that allocation.
 Numeric object macros are parsed as single literal expressions, including
 optional signs, parentheses and trailing comments. Member calls and unrelated
 qualified APIs are excluded; symbol resolution, aliases, preprocessing and
@@ -188,7 +193,7 @@ globs are the only parameters; regex overrides are rejected.
 
 ### `language-syntax`
 
-`builtin_rules::language_syntax` evaluates 32 Java/Python/Go/Shell/TypeScript
+`builtin_rules::language_syntax` evaluates 35 Java/Python/Go/Shell/TypeScript
 reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
 and changed-token traversal; `language_bindings` owns file-local Go imports, Java receivers and
 TypeScript scopes; `language_shell` decodes static command operands without
@@ -200,9 +205,9 @@ shared built-in time/output limits still apply. Parse errors, invalid UTF-8 and
 budget exhaustion remain incomplete, never successful empty results.
 
 The 142 built-in definitions use 21 implementation IDs. Of those definitions,
-70 use `source-pattern`, 32 use `language-syntax`, 10 use `native-syntax`,
-four use `file-pattern` and four use `file-syntax`. Sixteen changed-code and
-four added-file rules moved to syntax in this revision.
+67 use `source-pattern`, 35 use `language-syntax`, 10 use `native-syntax`,
+four use `file-pattern` and four use `file-syntax`. Since v1.9.0, nineteen
+changed-code and four added-file rules have moved to syntax.
 The catalog still requires explicit policy selection.
 
 The expression range in a diagnostic can exceed the trigger. For Python
@@ -211,13 +216,44 @@ counts. For SQL formatting, review edits to the callee or first argument.
 Changing only later bound parameters cannot revive an old finding. A TypeScript
 loose comparison needs a changed operator. Python mutable defaults need a
 changed value. Java checks zero-argument method invocations. Case conversion
-uses only the name and arguments as its trigger. Browser dialogs and direct evaluation calls require
+uses only the name and arguments as its trigger. Browser dialogs and evaluation calls require
 a change from the callee through the opening parenthesis. The file-local Python
 index evaluates defaults in the enclosing scope, resolves simple aliases and
 excludes shadowed constructors. It reserves local names first, then resolves
 assignments in source order within each scope, outer groups before deferred
-bodies. Class suites run before the new class name binds. A generator evaluates
+bodies. For flat unpacking from an equal-length tuple or list, resolve each
+source at its own position and publish all bindings at the assignment end.
+Sparse and full selection use the same pairing. Unknown or starred sources
+reserve the names without claiming a value. Class suites run before the new
+class name binds. A generator evaluates
 its first iterable immediately and defers the body.
+The Python index distinguishes the `tempfile` module from its `mktemp` callable.
+
+`language_bindings` indexes the earliest visible declaration per name and
+scope for Go, Java and implicit JavaScript `arguments`. Each lookup walks
+the use's ancestors, stopping at the owning function for `arguments`.
+Declarations in sibling functions add no lookup steps.
+Go package and sleep checks retain imports, binding declarations, calls and
+potential references, including bare names from dot imports. Parsing and the
+first traversal still cover the entire file. Without an `unsafe` import,
+the resolver skips the second lookup of selectors for `unsafe` references.
+`go-os-exit` anchors a finding to the changed import when available and to
+the call when the import is retained.
+
+`typescript_calls` resolves browser dialogs, `eval`, `Function` and timers
+together. It reserves lexical names before resolving assignments
+and first-level destructuring. Separate histories for local names and known
+global functions keep static writes through browser aliases visible from the
+unshadowed bare name and vice versa. Parentheses preserve an assignment
+target. Deleting a static browser property invalidates it. A sequence such
+as `delete (0, window.eval)` leaves the property intact. Saved aliases retain
+the value at the time of assignment. A conditional write invalidates the outer value.
+The resolver uses the final visible outer binding for deferred functions.
+The constructor trigger starts at `new` when present, including a keyword
+split from the operand by comments or line breaks. Adding `new` on the line
+above `Build(raw).bind(null)` produces a span from the keyword through
+`Build(raw)`. The trailing `.bind(null)` is a separate call. A timer needs a
+known string in the first argument. Only tokens through that argument can trigger it.
 The Java type index checks declared fields,
 parameters, local classes, casts and simple initializers for Thread receivers.
 See [rule boundaries](../02-reference/02-rules.md).
@@ -244,48 +280,93 @@ cache retains no default-specific targets.
 
 `source_analysis::syntax::Cache` retains complete review trees by path,
 content digest and language. Path distinguishes TSX from TypeScript.
-Structural facts, call sites and trees share 4,096 slots and a 32 MiB estimated retention
-budget. Tree charges account for source length and descendant count. This
+Structural facts, call sites, native locations and trees share 4,096 slots
+and a 32 MiB estimated retention budget. Tree charges account for source length and descendant count. This
 estimate does not bound process RSS. Oversized entries are evaluated without
 retention. A failed parse or a recovered shell tree never satisfies another
-check. Each rule rebuilds its changed-token view and independently enforces
-scope, traversal, deadline and diagnostic limits. Sorted leaf positions allow
+check. Only identical edit selections can reuse completed changed-call facts.
+Each rule enforces its scope, deadline and diagnostic limits. Sorted leaf positions allow
 one search per new changed row instead of a tree-set search for every token.
 For a rule with fixed node kinds, the matcher keeps only those nodes and
 changed leaves within their subtrees, including nested interpolations. It
 charges discarded matching steps to the same work limit. Shell checks and
 binding lookups keep the context required by their scopes.
 
-For an added file, `no-print`, `no-os-path`, `no-test-sleep` and `py-eval-exec`
+For an added file, `no-print`, `no-os-path`, `no-test-sleep`, `py-eval-exec` and `py-tempfile-mktemp`
 share one completed Python call resolution per path and content digest. The retained array contains
 targets, source ranges and the end of any multiline callee through its opening
-parenthesis. All four use the same traversal and binding work limits.
-The changed-line rule checks the current diff's row for a single-line callee.
-For a multiline callee it checks the actual changed tokens, excluding comments.
+parenthesis. All five use the same traversal and binding work limits.
+Lookup checks the name before traversing parent scopes. A name absent
+from the binding index uses the unbound-name rules immediately. A local
+annotation without a value reserves its name. For indexed names, lookup
+still handles `global` and `nonlocal` and consults each scope in source order.
+Each changed-line rule checks the first row of the callee in the current diff.
+When that row is selected, the cached call position suffices even after eviction
+of the tree. A multiline callee whose first row is unchanged still needs its
+changed tokens checked, excluding comments.
 Each added-file rule applies its own scope. Incomplete resolutions, selected
 rows and diagnostics never enter the array. Mutable defaults use a separate
 index built on demand for changed calls. Literals need no name lookup.
 
-For an edited Python file, `py-eval-exec` parses and validates the entire
-module. It can stop building the binding index after the complete top-level
+For an edited Python file, `py-eval-exec` and `py-tempfile-mktemp` require a
+complete module parse. The binding index can stop after the complete top-level
 statement containing the last edited line. An edit inside a function, lambda
 or generator expression needs bindings through the end of the file.
 
-For up to 64 edited lines in a tree with over 100,000 nodes, start from
-whole top-level statements touching the edits. Find statements containing
-the exact spelling of a target name, then follow alias sources until no
-new names remain. A text hit can include extra context such as a comment.
+For up to 64 edited lines, these rules and the four TypeScript call checks
+select whole top-level statements touching the edits when the tree exceeds
+100,000 nodes. The same optimization applies from 25,000 nodes if the root
+has at least 64 named children and at least 16 per edited line.
+TypeScript includes adjacent statements for split constructors and searches
+to EOF for lexical declarations. Search for the exact spelling of a target
+name. Skip simple reads in call targets, arguments and assignment values.
+Keep looking for writes in the same statement, including nested assignments
+in arguments. Follow assignment sources only when their destinations are
+needed. Consume each edge once, including in cycles.
+The TypeScript resolver follows arguments only after
+identifying a timer, then follows its first argument under the same budget.
+An edit with no candidate call needs no name search.
+Ignore occurrences embedded in longer ASCII identifiers. A text hit can
+still include extra context such as a comment.
 Only the parser and lexical bindings decide matches. Read the resulting
 statements in source order. Each name search charges one step per 128 bytes
-rounded up, plus work for hits and syntax. The edit-specific view never
-enters the shared call cache. Dense references or too much work still give
+rounded up, plus work for hits and syntax. Dense references or too much work still give
 an incomplete check under the original time, byte and work limits.
 
-C and C++ checks retain the preorder positions and kinds of the nodes
-visited outside comments and literal contents. Their array size counts
-against the same retention budget. A rule seeks its candidate kinds in the
-immutable tree and verifies each position before matching. It charges the
-full traversal count plus its own changed-token and macro work.
+For modified Python files and all four TypeScript checks, a separate table stores
+the operation and original byte and line ranges of changed calls. Its key
+includes the path, grammar, source digest and a digest of the exact sorted
+changed rows. Above 65,536 rows, compute the result without retaining it.
+Empty completed selections are reusable. Failed traversals, borrowed nodes,
+rule settings and verdicts never enter this table. It shares the existing
+retention budget. Subsequent rules can reuse the call sites even if the
+tree was too large to retain.
+
+These six call checks and the ten native syntax checks use up to four workers per rule.
+The worker pool can run a batch in parallel at 16 files or at two or more
+files totaling at least 128 KiB. The largest input further limits concurrency
+to at most 4 MiB of simultaneous source bytes. For unequal inputs totaling
+at least 128 KiB, divide files in snapshot order into contiguous batches.
+A binary search finds the smallest possible maximum byte count per batch.
+At each trial limit, packing in order determines how many workers are needed.
+Any spare workers split the longest remaining runs. This keeps diagnostics
+and error selection in file order. The shared output budget is
+charged before buffering each diagnostic. Only successful batches are combined,
+in file order. Any failure keeps the check incomplete.
+
+C and C++ checks count the full walk outside comments and literal contents.
+They retain preorder positions in seven groups, including a shared group
+for calls and casts. After verifying the positions in the immutable tree,
+the adapter records node kinds, source ranges and selection work for ten
+syntax targets. The records can outlive the tree. Reuse requires the same
+path, grammar, content and set of changed lines. Even an empty selection
+requires a complete parse. Allocated capacities for positions and selected
+sites both count against the retention budget. Each rule pays for the full
+walk and its own changed-token work. Exhausting that allowance blocks the
+affected target independently of the others. Selection charges a node before
+skipping descendants whose range misses every edit. Object macro records
+hold the range of the replacement text and its selection cost. The macro
+rule parses replacements itself. Only numeric values incur that selection cost.
 
 ### `source-pattern`
 
@@ -497,6 +578,16 @@ V2 adds a typed expression evaluator over the selected complete facts, sharing
 one budget across nested operations. Fixed assertions remain additive. See the
 [operator reference](../02-reference/02-rules.md) for evaluation and
 incomplete-evidence semantics.
+
+V2–V4 defer rendering expression paths until a false observation or missing
+item is retained. All branches still run, including those after a decisive
+boolean operand. V3 and V4 represent each collection as a contiguous range
+of fact indices and keep lexical bindings on a stack bounded by expression
+depth. String literals and field values borrow their input. Concatenation
+and replacement produce shared strings. Comparisons use the text in either
+case. Only path fields and their direct replacements qualify for path previews.
+Reported locations keep the original source and source-relative entity index.
+Borrowed values still count against the same byte budgets.
 
 ## External lint/report implementation
 

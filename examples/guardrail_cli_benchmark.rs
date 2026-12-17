@@ -285,19 +285,41 @@ async fn validate(
 // separate repeated parsing from a large diff with very few changed lines.
 #[derive(Clone, Copy)]
 enum RuleSuite {
-    Headers,
+    Headers(usize, &'static str),
     Sparse,
     SparseSyntax,
     Bindings,
+    PythonCalls,
+    AddedPythonCalls,
+    TypeScriptCalls,
+    BrowserGlobals,
+    EditedPython,
+    EditedTypeScript,
+    MixedTypeScript,
 }
 
+const HEADERS: RuleSuite = RuleSuite::Headers(480, "v + 7");
+const LARGE_HEADERS: RuleSuite = RuleSuite::Headers(2_000, "compute(v)");
 const FUNCTIONS: usize = 1_400;
 const RETAINED_ROWS: usize = 60_000;
+const BEFORE_CALLS: usize = 25_000;
+const UNRELATED_CALLS: usize = 6_000;
+const SHADOWS: usize = 800;
+const BROWSER_SCOPES: usize = 400;
+const RETAINED_ASSIGNMENTS: usize = 6_000;
 
 impl RuleSuite {
+    fn assignments(self, index: usize) -> usize {
+        if matches!(self, Self::MixedTypeScript) && index >= 4 {
+            10
+        } else {
+            RETAINED_ASSIGNMENTS
+        }
+    }
+
     fn rules(self) -> &'static [&'static str] {
         match self {
-            Self::Headers => &[
+            Self::Headers(..) => &[
                 "cpp-use-nullptr",
                 "c-no-atoi",
                 "c-no-goto",
@@ -322,7 +344,12 @@ impl RuleSuite {
                 "py-tls-verify-disabled",
                 "py-yaml-unsafe-load",
             ],
-            Self::SparseSyntax => &["py-eval-exec"],
+            Self::SparseSyntax | Self::EditedPython => &["py-eval-exec"],
+            Self::PythonCalls | Self::AddedPythonCalls => &["py-tempfile-mktemp", "py-eval-exec"],
+            Self::TypeScriptCalls => &["ts-no-new-function", "ts-no-implied-eval"],
+            Self::BrowserGlobals | Self::EditedTypeScript | Self::MixedTypeScript => {
+                &["ts-no-eval", "ts-no-alert"]
+            }
             Self::Bindings => &[
                 "no-print",
                 "no-os-path",
@@ -335,17 +362,28 @@ impl RuleSuite {
 
     fn files(self) -> usize {
         match self {
-            Self::Headers => 8,
-            Self::Sparse | Self::SparseSyntax => 6,
-            Self::Bindings => 4,
+            Self::Headers(..) => 8,
+            Self::Sparse | Self::SparseSyntax | Self::PythonCalls | Self::AddedPythonCalls => 6,
+            Self::Bindings | Self::TypeScriptCalls => 4,
+            Self::BrowserGlobals | Self::MixedTypeScript => 16,
+            Self::EditedPython | Self::EditedTypeScript => 6,
         }
     }
 
     fn path(self, index: usize) -> String {
         match self {
-            Self::Headers => format!("orders_{index}.hpp"),
-            Self::Sparse | Self::SparseSyntax => format!("orders_{index}.py"),
+            Self::Headers(..) => format!("orders_{index}.hpp"),
+            Self::Sparse
+            | Self::SparseSyntax
+            | Self::PythonCalls
+            | Self::AddedPythonCalls
+            | Self::EditedPython => {
+                format!("orders_{index}.py")
+            }
             Self::Bindings => format!("orders_{index}_test.py"),
+            Self::TypeScriptCalls | Self::EditedTypeScript => format!("orders_{index}.ts"),
+            Self::MixedTypeScript => format!("orders_{index:02}.ts"),
+            Self::BrowserGlobals => format!("view_{index}.js"),
         }
     }
 
@@ -364,8 +402,14 @@ impl RuleSuite {
 
     async fn prepare(self, root: &Path, failing: bool) -> Result<String> {
         let sets = match self {
-            Self::Headers => vec!["lang-c", "lang-cpp"],
-            Self::Sparse | Self::SparseSyntax | Self::Bindings => vec!["lang-python"],
+            Self::Headers(..) => vec!["lang-c", "lang-cpp"],
+            Self::TypeScriptCalls
+            | Self::BrowserGlobals
+            | Self::EditedTypeScript
+            | Self::MixedTypeScript => {
+                vec!["lang-typescript"]
+            }
+            _ => vec!["lang-python"],
         };
         let rules: BTreeMap<_, _> = self
             .rules()
@@ -379,9 +423,12 @@ impl RuleSuite {
         for index in 0..self.files() {
             let mut source = String::new();
             match self {
-                Self::Headers => {
-                    for n in 0..480 {
-                        writeln!(source, "int f_{index}_{n}(int v) {{ return v + 7; }}")?;
+                Self::Headers(count, expression) => {
+                    for n in 0..count {
+                        writeln!(
+                            source,
+                            "int f_{index}_{n}(int v) {{ return {expression}; }}"
+                        )?;
                     }
                     if failing {
                         // One concrete signal per rule, in the order above.
@@ -414,6 +461,76 @@ impl RuleSuite {
                         "emit(x)\nfs.join(a,b)\npause(1)\nevaluate(raw)\ndef load(value=make()): pass\n"
                     } else {
                         "write(x)\njoin(a,b)\nwait(1)\nparse(raw)\ndef load(value=None): pass\n"
+                    });
+                }
+                Self::PythonCalls | Self::AddedPythonCalls => {
+                    source.push_str(concat!(
+                        "from tempfile import mktemp as reserve, mkstemp as create\n",
+                        "from builtins import eval as evaluate\nvalue = 0\n"
+                    ));
+                    if matches!(self, Self::PythonCalls) {
+                        // A sparse edit near EOF, beyond the tree retention limit.
+                        source.push_str(&"value += 1\n".repeat(BEFORE_CALLS));
+                        tokio::fs::write(root.join(self.path(index)), format!("{source}pass\n"))
+                            .await?;
+                    } else {
+                        // Together the added files exceed tree retention. Their
+                        // completed call lists still fit in the same cache.
+                        source.push_str(&"consume(value)\n".repeat(UNRELATED_CALLS));
+                    }
+                    source.push_str(if failing {
+                        "reserve()\nevaluate(raw)\n"
+                    } else {
+                        "create()\nparse(raw)\n"
+                    });
+                }
+                Self::TypeScriptCalls => {
+                    for n in 0..SHADOWS {
+                        writeln!(
+                            source,
+                            "function f_{index}_{n}(Function, setTimeout) {{ new Function(); setTimeout('1', 0); }}"
+                        )?;
+                    }
+                    let host = if failing { "globalThis" } else { "local" };
+                    writeln!(
+                        source,
+                        "const {{Function: Build, setInterval: repeat}} = {host};"
+                    )?;
+                    source.push_str("new Build('return 1');\nrepeat('1', 1);\n");
+                }
+                Self::BrowserGlobals => {
+                    // Keep the direct calls identical for both evaluators.
+                    // Alias recognition has a separate, labeled test corpus.
+                    for n in 0..BROWSER_SCOPES {
+                        writeln!(
+                            source,
+                            "function f_{index}_{n}(eval, prompt) {{ eval(data); prompt(data); }}"
+                        )?;
+                    }
+                    source.push_str(if failing {
+                        "eval(input);\nprompt(question);\n"
+                    } else {
+                        "parse(input);\nask(question);\n"
+                    });
+                }
+                Self::EditedPython | Self::EditedTypeScript | Self::MixedTypeScript => {
+                    let python = matches!(self, Self::EditedPython);
+                    let retained = if python {
+                        "item = other\n"
+                    } else {
+                        "var item = other;\n"
+                    };
+                    source = retained.repeat(self.assignments(index));
+                    tokio::fs::write(
+                        root.join(self.path(index)),
+                        format!("{source}original(data)\n"),
+                    )
+                    .await?;
+                    source.push_str(match (python, failing) {
+                        (true, true) => "eval(data)\n",
+                        (true, false) => "parse(data)\n",
+                        (false, true) => "eval(data);\nprompt(data);\n",
+                        (false, false) => "parse(data);\nask(data);\n",
                     });
                 }
                 Self::Sparse | Self::SparseSyntax => {
@@ -473,9 +590,14 @@ impl RuleSuite {
                 failing && (!matches!(self, Self::Sparse) || id == "security-sensitive-api");
             let issues = if fails { self.files() } else { 0 };
             let matched = match self {
-                Self::Sparse => self.files(),
+                Self::Sparse if id != "py-tempfile-mktemp" => self.files(),
                 Self::Bindings if id.starts_with("no-") => self.files(),
-                Self::Headers | Self::SparseSyntax | Self::Bindings => issues,
+                _ => issues,
+            };
+            let version = match self {
+                Self::Headers(..) => 1,
+                Self::Sparse if id != "py-tempfile-mktemp" => 1,
+                _ => 2,
             };
             let diagnostics = check["diagnostics"]
                 .as_array()
@@ -483,12 +605,7 @@ impl RuleSuite {
             ensure!(
                 check["required"] == true
                     && check["severity"] == "error"
-                    && check["rule_version"]
-                        == if matches!(self, Self::Bindings | Self::SparseSyntax) {
-                            2
-                        } else {
-                            1
-                        }
+                    && check["rule_version"] == version
                     && check["applicability"] == "applicable"
                     && check["execution"]["status"] == "completed"
                     && check["verdict"] == if fails { "fail" } else { "pass" }
@@ -499,10 +616,17 @@ impl RuleSuite {
             );
             for index in 0..issues {
                 let line = match self {
-                    Self::Headers => 481 + position,
+                    Self::Headers(count, _) => count + 1 + position,
                     Self::Sparse => 1,
                     Self::SparseSyntax => [1, RETAINED_ROWS + 2, 2][index % 3],
                     Self::Bindings => FUNCTIONS + 4 + position,
+                    Self::PythonCalls => BEFORE_CALLS + 4 + position,
+                    Self::AddedPythonCalls => UNRELATED_CALLS + 4 + position,
+                    Self::TypeScriptCalls => SHADOWS + 2 + position,
+                    Self::BrowserGlobals => BROWSER_SCOPES + 1 + position,
+                    Self::EditedPython | Self::EditedTypeScript | Self::MixedTypeScript => {
+                        self.assignments(index) + 1 + position
+                    }
                 };
                 ensure!(
                     diagnostics.iter().any(|d| d["file"] == self.path(index)
@@ -522,11 +646,21 @@ impl RuleSuite {
 async fn compare_rules(binaries: &[Artifact; 2], mode: &str) -> Result<()> {
     let suites: &[(RuleSuite, &str)] = match mode {
         "--bindings" => &[(RuleSuite::Bindings, "python-bindings")],
-        "--sparse-syntax" => &[(RuleSuite::SparseSyntax, "python-sparse-eval")],
-        "--rules" => &[
-            (RuleSuite::Headers, "headers"),
-            (RuleSuite::Sparse, "sparse"),
+        "--browser" => &[(RuleSuite::BrowserGlobals, "browser-globals")],
+        "--mixed" => &[(RuleSuite::MixedTypeScript, "mixed-typescript")],
+        "--headers" => &[(HEADERS, "headers")],
+        "--large-headers" => &[(LARGE_HEADERS, "large-headers")],
+        "--edits" => &[
+            (RuleSuite::EditedPython, "edited-python"),
+            (RuleSuite::EditedTypeScript, "edited-typescript"),
         ],
+        "--calls" => &[
+            (RuleSuite::PythonCalls, "python-calls"),
+            (RuleSuite::AddedPythonCalls, "python-added-calls"),
+            (RuleSuite::TypeScriptCalls, "typescript-calls"),
+        ],
+        "--sparse-syntax" => &[(RuleSuite::SparseSyntax, "python-sparse-eval")],
+        "--rules" => &[(HEADERS, "headers"), (RuleSuite::Sparse, "sparse")],
         _ => anyhow::bail!("Unknown rule benchmark {mode}"),
     };
     for &(suite, kind) in suites {
@@ -596,7 +730,15 @@ async fn main() -> Result<()> {
             if args.len() == 2
                 || matches!(
                     args[0].as_str(),
-                    "--rules" | "--bindings" | "--sparse-syntax"
+                    "--rules"
+                        | "--bindings"
+                        | "--sparse-syntax"
+                        | "--calls"
+                        | "--browser"
+                        | "--mixed"
+                        | "--headers"
+                        | "--large-headers"
+                        | "--edits"
                 ) =>
         {
             let binaries = [
@@ -648,9 +790,10 @@ fn rule_benchmark_rejects_skipped_checks_and_misplaced_findings() {
         .iter()
         .map(|&id| {
             let fails = id == "security-sensitive-api";
-            json!({"id":id,"required":true,"severity":"error","rule_version":1,
+            let syntax = id == "py-tempfile-mktemp";
+            json!({"id":id,"required":true,"severity":"error","rule_version":if syntax {2} else {1},
             "applicability":"applicable","execution":{"status":"completed"},
-            "verdict":if fails {"fail"} else {"pass"},"matched_entities":suite.files(),
+            "verdict":if fails {"fail"} else {"pass"},"matched_entities":if syntax {0} else {suite.files()},
             "diagnostics":if fails {json!(diagnostics)} else {json!([])}})
         })
         .collect();
@@ -662,6 +805,11 @@ fn rule_benchmark_rejects_skipped_checks_and_misplaced_findings() {
         "policy":{"config_digest":config,"rules_digest":sha256(b"rules")}
     });
     let expected = suite.validate(&report, &cli, &config, true).unwrap();
+    for (field, stale) in [("rule_version", 1), ("matched_entities", suite.files())] {
+        let mut changed = report.clone();
+        changed["checks"][8][field] = json!(stale);
+        assert!(suite.validate(&changed, &cli, &config, true).is_err());
+    }
     for pointer in [
         "/checks/1/execution/status",
         "/checks/2/matched_entities",
@@ -695,6 +843,46 @@ fn rule_benchmark_rejects_skipped_checks_and_misplaced_findings() {
     syntax["checks"][0]["rule_version"] = json!(2);
     syntax["checks"][0]["matched_entities"] = json!(0);
     assert!(validate(&syntax).is_err());
+
+    for (calls, line) in [
+        (RuleSuite::PythonCalls, 25_004),
+        (RuleSuite::AddedPythonCalls, 6_004),
+        (RuleSuite::TypeScriptCalls, 802),
+        (RuleSuite::BrowserGlobals, 401),
+        (RuleSuite::EditedTypeScript, 6_001),
+        (RuleSuite::EditedPython, 6_001),
+        (RuleSuite::MixedTypeScript, 6_001),
+    ] {
+        let mut both = report.clone();
+        let checks: Vec<_> = calls
+            .rules()
+            .iter()
+            .enumerate()
+            .map(|(n, &id)| {
+                let mut check = report["checks"][0].clone();
+                check["id"] = json!(id);
+                check["rule_version"] = json!(2);
+                check["matched_entities"] = json!(calls.files());
+                let diagnostics = check["diagnostics"].as_array_mut().unwrap();
+                diagnostics.resize(calls.files(), diagnostics[0].clone());
+                for (i, finding) in diagnostics.iter_mut().enumerate() {
+                    let line = if matches!(calls, RuleSuite::MixedTypeScript) && i >= 4 {
+                        11
+                    } else {
+                        line
+                    };
+                    finding["file"] = json!(calls.path(i));
+                    finding["range"] = json!({"start_line":line+n,"end_line":line+n});
+                }
+                check
+            })
+            .collect();
+        both["checks"] = json!(checks);
+        assert!(calls.validate(&both, &cli, &config, true).is_ok());
+        let last = calls.rules().len() - 1;
+        both["checks"][last]["diagnostics"][0]["range"]["start_line"] = json!(line + last + 1);
+        assert!(calls.validate(&both, &cli, &config, true).is_err());
+    }
 
     let mut drift = report;
     drift["checks"][0]["diagnostics"][0]["fingerprint"] = json!(sha256(b"other"));

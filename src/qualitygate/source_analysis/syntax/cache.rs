@@ -1,10 +1,14 @@
 //! Bounded, invocation-owned syntax facts; paths and exact content bind every hit.
 use super::{
-    Structure, java_annotations::Index, parse_before, parse_in, python_calls::Call, review::Parsed,
+    Structure,
+    java_annotations::Index,
+    parse_before, parse_in,
+    python_calls::Call,
+    review::{self, ChangedCall, NativeFacts, Parsed},
 };
 use anyhow::{Result, ensure};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     mem::size_of,
     sync::{Arc, Mutex, OnceLock},
     time::Instant,
@@ -26,6 +30,8 @@ struct State {
     entries: InputCache<Structure>,
     trees: BTreeMap<(String, String, &'static str), (Parsed, usize)>,
     python: InputCache<[Call]>,
+    changed: InputCache<[ChangedCall]>,
+    native: InputCache<NativeFacts>,
     bytes: usize,
 }
 
@@ -95,30 +101,125 @@ pub(crate) fn python_calls(
     deadline: Instant,
     collect: impl FnOnce() -> Result<Vec<Call>>,
 ) -> Result<Arc<[Call]>> {
+    derived_facts(
+        cache,
+        path,
+        bytes,
+        deadline,
+        None,
+        |s| &mut s.python,
+        || collect().map(Arc::from),
+    )
+}
+
+/// A modified Python file can have a partial binding index. Cache only
+/// completed observations under the exact grammar, source and diff. Never
+/// let a partial resolution satisfy an added-file or different-line check.
+pub(crate) fn changed_calls(
+    cache: Option<&Cache>,
+    path: &str,
+    language: &'static str,
+    bytes: &[u8],
+    lines: &BTreeSet<usize>,
+    deadline: Instant,
+    collect: impl FnOnce() -> Result<Vec<ChangedCall>>,
+) -> Result<Arc<[ChangedCall]>> {
+    derived_facts(
+        cache,
+        path,
+        bytes,
+        deadline,
+        Some((language, lines)),
+        |s| &mut s.changed,
+        || collect().map(Arc::from),
+    )
+}
+
+/// Changed native sites remain reusable after the much larger tree is
+/// evicted. Even an empty set requires complete syntax for this exact input.
+pub(crate) fn native_facts(
+    cache: Option<&Cache>,
+    path: &str,
+    language: &'static str,
+    bytes: &[u8],
+    lines: &BTreeSet<usize>,
+    deadline: Instant,
+    collect: impl FnOnce() -> Result<NativeFacts>,
+) -> Result<Arc<NativeFacts>> {
+    derived_facts(
+        cache,
+        path,
+        bytes,
+        deadline,
+        Some((language, lines)),
+        |s| &mut s.native,
+        || collect().map(Arc::new),
+    )
+}
+
+trait Retained {
+    fn bytes(&self) -> usize;
+}
+
+impl<T> Retained for [T] {
+    fn bytes(&self) -> usize {
+        std::mem::size_of_val(self)
+    }
+}
+
+impl Retained for NativeFacts {
+    fn bytes(&self) -> usize {
+        self.retained_bytes()
+    }
+}
+
+fn derived_facts<T: Retained + ?Sized>(
+    cache: Option<&Cache>,
+    path: &str,
+    bytes: &[u8],
+    deadline: Instant,
+    selection: Option<(&str, &BTreeSet<usize>)>,
+    table: fn(&mut State) -> &mut InputCache<T>,
+    collect: impl FnOnce() -> Result<Arc<T>>,
+) -> Result<Arc<T>> {
     check_deadline(path, deadline)?;
-    let Some(cache) = cache else {
-        return collect().map(Arc::from);
+    review::check_size(bytes, path)?;
+    // Bound temporary key material even for a file made of empty lines.
+    let Some(cache) = cache.filter(|_| selection.is_none_or(|(_, lines)| lines.len() <= 65_536))
+    else {
+        let sites = collect()?;
+        check_deadline(path, deadline)?;
+        return Ok(sites);
     };
-    let key = (path.to_owned(), crate::snapshot::digest(bytes));
+    let mut digest = crate::snapshot::digest(bytes);
+    if let Some((language, lines)) = selection {
+        let rows: Vec<_> = lines.iter().flat_map(|n| n.to_le_bytes()).collect();
+        digest.push_str(language);
+        digest.push_str(&crate::snapshot::digest(&rows));
+    }
+    let key = (path.to_owned(), digest);
+    check_deadline(path, deadline)?;
     let lock = || {
         cache
             .state
             .lock()
             .map_err(|_| anyhow::anyhow!("Syntax cache state unavailable"))
     };
-    if let Some((sites, _)) = lock()?.python.get(&key) {
+    if let Some((sites, _)) = table(&mut *lock()?).get(&key) {
         check_deadline(path, deadline)?;
         return Ok(Arc::clone(sites));
     }
-    let sites: Arc<[Call]> = collect()?.into();
+    let sites = collect()?;
     check_deadline(path, deadline)?;
-    let charge = std::mem::size_of_val(sites.as_ref())
+    let charge = sites
+        .bytes()
         .saturating_add(key.0.capacity())
         .saturating_add(key.1.capacity())
         .saturating_add(256);
     let mut state = lock()?;
-    if !state.python.contains_key(&key) && reserve(&mut state, charge, MAX_ENTRIES, MAX_BYTES) {
-        state.python.insert(key, (Arc::clone(&sites), charge));
+    if !table(&mut state).contains_key(&key) && reserve(&mut state, charge, MAX_ENTRIES, MAX_BYTES)
+    {
+        table(&mut state).insert(key, (Arc::clone(&sites), charge));
     }
     check_deadline(path, deadline)?;
     Ok(sites)
@@ -134,6 +235,7 @@ pub(crate) fn review_tree(
     deadline: Instant,
     parse: impl FnOnce() -> Result<Tree>,
 ) -> Result<Parsed> {
+    review::check_size(bytes, path)?;
     let Some(cache) = cache else {
         return Parsed::new(parse()?, language, deadline);
     };
@@ -203,7 +305,12 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
     }
     // Eviction changes reuse only. A source too large to retain is still parsed
     // with the same syntax and deadline limits, never reported clean by default.
-    while state.entries.len() + state.trees.len() + state.python.len() >= max_entries
+    while state.entries.len()
+        + state.trees.len()
+        + state.python.len()
+        + state.changed.len()
+        + state.native.len()
+        >= max_entries
         || state.bytes.saturating_add(charge) > max_bytes
     {
         let removed = state
@@ -211,7 +318,9 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
             .pop_first()
             .map(|(_, (_, size))| size)
             .or_else(|| state.entries.pop_first().map(|(_, (_, size))| size))
-            .or_else(|| state.python.pop_first().map(|(_, (_, size))| size));
+            .or_else(|| state.python.pop_first().map(|(_, (_, size))| size))
+            .or_else(|| state.changed.pop_first().map(|(_, (_, size))| size))
+            .or_else(|| state.native.pop_first().map(|(_, (_, size))| size));
         let Some(removed) = removed else {
             return false;
         };
@@ -508,6 +617,124 @@ mod tests {
         assert!(reserve(&mut state, MAX_BYTES, MAX_ENTRIES, MAX_BYTES));
         assert!(state.python.is_empty());
         assert_eq!(state.bytes, MAX_BYTES);
+    }
+
+    #[test]
+    fn changed_calls_require_the_same_edits_and_only_retain_complete_evidence() {
+        let cache = Cache::default();
+        let path = "a.ts";
+        let input = b"new Function();\nrun();\n";
+        let rows = BTreeSet::from([1, 2]);
+        let load = |path: &str, language, bytes: &[u8], lines: &BTreeSet<usize>, time| {
+            changed_calls(Some(&cache), path, language, bytes, lines, time, || {
+                anyhow::bail!("unfinished traversal")
+            })
+        };
+        assert!(load(path, "typescript", input, &rows, deadline()).is_err());
+        let first = changed_calls(
+            Some(&cache),
+            path,
+            "typescript",
+            input,
+            &rows,
+            deadline(),
+            || {
+                let tree =
+                    review_tree(Some(&cache), path, "typescript", input, deadline(), || {
+                        review::parse(input, "typescript", path, deadline())
+                    })?;
+                let view = review::View::new(&tree.tree, input, &rows, deadline())?;
+                crate::source_analysis::typescript_calls::resolve(&view)
+            },
+        )
+        .unwrap();
+        assert_eq!(first.len(), 1);
+        let cached = load(path, "typescript", input, &rows, deadline()).unwrap();
+        assert!(Arc::ptr_eq(&first, &cached));
+        assert!(load(path, "typescript", input, &rows, Instant::now()).is_err());
+        assert!(load(path, "typescript", input, &[1, 3].into(), deadline()).is_err());
+        assert!(load(path, "typescript", b"f()", &rows, deadline()).is_err());
+        assert!(load("b.ts", "typescript", input, &rows, deadline()).is_err());
+        assert!(load(path, "python", input, &rows, deadline()).is_err());
+        let large = (1..=65_537).collect();
+        let all = changed_calls(
+            Some(&cache),
+            path,
+            "typescript",
+            input,
+            &large,
+            deadline(),
+            || Ok(vec![]),
+        )
+        .unwrap();
+        assert!(all.is_empty());
+        assert!(load(path, "typescript", input, &large, deadline()).is_err());
+        let bytes = vec![b' '; review::MAX_BYTES + 1];
+        assert!(
+            load(path, "typescript", &bytes, &rows, deadline())
+                .unwrap_err()
+                .to_string()
+                .contains("4 MiB")
+        );
+        let mut state = cache.state.lock().unwrap();
+        assert_eq!(state.changed.len(), 1);
+        assert!(reserve(&mut state, 1, 1, MAX_BYTES));
+        assert!(state.changed.is_empty());
+        assert!(state.trees.is_empty());
+        assert_eq!(state.bytes, 1);
+    }
+
+    #[test]
+    fn native_facts_survive_tree_eviction_but_never_cross_inputs_or_deadlines() {
+        let cache = Cache::default();
+        let path = "api.h";
+        let input = b"int f() { return 7; }\n";
+        let edits = BTreeSet::from([1]);
+        let lookup = |name: &str, language, bytes: &[u8], lines: &BTreeSet<usize>, time| {
+            native_facts(Some(&cache), name, language, bytes, lines, time, || {
+                anyhow::bail!("expected a cache hit")
+            })
+        };
+        assert!(lookup(path, "cpp", input, &edits, deadline()).is_err());
+        assert!(cache.state.lock().unwrap().native.is_empty());
+        let first = native_facts(Some(&cache), path, "cpp", input, &edits, deadline(), || {
+            let parsed = review_tree(Some(&cache), path, "cpp", input, deadline(), || {
+                review::parse(input, "cpp", path, deadline())
+            })?;
+            let mut facts = NativeFacts {
+                visited: parsed.native_positions()?.visited,
+                ..Default::default()
+            };
+            // Empty groups with reserved capacity must still pay for storage.
+            facts.groups[0].sites.reserve(40);
+            Ok(facts)
+        })
+        .unwrap();
+        {
+            let mut state = cache.state.lock().unwrap();
+            assert_eq!((state.native.len(), state.trees.len()), (1, 1));
+            let charge = state.native.values().next().unwrap().1;
+            assert!(charge > first.retained_bytes());
+            assert!(
+                first.retained_bytes()
+                    >= size_of::<NativeFacts>() + 40 * size_of::<review::NativeSite>()
+            );
+            // Evict only the tree. This reservation never leaves the test.
+            assert!(reserve(&mut state, 1, 2, MAX_BYTES));
+            assert!(state.trees.is_empty());
+            assert_eq!(state.bytes, charge + 1);
+        }
+        let hit = lookup(path, "cpp", input, &edits, deadline()).unwrap();
+        assert!(Arc::ptr_eq(&first, &hit));
+        assert!(lookup("other.h", "cpp", input, &edits, deadline()).is_err());
+        assert!(lookup(path, "c", input, &edits, deadline()).is_err());
+        assert!(lookup(path, "cpp", b"int f();", &edits, deadline()).is_err());
+        assert!(lookup(path, "cpp", input, &[2].into(), deadline()).is_err());
+        assert!(lookup(path, "cpp", input, &edits, Instant::now()).is_err());
+        let mut state = cache.state.lock().unwrap();
+        assert!(reserve(&mut state, 1, 1, MAX_BYTES));
+        assert!(state.native.is_empty());
+        assert_eq!(state.bytes, 2);
     }
 
     #[test]

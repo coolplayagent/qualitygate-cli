@@ -1,6 +1,6 @@
 //! Python call targets from explicit imports, simple aliases and lexical scopes.
 //! A function's defaults are evaluated outside its body, in the enclosing scope.
-use super::review::{MAX_WORK, View};
+use super::review::{View, sparse_edits};
 use anyhow::{Context, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,10 +14,12 @@ pub(crate) enum Target {
     Os,
     Path,
     Timer,
+    Tempfile,
     Print,
     Sleep,
     PathOperation,
     Evaluate,
+    Mktemp,
     Mutable,
     MutableFactory,
     Other,
@@ -30,6 +32,7 @@ impl Target {
             "os" => Self::Os,
             "os.path" => Self::Path,
             "time" | "asyncio" => Self::Timer,
+            "tempfile" => Self::Tempfile,
             _ => Self::Other,
         }
     }
@@ -41,6 +44,7 @@ impl Target {
             (Self::Builtins, "list" | "dict" | "set") => Self::Mutable,
             (Self::Os, "path") => Self::Path,
             (Self::Timer, "sleep") => Self::Sleep,
+            (Self::Tempfile, "mktemp") => Self::Mktemp,
             (
                 Self::Path,
                 "join" | "exists" | "isfile" | "isdir" | "dirname" | "basename" | "abspath"
@@ -56,7 +60,7 @@ impl Target {
     fn unbound(name: &str) -> Self {
         match name {
             "sleep" | "usleep" | "nanosleep" => Self::Sleep,
-            "builtins" | "os" | "time" | "asyncio" => Self::module(name),
+            "builtins" | "os" | "time" | "asyncio" | "tempfile" => Self::module(name),
             _ => Self::Builtins.member(name),
         }
     }
@@ -115,8 +119,7 @@ pub(crate) fn edited_view<'a>(
     deadline: Instant,
 ) -> Result<View<'a>> {
     let last = *lines.last().context("Missing changed Python lines")?;
-    // A full walk charges both visiting and matching most nodes.
-    if tree.root_node().descendant_count() > MAX_WORK / 2 && lines.len() <= 64 {
+    if sparse_edits(tree, lines) {
         return linked_statements(tree, bytes, lines, deadline);
     }
     let mut deferred = false;
@@ -143,122 +146,112 @@ fn touches_deferred(node: Node<'_>, lines: &BTreeSet<usize>) -> bool {
         .is_some()
 }
 
-/// Every file-local definition of a name contains its exact source spelling.
-/// Include whole statements, even when a hit is only a comment or part of a
-/// longer word. Only syntax and lexical scope can decide what the name means.
-fn include_definitions<'a>(
+fn collect_reference<'a>(
     view: &View<'a>,
-    root: Node<'a>,
-    mut source: &str,
-    name: &str,
-    selected: &BTreeMap<usize, Vec<Node<'a>>>,
-    pending: &mut BTreeMap<usize, Node<'a>>,
+    expression: Node<'a>,
+    names: &mut BTreeSet<&'a str>,
 ) -> Result<()> {
-    // Charge each search by input size as well as each statement visited.
-    view.charge_steps(source.len().div_ceil(128))?;
-    let mut offset = 0;
-    while let Some(relative) = source.find(name) {
-        view.charge()?;
-        let statement = root
-            .first_child_for_byte(offset + relative)
-            .context("Missing Python statement for name")?;
-        let start = statement.start_byte();
-        if !selected.contains_key(&start) {
-            pending.insert(start, statement);
-        }
-        let end = statement.end_byte();
-        anyhow::ensure!(end > offset, "Python statement search did not advance");
-        source = source
-            .get(end - offset..)
-            .context("Invalid Python statement boundary")?;
-        offset = end;
+    if let Some((root, _)) = Python::reference(view, expression)? {
+        names.insert(view.text(root));
     }
     Ok(())
 }
 
-/// A few changed rows in a module larger than the traversal budget can be
-/// near EOF, or inside a deferred body. Follow the names used in call targets
-/// and alias values to a fixed point. Never cache a diff-specific selection.
+/// Pair names only when the source fixes their positions. Unpacking an
+/// arbitrary iterable or a starred element can move every following value.
+/// The right-hand sides keep their original positions, so a swap reads
+/// both old bindings before either new binding becomes visible.
+fn unpacked<'a>(
+    view: &View<'a>,
+    assignment: Node<'a>,
+    left: Node<'a>,
+) -> Result<Vec<(Node<'a>, Node<'a>)>> {
+    if assignment.kind() != "assignment"
+        || !matches!(
+            left.kind(),
+            "pattern_list" | "tuple_pattern" | "list_pattern"
+        )
+    {
+        return Ok(Vec::new());
+    }
+    let Some(right) = assignment.child_by_field_name("right") else {
+        return Ok(Vec::new());
+    };
+    let names = view.children(left)?;
+    if names.iter().any(|n| n.kind() != "identifier") {
+        return Ok(Vec::new());
+    }
+    if left.kind() == "tuple_pattern"
+        && let [name] = names.as_slice()
+    {
+        // In (run) = value the parentheses just group a single name.
+        let mut comma = false;
+        for child in left.children(&mut left.walk()) {
+            view.charge()?;
+            comma |= child.kind() == ",";
+        }
+        if !comma {
+            return Ok(vec![(*name, right)]);
+        }
+    }
+    let value = view.unparen(right)?;
+    if !matches!(value.kind(), "expression_list" | "tuple" | "list") {
+        return Ok(Vec::new());
+    }
+    let values = view.children(value)?;
+    if names.len() != values.len() || values.iter().any(|n| n.kind() == "list_splat") {
+        return Ok(Vec::new());
+    }
+    Ok(names.into_iter().zip(values).collect())
+}
+
+/// Follow call targets and assignment values until no new names remain.
 fn linked_statements<'a>(
     tree: &'a Tree,
     bytes: &'a [u8],
     lines: &BTreeSet<usize>,
     deadline: Instant,
 ) -> Result<View<'a>> {
-    let mut view = View::for_bindings(bytes, deadline);
-    let mut pending = BTreeMap::new();
-    for line in lines {
-        view.charge()?;
-        let row = line.checked_sub(1).context("Missing Python source row")?;
-        let mut cursor = tree.walk();
-        if cursor
-            .goto_first_child_for_point(tree_sitter::Point { row, column: 0 })
-            .is_none()
-        {
-            continue;
-        }
-        while cursor.node().start_position().row <= row {
-            view.charge()?;
-            let node = cursor.node();
-            pending.insert(node.start_byte(), node);
-            if !cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
-
-    let mut limit = pending.last_key_value().map_or(0, |(_, n)| n.end_byte());
-    let source = std::str::from_utf8(bytes)?;
-    let mut selected = BTreeMap::new();
-    let mut searched = BTreeSet::new();
-    let mut edited = true;
-    while !pending.is_empty() {
-        let mut names = BTreeSet::new();
-        for (start, statement) in std::mem::take(&mut pending) {
-            view.append_from(statement, lines, KINDS, |node, _| {
-                // Check before filtering. A generator is a scope boundary
-                // even though it is not itself a call or binding candidate.
-                if edited && limit < bytes.len() && touches_deferred(node, lines) {
-                    limit = bytes.len();
-                }
-                false
-            })?;
-            for &node in &view.nodes {
-                view.charge()?;
-                let expression = match node.kind() {
-                    "call" if edited => node.child_by_field_name("function"),
-                    "assignment" | "named_expression" => Some(node),
-                    _ => None,
-                };
-                if let Some(expr) = expression
-                    && let Some((root, _)) = Python::reference(&view, expr)?
-                    && searched.insert(view.text(root))
-                {
-                    names.insert(view.text(root));
+    super::review::linked_statements(
+        tree,
+        bytes,
+        lines,
+        deadline,
+        super::review::StatementSelection {
+            kinds: KINDS,
+            neighbors: false,
+            deferred: Some(touches_deferred),
+            references: collect_reference,
+            after_bindings: None,
+        },
+        |view, node, edited, names| {
+            let candidate = edited && node.kind() == "call" && view.changed(node.byte_range());
+            if candidate && let Some(expr) = node.child_by_field_name("function") {
+                collect_reference(view, expr, &mut names.needed)?;
+            } else if matches!(node.kind(), "assignment" | "named_expression")
+                && let Some(left) = node
+                    .child_by_field_name("left")
+                    .or_else(|| node.child_by_field_name("name"))
+            {
+                if left.kind() == "identifier" {
+                    names.bind(view.text(left), node, None);
+                } else {
+                    for (name, value) in unpacked(view, node, left)? {
+                        names.bind(view.text(name), value, None);
+                    }
                 }
             }
-            selected.insert(start, std::mem::take(&mut view.nodes));
-        }
-        edited = false;
-        for name in names {
-            include_definitions(
-                &view,
-                tree.root_node(),
-                &source[..limit],
-                name,
-                &selected,
-                &mut pending,
-            )?;
-        }
-    }
-    view.nodes = selected.into_values().flatten().collect();
-    Ok(view)
+            Ok(candidate)
+        },
+    )
 }
+
+type ScopeHistory = BTreeMap<usize, BTreeMap<usize, Target>>;
 
 #[derive(Default)]
 pub(crate) struct Python<'a> {
     // Source position distinguishes a module binding from a later reassignment.
-    symbols: BTreeMap<(&'a str, usize), BTreeMap<usize, Target>>,
+    symbols: BTreeMap<&'a str, ScopeHistory>,
     redirects: BTreeMap<(&'a str, usize), bool>,
 }
 
@@ -371,7 +364,9 @@ impl<'a> Python<'a> {
                         if owner.kind() == "function_definition" && left.kind() == "identifier" {
                             index
                                 .symbols
-                                .entry((view.text(left), owner.id()))
+                                .entry(view.text(left))
+                                .or_default()
+                                .entry(owner.id())
                                 .or_default();
                         }
                         continue;
@@ -383,6 +378,16 @@ impl<'a> Python<'a> {
                     }
                     if left.kind() != "identifier" || node.kind() == "augmented_assignment" {
                         index.pattern(view, left, owner, node.end_byte())?;
+                        let pairs = unpacked(view, node, left)?;
+                        if !pairs.is_empty() {
+                            let group = aliases.entry(evaluation_group(view, owner)?).or_default();
+                            group.extend(pairs.into_iter().map(|(name, value)| Alias {
+                                name: view.text(name),
+                                owner,
+                                from: node.end_byte(),
+                                value,
+                            }));
+                        }
                         continue;
                     }
                     let name = view.text(left);
@@ -463,7 +468,9 @@ impl<'a> Python<'a> {
 
     fn bind(&mut self, name: &'a str, owner: Node<'_>, from: usize, target: Target) {
         self.symbols
-            .entry((name, owner.id()))
+            .entry(name)
+            .or_default()
+            .entry(owner.id())
             .or_default()
             .insert(from, target);
     }
@@ -522,12 +529,18 @@ impl<'a> Python<'a> {
 
     fn lookup(&self, view: &View<'a>, node: Node<'a>) -> Result<Target> {
         let name = view.text(node);
+        // With no binding in any scope, walking the parents would end
+        // at the same unbound name. A global/nonlocal declaration only
+        // redirects the search. Even annotation-only locals are indexed.
+        let Some(scopes) = self.symbols.get(name) else {
+            view.charge()?;
+            return Ok(Target::unbound(name));
+        };
         let mut owner = scope(view, node)?;
         let mut deferred = false;
         let mut global = false;
         loop {
             view.charge()?;
-            let key = (name, owner.id());
             let module = owner.kind() == "module";
             let function = matches!(owner.kind(), "function_definition" | "lambda");
             if !global || module {
@@ -536,13 +549,13 @@ impl<'a> Python<'a> {
                 } else {
                     node.start_byte()
                 };
-                let definitions = self.symbols.get(&key);
+                let definitions = scopes.get(&owner.id());
                 if let Some((_, target)) =
                     definitions.and_then(|m| m.range(..=position).next_back())
                 {
                     return Ok(*target);
                 }
-                if let Some(&redirect) = self.redirects.get(&key) {
+                if let Some(&redirect) = self.redirects.get(&(name, owner.id())) {
                     global = redirect;
                 } else if definitions.is_some() && function {
                     // A later local assignment makes an earlier use unbound.
@@ -629,7 +642,7 @@ impl<'a> Python<'a> {
 }
 
 /// Stable positions only. No borrowed nodes, policy filters, selected lines
-/// or verdicts may be shared across the four call-site checks.
+/// or verdicts may be shared across call-site checks.
 #[derive(Debug)]
 pub(crate) struct Call {
     pub target: Target,
@@ -648,9 +661,13 @@ pub(crate) fn resolve(view: &View<'_>) -> Result<Vec<Call>> {
         let target = index.call(view, node)?;
         if matches!(
             target,
-            Target::Evaluate | Target::Print | Target::PathOperation | Target::Sleep
+            Target::Evaluate
+                | Target::Mktemp
+                | Target::Print
+                | Target::PathOperation
+                | Target::Sleep
         ) {
-            let multiline_focus_end = if target == Target::Evaluate {
+            let multiline_focus_end = if matches!(target, Target::Evaluate | Target::Mktemp) {
                 let args = node
                     .child_by_field_name("arguments")
                     .context("Missing Python arguments")?;
@@ -663,11 +680,7 @@ pub(crate) fn resolve(view: &View<'_>) -> Result<Vec<Call>> {
                 target,
                 multiline_focus_end,
                 bytes: node.byte_range(),
-                lines: crate::domain::Range {
-                    start_line: node.start_position().row + 1,
-                    end_line: node.end_position().row
-                        + usize::from(node.end_position().column != 0),
-                },
+                lines: super::review::lines(node),
             });
         }
     }
@@ -675,301 +688,5 @@ pub(crate) fn resolve(view: &View<'_>) -> Result<Vec<Call>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::source_analysis::syntax::review;
-    use std::time::Duration;
-
-    fn hits(source: &str, target: Target) -> Vec<usize> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let bytes = source.as_bytes();
-        let tree = review::parse(bytes, "python", "calls.py", deadline).unwrap();
-        let view = View::for_kinds(&tree, bytes, &BTreeSet::new(), deadline, 0, KINDS).unwrap();
-        let index = Python::new(&view).unwrap();
-        view.nodes
-            .iter()
-            .filter(|n| index.call(&view, **n).unwrap() == target)
-            .map(|n| n.start_position().row + 1)
-            .collect()
-    }
-
-    #[test]
-    fn module_edits_agree_with_full_binding_resolution_for_each_pair_of_lines() {
-        let source = r#"from builtins import eval as run
-value = run(first); eval(other)
-if enabled:
-    value = (
-        run
-        # A changed comment between the callee and its arguments is inert.
-    )(second)
-    exec(record)
-def invoke():
-    return run(later)
-deferred = lambda: future(raw)
-items = (future(v) for v in values)
-run = parse
-from builtins import exec as future
-value = f"{future(last)}"
-import builtins as module
-read = module.eval
-first = second = read
-first(message); second(text)
-if (检查 := second):
-    检查(name)
-# Referencing a name in a comment cannot bind it.
-class Reader:
-    callback = first
-    def run(self, value=callback(raw)):
-        return reader(value)
-reader = 检查
-def hidden():
-    read(text)
-    read = custom
-"#;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let bytes = source.as_bytes();
-        let tree = review::parse(bytes, "python", "orders.py", deadline).unwrap();
-        let selected = |view: &View<'_>| {
-            resolve(view)
-                .unwrap()
-                .into_iter()
-                .filter_map(|call| {
-                    let focus =
-                        call.bytes.start..call.multiline_focus_end.unwrap_or(call.bytes.start + 1);
-                    (call.target == Target::Evaluate && view.changed(focus))
-                        .then_some(call.lines.start_line)
-                })
-                .collect::<Vec<_>>()
-        };
-        let n = source.lines().count();
-        for first in 1..=n {
-            for last in first..=n {
-                let lines = BTreeSet::from([first, last]);
-                let full = View::for_kinds(&tree, bytes, &lines, deadline, 0, KINDS).unwrap();
-                let edited = edited_view(&tree, bytes, &lines, deadline).unwrap();
-                let linked = linked_statements(&tree, bytes, &lines, deadline).unwrap();
-                assert_eq!(selected(&linked), selected(&full), "linked {lines:?}");
-                assert_eq!(selected(&edited), selected(&full), "{lines:?}");
-                if last == 2 {
-                    assert!(edited.nodes.len() < full.nodes.len());
-                    assert_eq!(selected(&edited), [2, 2]);
-                }
-                if first == last && (9..=12).contains(&first) {
-                    assert_eq!(edited.nodes, full.nodes);
-                }
-            }
-        }
-        assert!(edited_view(&tree, bytes, &BTreeSet::new(), deadline).is_err());
-        assert!(linked_statements(&tree, bytes, &BTreeSet::from([0]), deadline).is_err());
-        assert!(linked_statements(&tree, bytes, &BTreeSet::from([1]), Instant::now()).is_err());
-    }
-
-    #[test]
-    fn aliases_observe_complete_outer_scopes_and_local_binding_order() {
-        let source = r#"def via_late_import():
-    delegate = emit
-    delegate("seen")
-    later = wait
-    later(1)
-    join = paths.join
-    join("a", "b")
-    run = evaluate
-    run("1")
-    factory = make
-    def child(items=factory()): pass
-def via_late_shadow():
-    writer = print
-    writer("safe")
-    parser = eval
-    parser("1")
-def via_later_local():
-    writer = emit
-    writer("unbound")
-    emit = custom
-def outer():
-    def inner():
-        alias = action
-        alias("seen")
-    action = emit
-    return inner
-from builtins import print as emit, eval as evaluate, list as make
-from time import sleep as wait
-from os import path as paths
-print = log
-eval = parse
-"#;
-        assert_eq!(hits(source, Target::Print), [3, 24]);
-        assert_eq!(hits(source, Target::Sleep), [5]);
-        assert_eq!(hits(source, Target::PathOperation), [7]);
-        assert_eq!(hits(source, Target::Evaluate), [9]);
-        assert_eq!(hits(source, Target::Mutable), [11]);
-
-        let order = r#"first = print
-class print:
-    writer = print
-    writer("class")
-after = print
-first("before")
-after("after")
-def nested():
-    class C:
-        alias = later
-        alias("class")
-    local = later
-    local("seen")
-    local = custom
-    local("other")
-later = first
-"#;
-        assert_eq!(hits(order, Target::Print), [4, 6, 11, 13]);
-        let gen_expr = "values = (emit(i) for i in items)\nfrom builtins import print as emit";
-        assert_eq!(hits(gen_expr, Target::Print), [1]);
-        let chain = "a = b = print\na(1)\nb(2)\nif (c := a): c(3)\n(d := c)(4)\n";
-        assert_eq!(hits(chain, Target::Print), [2, 3, 4, 5]);
-    }
-
-    #[test]
-    fn aliases_use_the_correct_module_and_rebinding_point() {
-        let src = r#"import os, builtins as b
-import os.path as path
-from os.path import (exists as exists_here, join)
-emit = b.print
-emit(path.join("x", "y"))
-emit = log
-emit(exists_here("here"))
-f = join
-f("a","b")
-from .os import path
-path.join("x","y")
-from user import print, os
-print(os.path.abspath('x'))
-b.print((b.eval)(x))
-from builtins import exec as run
-run(x)
-import os.path
-os.path.relpath("foo")
-import os as disk
-(disk.path).getmtime("x")
-disk.path.custom()
-other.print("docs")
-disk.path = fake
-"#;
-        assert_eq!(hits(src, Target::PathOperation), [5, 7, 9, 18, 20]);
-        assert_eq!(hits(src, Target::Print), [5, 14]);
-        assert_eq!(hits(src, Target::Evaluate), [14, 16]);
-    }
-
-    #[test]
-    fn defaults_run_before_parameters_bind_and_class_methods_skip_class_locals() {
-        let src = r#"from builtins import set as make
-def f(list=list(), *, x=dict(), y=make()):
-    list()
-    def inner(x=list(), y=dict()): return x
-class C:
-    dict = custom
-    def method(self, x=dict()):
-        return dict()
-def other():
-    def set(): return 1
-    def g(x=set()): return x
-def list_factory(list: Fn, **dict):
-    return (list(), dict())
-func = lambda set=set(): set()
-def wrapped():
-    def inner():
-        return list()
-    list = factory
-    return inner()
-dict()
-dict = factory
-dict()
-"#;
-        // The nested function sees the final global binding, not the class member.
-        // Calling f with a custom list after the final 'dict = factory'
-        // uses both replacements when inner is defined. The outer defaults
-        // have already been evaluated. Compare the unshadowed version too.
-        assert_eq!(hits(src, Target::Mutable), [2, 2, 2, 14, 20]);
-        let with_builtin = src.replace("dict = factory\ndict()", "dict()");
-        assert_eq!(
-            hits(&with_builtin, Target::Mutable),
-            [2, 2, 2, 4, 8, 14, 20, 21]
-        );
-        assert_eq!(
-            hits(
-                "class C:\n    list = other\n    def f(self,x=list()):return list()\n",
-                Target::Mutable
-            ),
-            [3]
-        );
-    }
-
-    #[test]
-    fn annotation_only_statements_reserve_locals_but_do_not_assign_module_or_class_values() {
-        let source = r#"print: Callable
-list: type
-print("module")
-def collect(items=list()): pass
-class Results:
-    print: Callable
-    print("class")
-    def run(self, items=list()): pass
-def helper():
-    print: Callable
-    print("unbound local")
-print: Callable=log
-print("other")
-"#;
-        assert_eq!(hits(source, Target::Print), [3, 7]);
-        assert_eq!(hits(source, Target::Mutable), [4, 8]);
-    }
-
-    #[test]
-    fn comprehension_and_control_bindings_shadow_names_in_their_scopes() {
-        let src = r#"from time import sleep as pause
-import asyncio as loop
-pause(1)
-async def test():
-    await loop.sleep(1)
-def fake(pause):
-    pause(1)
-def skip():
-    pause(1)
-    pause = custom
-[pause(1) for pause in pause(2)]
-(pause(1) for x,pause in pairs)
-pause(1)
-def nested():
-    with lock() as pause: pause(1)
-def trap():
-    try: work()
-    except Exception as pause: pause(1)
-for x, pause in callbacks:
-    pause(1)
-"#;
-        assert_eq!(hits(src, Target::Sleep), [3, 5, 11, 13]);
-    }
-
-    #[test]
-    fn binding_forms_do_not_turn_arbitrary_receivers_into_builtins() {
-        for statement in [
-            "print, other = callbacks",
-            "(print, *rest) = callbacks",
-            "[print] = callbacks",
-            "def print(value): pass",
-            "if (print := custom): pass",
-            "match pair:\n        case (print, x): pass",
-            "match obj:\n        case value as print: pass",
-            "from utils import print",
-            "import logger as print",
-            "class print: pass",
-            "print += more",
-        ] {
-            let src = format!("def skip():\n    {statement}\n    print(value)\nprint(value)\n");
-            assert_eq!(hits(&src, Target::Print), [src.lines().count()], "{src}");
-        }
-        let src = "def f(print):\n    def g():\n        global print\n        print(x)\n    def h():\n        nonlocal print\n        print(x)\n";
-        assert_eq!(hits(src, Target::Print), [4]);
-        let src = "def f(*print: Args): print(x)\nobj().print(x)\n(lambda print: print(x))(log)\nf'{print(value)}'\n";
-        assert_eq!(hits(src, Target::Print), [4]);
-    }
-}
+#[path = "python_calls_tests.rs"]
+mod tests;
