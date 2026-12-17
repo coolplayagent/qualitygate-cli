@@ -88,7 +88,7 @@ Issue 12 扩展十八个默认不启用的 Shell 内置规则（Issue 100 起选
 
 Issue 13 通过有界 stdout 报告和 Cargo JSON Lines 解析支持真实 Clippy 诊断数量棘轮：两个不可变快照分别运行相同工具，按 `(tool, rule)` 计数；缺失完成记录、编译错误、失效路径或版本不一致报告未完成。另增三个默认不启用的 Rust 单行文本审查规则（Issue 100 起选择 `lang-rust` 包并按原 ID 启用），分别提示未显式声明 ABI 的 extern 块、动态库非字面量路径、同一行宏定义中的 unsafe 块。文本信号不能证明攻击者输入或语义安全。需求到测试证据见 [Issue 13 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md) 和 [Issue 100 语言包验收证据](../../docs/zh/04-contributor-guide/03-requirements-to-test-evidence.md#rust-和-shell-语言规则包)。
 
-Issue 14 通过 ESLint JSON 文件结果适配和两个快照中的真实工具执行支持诊断数量棘轮，保留版本、命令、原始报告及源位置证据。空文件清单、致命解析错误、计数矛盾、路径无法映射或不认可的退出码报告未完成。另增十二个默认不启用的 TypeScript/JavaScript 变更审查规则，其中三条 v2 规则按语法检查，其余九条逐行匹配文本，需显式选择 `lang-typescript` 规则包；它们不证明注入路径、随机数安全用途、消息目标安全或个人信息分类。需求到测试证据见 [Issue 14 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
+Issue 14 通过 ESLint JSON 文件结果适配和两个快照中的真实工具执行支持诊断数量棘轮，保留版本、命令、原始报告及源位置证据。空文件清单、致命解析错误、计数矛盾、路径无法映射或不认可的退出码报告未完成。另增十二个默认不启用的 TypeScript/JavaScript 变更审查规则，其中六条 v2 规则按语法检查，其余六条逐行匹配文本。四条全局调用检查按文件内可见的值解析静态成员、简单别名、解构和重新赋值。改写已知全局函数时保留先前保存的别名，局部声明只遮蔽对应名称。需显式选择 `lang-typescript` 规则包；它们不证明注入路径、随机数安全用途、消息目标安全或个人信息分类。需求到测试证据见 [Issue 14 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
 Issue 15 通过 golangci-lint v2 JSON 报告适配和两个不可变快照中的真实工具执行支持 Go 诊断数量棘轮。必须禁用生产者的数量截断、逐行去重和 stdout 统计摘要；分析错误、警告、编译类型错误、缺失位置或不认可的退出码报告未完成。另增十二个默认不启用的 Go 变更审查规则，需显式选择 `lang-go` 包。点导入和相对导入路径按语法检查，其余十项按行匹配文本。这些规则不证明输入污染、凭据有效性、函数可见性、CGO 释放配对或实际日志敏感性。需求到测试证据见 [Issue 15 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
@@ -100,7 +100,7 @@ Issue 19 增加九条默认不启用的 C++ 新增行审查规则和 Clang 静�
 
 Issue 20 增加十二条默认不启用的 Java 变更审查规则，固定 `languages: [java]`，聚焦线程、资源、编码、随机数、弱算法、异常及直接 SQL/命令调用的可见模式。它们不能证实污点、控制流、类型或运行时安全。Checkstyle、PMD、SpotBugs XML 棘轮参考配置使用已有不可变快照和 `(tool, rule)` 计数；无效输出、缺少编译输入或不认可的退出码报告未完成。未纳入内置规则的语义提案和类别棘轮边界见 [Java 规则评估](../../docs/en/02-reference/02-rules.md)，需求到测试证据见 [Issue 20 验收映射](../../docs/en/04-contributor-guide/03-requirements-to-test-evidence.md)。
 
-NATIVE-SYNTAX-01：内部 C/C++ 新增十条规则须使用有界语法节点而非源码行正则，排除注释、字符串、成员调用及无关命名空间的同名 API；支持跨行语法、圆括号/花括号智能指针构造、已有头文件的新增行。固定语言范围，只允许路径筛选，不允许正则覆盖。语法错误、输入/节点/时间预算耗尽必须报告未完成。宏展开、条件编译、类型及符号解析不在能力范围内，保留复核级 warning。验收映射见双语需求到测试证据章节。
+NATIVE-SYNTAX-01：内部 C/C++ 新增十条规则须使用有界语法节点而非源码行正则，排除注释、字符串、成员调用及无关命名空间的同名 API；支持跨行语法、带括号的全局及 std 限定 API 调用、已有头文件的新增行。圆括号或花括号构造智能指针时只检查首个实参的直接 new，按当前声明符及共享类型判断变更。原生语法位置仅在路径、语法、内容及变更行集合完全相同时复用，每条规则独立核算完整遍历及本规则的 token 与宏预算。固定语言范围，只允许路径筛选，不允许正则覆盖。语法错误、输入/节点/时间预算耗尽必须报告未完成。宏展开、条件编译、类型及符号解析不在能力范围内，保留复核级 warning。验收映射见双语需求到测试证据章节。
 
 规则优先级由试点仓库的历史违规、影响和检测可靠性决定。AI 标记、注释语言、相似测试建议不作为所有仓库默认启用的强制规范。
 
@@ -216,7 +216,7 @@ doctor 使用相同选择，在 `not_executed` 保留原因；全部检查跳过
 和[配置说明](../../docs/zh/01-user-guide/03-rule-configuration.md)。
 
 SYNTAX-REUSE-01：单次检查在结构规则间共享有界语法事实，缓存绑定该次不可变输入，避免重复解析
-相同文件及其基线。结构事实、完整 Python 调用解析和完整审查语法树共用保留预算，语法树按路径、内容摘要与语言绑定。复用时须重新核对变更范围、遍历、时间和诊断预算，解析失败或特例恢复的语法树不得作为其他规则的可用事实。
+相同文件及其基线。结构事实、完整 Python 调用、变更调用、原生语法位置与完整审查语法树共用保留预算。语法树按路径、内容摘要与语言绑定。变更调用另绑定完整变更行集合，不得代替新增文件的完整调用清单。只在遍历预算一致时复用完整结果。逐条复核范围、时间和诊断预算。Python 仅在索引中完全没有绑定时跳过父作用域查找，函数内无初值的注解仍占用名称。稀疏 Python 与 TypeScript 调用检查只展开所需名称的赋值来源，保留同一语句中的后续写入。TypeScript 先解析调用目标，只有定时器需追踪首个实参。原生语法按候选组复用位置，保留完整遍历计数。语法树被逐出后，精确匹配的原生位置记录仍可复用。并行批次共享输出预算，按快照顺序合并。解析失败或特例恢复的语法树不得作为其他规则的可用事实。
 跨文件移动仍在所选语言的完整变更集上匹配，不能因反馈路径过滤而误报新增实体。
 内置规则缺少显式语言过滤参数时，使用其已声明支持语言作为默认值。
 筛选候选节点时保持嵌套变更和原工作量上限。同一行的目标与左括号按当前变更行判断，跨行时核对实际 token。证据见 `source_analysis::syntax::cache::tests`、`candidates_preserve_nested_changed_tokens_and_the_full_work_budget`、
@@ -888,7 +888,7 @@ OPERATOR-SET-01：v3 的去重与子集比较使用有界标量索引，在既�
 | ARCH-GRAPH-01 | 显式规则使用绑定快照和 uses 边检查每个简单有向环、反向及未声明依赖；超过图预算不输出部分诊断，解析不足保留缺口，可重放定位与指纹 | `tests/dependency_graph.rs`、`builtin_rules::dependency_graph`、`source_analysis::graph_imports` |
 | ARCH-MAP-01 | 可选架构清单绑定所选策略快照，未配置时保留预检 v1，配置清单后以 v2 汇总独立字段错误；检查变更路径的唯一归属；缺少必需映射返回 1，歧义或非法模型返回 2 | `tests/architecture_coverage.rs`、`architecture_model::inventory::tests` |
 | CONSTRAINT-01 | 有界严格条款清单绑定规范章节、解释、例子、有效检查定义及采用记录；来源保护、策略冻结、快照范围保持一致；未采用、过期、不支持、未运行和超时保留缺口；必需条款违规阻断，可选缺口可见，不能宣称自然语言提取已穷尽或标签提供了宿主强制能力 | `tests/constraint_coverage.rs`；`constraint_coverage::constraint::tests`；[条款覆盖](../../docs/zh/02-reference/07-constraint-coverage.md) |
-| OPERATOR-01 | 通过独立 v2 契约提供类型化有限算子，v1 拒绝新字段；所有声明事实完整且绑定后求值；空集合语义、错误类型、深度/节点/集合/字节/运算/时间共享预算明确；失败条件与执行缺口分开，保留已有违规和有界表达式/实体来源观察记录 | `tests/operators.rs`；`rule_catalog::operator::tests`；`rule_engine::operators_v2::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |
+| OPERATOR-01 | 通过独立 v2 契约提供类型化有限算子，v1 拒绝新字段；所有声明事实完整且绑定后求值；空集合语义、错误类型、深度/节点/集合/字节/运算/时间共享预算明确；失败条件与执行缺口分开，保留已有违规和有界表达式/实体来源观察记录。V2 至 V4 延迟生成诊断路径时仍求值所有分支，保持计数、观测顺序和来源位置。借用字段与字面量须保留原字节计量和路径预览限制 | `tests/operators.rs`；`rule_catalog::operator::tests`；`rule_engine::operators_v2::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |
 | OPERATOR-02 | 独立 v3 契约提供命名事实来源、词法变量与外层引用、标量投影/去重/集合比较及有界字符串变换；全部来源绑定同一快照，未改动对应文件可显式参与；打包示例的文档源摘要在 Windows 风格检出后仍按精确字节校验；主集合与命名来源共享采集截止时间，复制事实前预留实体/字节额度，语法解析和匹配继承剩余时间；类型、完整性、操作/扫描/物化/时间预算失败不静默降级；v1/v2 保持兼容，无额外语言运行时 | `tests/operators/v3.rs`（通过 `tests/operators.rs`）；`rule_catalog::operator_v3::tests`；`rule_engine::operators_v3::tests`；`rule_engine::custom_rules::selection::tests`；[有界算子](../../docs/zh/02-reference/02-rules.md) |
 | OPERATOR-PORTABLE-01 | 预编译 CLI 的 v3 Lambda 校验与执行不依赖 Rust、Node.js 或 Python 运行时；同一 DSL 支持 Python/TypeScript 文件对应约定；Git 快照依赖保留，外部命令仍需其声明工具；无语言工具的 Unix 子进程中，存在未修改对应文件时通过、缺失时违规、来源摘要变化时未完成 | `tests/operators/portable.rs::python_and_typescript_lambdas_need_only_the_cli_and_git`（通过 `tests/operators.rs`，Unix）；[有界算子](../../docs/zh/02-reference/02-rules.md) |
 | AGENT-01 | Project adopted behavior obligations for the consuming agent with source/policy/task/snapshot bindings; readiness never implies compliance or host enforcement. Required gaps and conflicts remain incomplete. |
@@ -952,7 +952,7 @@ Cargo、Bazel 模块、Skill 元数据和 Pages 下载入口必须采用同一�
 | --- | --- | --- |
 | GRAPH-WORK-01 | 每次依赖图操作构建标识/邻接索引，迭代计算闭包和拓扑顺序；同一时刻优先策略声明中最早的就绪节点；未知、重复、禁用和有环依赖仍报错；长链不得消耗递归栈或逐节点全图重扫 | `check_planning::dependencies::tests`；`check_planning::trigger_selection::tests`；`tests/command_applicability.rs` |
 | SCOPE-INDEX-01 | 多路径操作只建立一次借用旧路径索引，当前键优先，重复旧路径保持快照顺序首项；保留交付/仓库和反馈过滤语义；公开可变快照不得缓存过期索引 | `snapshot::scope_index::tests`；既有 delivery/report/coverage 集成测试 |
-| BUILTIN-WORK-01 | 所有内置规则在保留诊断前共享 10,000 条和紧凑 JSON 8 MiB 预算，包含并行批次；共享 30 秒分析截止时间覆盖语法、标记和末次完成检查；耗尽仍未完成，保留已提交诊断和较早错误，不伪造遗漏数量 | `builtin_rules::dispatch::builtin_limits_tests`；`report_evidence::diagnostic_budget::tests`；`rule_engine::markers::tests` |
+| BUILTIN-WORK-01 | 所有内置规则在保留诊断前共享 10,000 条和紧凑 JSON 8 MiB 预算，包含并行批次。按源文件大小分批时保持快照次序与线程上限。共享 30 秒分析截止时间覆盖语法、标记和末次完成检查；耗尽仍未完成，保留已提交诊断和较早错误，不伪造遗漏数量 | `builtin_rules::dispatch::builtin_limits_tests`；`report_evidence::diagnostic_budget::tests`；`rule_engine::markers::tests` |
 | FACT-WORK-01 | Schema 1/2/3 事实采集统一限制 50,000 实体、32 MiB 与 30 秒，包括未传入外部预算的选择器；名称/文本/路径及每个保留标记声明副本均计量；Schema 3 命名来源继续共享预算 | `rule_engine::custom_rules::selection::tests::every_rule_version_bounds_repeated_marker_declaration_bytes`、`selectors_without_an_external_budget_still_reject_excess_subjects` |
 | HISTORY-WORK-01 | 交付消息一次批量获取，最多 1,000 提交及 UTF-8 消息累计 8 MiB（含保留换行）；声明历史共享 60 秒总截止时间，向 Git/树读取传入剩余时间并最终复核；64 MiB 内容/消息/trailer 计量在解码扩张前执行，禁止静默遗漏必需历史 | `snapshot::messages::tests`；`snapshot::history::tests`；`snapshot::git::tests` |
 | ASYNC-WORK-01 | CLI 调度 future 位于堆上，检查执行使用独立 poll 栈帧；有界 HTTP JSON 解码/原始字节摘要、Cargo 测试摘要、最终报告工件序列化和 CLI 渲染在阻塞 worker 运行；报告在渲染/反馈/host 紧凑投影间转移所有权，保持证据摘要、序列化和展示过滤语义；摘要解析失败仍保留原始捕获缓冲区及元数据，保存证据/输入复核/超时/捕获错误优先级不变 | `net::tests::maximum_provider_body_preserves_decoded_values_and_exact_wire_identity`；`report_evidence::render::tests`；`repair_feedback::feedback_rendering::tests`；`report_evidence::test_counts::tests::counting_keeps_captured_buffers_and_metadata_when_parsing_fails`；[有界栈调度回归](../../tests/init/stack.rs) `rust_check_dispatch_preserves_outcomes_on_a_bounded_stack` |
@@ -963,7 +963,7 @@ Cargo、Bazel 模块、Skill 元数据和 Pages 下载入口必须采用同一�
 
 ## LANGUAGE-SYNTAX-01：新增语言规则的结构证据
 
-32 条 Java/Python/Go/Shell/TypeScript 规则须使用选定快照的有界语法树及文件内绑定证据，区分注释、文本、属性、局部遮蔽与实际表达式或命令。Go 变更导入需复核保留调用。Java 检查显式 GC、线程让步、Thread 实例停止和无参大小写转换。接收者和异常均支持显式泛型类上界。仅同一 finally 内可证明覆盖抛出点及所有分支类型的处理器可排除显式抛出。Python 按外层作用域核对默认值构造器，按调用作用域检查内置 eval/exec 及简单别名，仅类型注解按所在作用域处理。修改文件中的 eval/exec 检查可在完整解析后跳过无关后续语句，须保留延迟执行所需的后置绑定，局部结果不得跨差异复用。TypeScript 检查未被遮蔽的全局弹窗、eval 及静态成员调用，排除普通对象方法和仅修改后续行提示文字的情况。异常处理区分裸异常头、空捕获体和 finally 中的控制转移，保留循环、标签、方法和 Lambda 的局部作用域。触发范围与诊断范围见[规则实现](../../docs/zh/03-architecture/06-rule-engine-implementation.md#language-syntax)。拒绝正则覆盖。冻结的 v1 文本定义保留原语义。解析错误、无效编码、超时或工作预算耗尽必须未完成。不可宣称跨文件语义或动态执行完备性。验收见 `builtin_rules::language_syntax::tests`、`tests/internal_language_rules.rs` 及双语需求证据索引。
+35 条 Java/Python/Go/Shell/TypeScript 规则须使用选定快照的有界语法树及文件内绑定证据，区分注释、文本、属性、局部遮蔽与实际表达式或命令。Go 变更导入需复核保留调用。包引用及休眠检查筛选语法节点时须保留声明、点导入与遮蔽证据，筛选前后的调用和导入位置应一致。Java 检查显式 GC、线程让步、Thread 实例停止和无参大小写转换。接收者和异常均支持显式泛型类上界。仅同一 finally 内可证明覆盖抛出点及所有分支类型的处理器可排除显式抛出。Python 按外层作用域核对默认值构造器，按调用作用域检查内置 eval/exec、tempfile.mktemp 及简单别名。等长的单层元组与列表解包保留赋值前的目标，动态解包不推定来源。仅类型注解按所在作用域处理。修改文件中的 Python 调用检查可在完整解析后跳过无关后续语句，须保留延迟执行所需的后置绑定，局部结果不得跨差异复用。TypeScript 检查未被遮蔽的全局弹窗、eval 及静态成员调用，排除普通对象方法和仅修改后续行提示文字的情况。检查有无 new 的全局 Function 构造和首个参数为已知字符串的 setTimeout、setInterval 调用，追踪简单别名和第一层对象解构。稀疏检查须保留后置绑定，并行批次共享诊断上限且按文件顺序合并。异常处理区分裸异常头、空捕获体和 finally 中的控制转移，保留循环、标签、方法和 Lambda 的局部作用域。触发范围与诊断范围见[规则实现](../../docs/zh/03-architecture/06-rule-engine-implementation.md#language-syntax)。拒绝正则覆盖。冻结的 v1 文本定义保留原语义。解析错误、无效编码、超时或工作预算耗尽必须未完成。不可宣称跨文件语义或动态执行完备性。验收见 `builtin_rules::language_syntax::tests`、`tests/internal_language_rules.rs`、`tests/call_targets.rs` 及双语需求证据索引。
 
 ## UT-SCENARIO-01：面向场景的独立单元覆盖率
 

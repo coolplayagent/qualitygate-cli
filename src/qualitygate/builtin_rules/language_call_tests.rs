@@ -68,7 +68,28 @@ fn local_factory_defaults_require_a_direct_mutable_result_and_matching_binding()
     );
 }
 
-pub(super) const FROZEN_V1: [FrozenReview; 7] = [
+pub(super) const FROZEN_V1: [FrozenReview; 10] = [
+    (
+        "ts-no-new-function",
+        "typescript",
+        "x.ts",
+        r"\bnew\s+Function\s*\(",
+        "// new Function(body);",
+    ),
+    (
+        "ts-no-implied-eval",
+        "typescript",
+        "x.ts",
+        r#"\b(?:setTimeout|setInterval)\s*\(\s*["\x27]"#,
+        "// setTimeout('1');",
+    ),
+    (
+        "py-tempfile-mktemp",
+        "python",
+        "x.py",
+        r"\btempfile\.mktemp\s*\(",
+        "# tempfile.mktemp()",
+    ),
     (
         "java-thread-stop",
         "java",
@@ -503,6 +524,51 @@ fn eval_and_exec_require_lexical_targets() {
 }
 
 #[test]
+fn tempfile_resolution_requires_the_module_member_or_an_imported_callable() {
+    let rule = "py-tempfile-mktemp";
+    for (source, count) in [
+        ("tempfile.mktemp(); mktemp()", 1),
+        ("from tempfile import mktemp as name\nname()", 1),
+        (
+            "import tempfile as fs\nmodule = fs\nmake = module.mktemp\nmake()",
+            1,
+        ),
+        ("from local import tempfile\ntempfile.mktemp()", 0),
+        ("from local.tempfile import mktemp\nmktemp()", 0),
+        ("from .tempfile import mktemp as name\nname()", 0),
+        ("from tempfile import mkstemp as mktemp\nmktemp()", 0),
+        ("import tempfile\ntempfile = local\ntempfile.mktemp()", 0),
+        (
+            "import tempfile\ntempfile.NamedTemporaryFile(); tempfile.mkstemp()",
+            0,
+        ),
+        ("name = tempfile.mktemp\nother.tempfile.mktemp()", 0),
+        (
+            "def local():\n    tempfile.mktemp()\n    tempfile = Fake()",
+            0,
+        ),
+        (
+            "def name():\n    return create()\nfrom tempfile import mktemp as create",
+            1,
+        ),
+        ("[tempfile.mktemp() for tempfile in providers]", 0),
+        ("f'name: {tempfile.mktemp()}'", 1),
+        (
+            "def local(tempfile=tempfile.mktemp()):\n    return tempfile.mktemp()",
+            1,
+        ),
+    ] {
+        check(rule, "names.py", source, count);
+    }
+    let source = b"import tempfile as tmp\n(tmp\n # note\n .mktemp) (\n suffix='tmp'\n)\n";
+    for line in 1..=6 {
+        let result = evaluate(rule, &snapshot("names.py", source, &[line]));
+        assert!(result.verdict.is_some(), "{:?}", result.execution);
+        assert_eq!(result.diagnostics.len(), usize::from(matches!(line, 2 | 4)));
+    }
+}
+
+#[test]
 fn cached_python_calls_never_reuse_changed_rows_or_a_filtered_target_set() {
     let path = "orders_test.py";
     let source = b"from builtins import exec as run
@@ -521,6 +587,9 @@ def run_default(x=(
     # mutable default
     list()
 )): pass
+tempfile.mktemp(
+    suffix='.xml'
+)
 ";
     for order in [
         [
@@ -528,9 +597,11 @@ def run_default(x=(
             "no-test-sleep",
             "no-os-path",
             "py-eval-exec",
+            "py-tempfile-mktemp",
             "py-mutable-default-argument",
         ],
         [
+            "py-tempfile-mktemp",
             "py-eval-exec",
             "py-mutable-default-argument",
             "no-os-path",
@@ -539,39 +610,50 @@ def run_default(x=(
         ],
     ] {
         let cache = crate::adapters::syntax::Cache::default();
-        let evaluate =
-            |id: &str, lines: &[usize], cache: Option<&crate::adapters::syntax::Cache>| {
-                let mut input = snapshot(path, source, lines);
-                input.changes.get_mut(path).unwrap().kind = "added".into();
-                crate::builtin_rules::dispatch::evaluate_borrowed(
-                    id,
-                    if id.starts_with("no-") {
-                        "file-syntax"
-                    } else {
-                        "language-syntax"
-                    },
-                    &RuleSetting {
-                        parameters: [("languages".into(), serde_json::json!(["python"]))].into(),
-                        ..Default::default()
-                    },
-                    &input,
-                    &crate::rule_engine::evaluation_facts::RuleFacts {
-                        syntax: cache,
-                        ..Default::default()
-                    },
-                    None,
-                )
-            };
+        let evaluate = |id: &str,
+                        lines: &[usize],
+                        cache: Option<&crate::adapters::syntax::Cache>,
+                        kind: &str| {
+            let mut input = snapshot(path, source, lines);
+            input.changes.get_mut(path).unwrap().kind = kind.into();
+            crate::builtin_rules::dispatch::evaluate_borrowed(
+                id,
+                if id.starts_with("no-") {
+                    "file-syntax"
+                } else {
+                    "language-syntax"
+                },
+                &RuleSetting {
+                    parameters: [("languages".into(), serde_json::json!(["python"]))].into(),
+                    ..Default::default()
+                },
+                &input,
+                &crate::rule_engine::evaluation_facts::RuleFacts {
+                    syntax: cache,
+                    ..Default::default()
+                },
+                None,
+            )
+        };
         for id in order {
-            for row in 1..=16 {
+            for row in 1..=19 {
                 let lines = &[row];
-                let cold = evaluate(id, lines, None);
-                let warm = evaluate(id, lines, Some(&cache));
+                let cold = evaluate(id, lines, None, "added");
+                if matches!(id, "py-eval-exec" | "py-tempfile-mktemp") {
+                    let modified = evaluate(id, lines, Some(&cache), "modified");
+                    assert_eq!(
+                        serde_json::to_value(&cold).unwrap(),
+                        serde_json::to_value(modified).unwrap(),
+                        "{id}, row {row}",
+                    );
+                }
+                let warm = evaluate(id, lines, Some(&cache), "added");
                 assert!(warm.verdict.is_some(), "{id}: {:?}", warm.execution);
                 assert_eq!(
                     warm.diagnostics.len(),
                     usize::from(match id {
                         "py-eval-exec" => matches!(row, 2 | 7 | 9 | 10),
+                        "py-tempfile-mktemp" => row == 17,
                         "py-mutable-default-argument" => matches!(row, 13 | 15 | 16),
                         _ => true,
                     }),
@@ -583,6 +665,295 @@ def run_default(x=(
                 );
             }
         }
+    }
+}
+
+#[test]
+fn dynamic_call_cache_keeps_both_operations_and_the_exact_changed_tokens() {
+    let cache = syntax::Cache::default();
+    let source =
+        b"new\n /* doc */\n Function(\n body\n );\nsetInterval(\n /* job */\n 'run',\n 10\n);";
+    for row in 1..=10 {
+        let input = snapshot("code.js", source, &[row]);
+        for id in [
+            "ts-no-implied-eval",
+            "ts-no-new-function",
+            "ts-no-implied-eval",
+        ] {
+            let warm = crate::builtin_rules::dispatch::evaluate_borrowed(
+                id,
+                "language-syntax",
+                &RuleSetting {
+                    parameters: [("languages".into(), serde_json::json!(["typescript"]))].into(),
+                    ..Default::default()
+                },
+                &input,
+                &crate::rule_engine::evaluation_facts::RuleFacts {
+                    syntax: Some(&cache),
+                    ..Default::default()
+                },
+                None,
+            );
+            let hit = if id == "ts-no-new-function" {
+                matches!(row, 1 | 3)
+            } else {
+                matches!(row, 6 | 8)
+            };
+            assert!(warm.verdict.is_some());
+            assert_eq!(warm.diagnostics.len(), usize::from(hit), "{id}, row {row}");
+            assert_eq!(
+                serde_json::to_value(warm).unwrap(),
+                serde_json::to_value(evaluate(id, &input)).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_browser_calls_resolve_value_bindings_and_static_members() {
+    for (source, constructors, timers) in [
+        (
+            "new Function; Function(s); new (globalThis['Function'])();",
+            3,
+            0,
+        ),
+        (
+            "const host = window; const make = host.Function; make(s);",
+            1,
+            0,
+        ),
+        ("const B = (0, globalThis.Function); new B();", 1, 0),
+        ("new (Function as Ctor)(s); (<Ctor>Function)(x);", 2, 0),
+        (
+            "(setTimeout!)?.('run' as string, 1); (setInterval satisfies F)('a');",
+            0,
+            2,
+        ),
+        (
+            "const {Function: F, ['setInterval']: t} = globalThis; F(); t('a');",
+            1,
+            1,
+        ),
+        (
+            "const {setTimeout: wait = other} = window; wait('a');",
+            0,
+            1,
+        ),
+        (
+            "const root = globalThis.window; root['setInterval']('a');",
+            0,
+            1,
+        ),
+        ("globalThis?.setInterval?.(`tick(${n})`, 1);", 0, 1),
+        (
+            "const t = window['setTimeout'], s = 'a'; t(/* arg */ s, 1);",
+            0,
+            1,
+        ),
+        (
+            "function run(){ Build(x); wait('a'); } const Build=Function, wait=setTimeout;",
+            1,
+            1,
+        ),
+        (
+            "import type {Function} from 'a'; import {type setTimeout} from 'b'; Function(x); setTimeout('s');",
+            1,
+            1,
+        ),
+        ("type T = (setTimeout: F) => void; setTimeout('go');", 0, 1),
+        (
+            "import /* doc */ type {Function} from 'a'; Function();",
+            1,
+            0,
+        ),
+        (
+            "function f(x=Function()){var Function = local; Function();}",
+            1,
+            0,
+        ),
+        (
+            "import Function, * as window from 'a'; Function(); window.setTimeout('a');",
+            0,
+            0,
+        ),
+        (
+            "import {fn as Function, setInterval} from 'x'; Function(x); setInterval('s');",
+            0,
+            0,
+        ),
+        (
+            "import Function = M.C; import window = require('m'); new Function(); window.setTimeout('s');",
+            0,
+            0,
+        ),
+        (
+            "declare function setTimeout(s: string): void; setTimeout('s');",
+            0,
+            0,
+        ),
+        (
+            "namespace window { export function setTimeout(){} } window.setTimeout('x');",
+            0,
+            0,
+        ),
+        (
+            "function f(Function: C){ new Function(); } Function('x');",
+            1,
+            0,
+        ),
+        (
+            "function f(){ new Function(); if(flag){var Function = other;} } new Function();",
+            1,
+            0,
+        ),
+        (
+            "{ setTimeout('x'); const setTimeout = delay; } setTimeout('y');",
+            0,
+            1,
+        ),
+        ("class Function {} new Function('x');", 0, 0),
+        (
+            "const C = class Function { f(){ new Function(); } }; Function();",
+            1,
+            0,
+        ),
+        (
+            "const f = window => window.setTimeout('x'); window.setTimeout('y');",
+            0,
+            1,
+        ),
+        (
+            "try{work()}catch(Function){new Function()} new Function();",
+            1,
+            0,
+        ),
+        (
+            "for (const setTimeout of timers) setTimeout('s'); setTimeout('s');",
+            0,
+            1,
+        ),
+        (
+            "const {nested:{Function}, ...window} = obj; Function(); window.setTimeout('x');",
+            0,
+            0,
+        ),
+        (
+            "window[key]('a'); api.window.setTimeout('x'); obj['Function']();",
+            0,
+            0,
+        ),
+        (
+            "new setTimeout('x'); setTimeout(); setTimeout(fn, 's'); setInterval(()=> 'x');",
+            0,
+            0,
+        ),
+        (
+            "setTimeout`x`; Function`y`; const f = Function; new obj.Function();",
+            0,
+            0,
+        ),
+        (
+            "setTimeout(code as string); setInterval(String(code)); setTimeout(...args);",
+            0,
+            0,
+        ),
+        (
+            "const s = `new Function() ${Function(code)}`; /* setTimeout('s') */",
+            1,
+            0,
+        ),
+    ] {
+        check("ts-no-new-function", "main.ts", source, constructors);
+        check("ts-no-implied-eval", "main.ts", source, timers);
+    }
+    for id in ["ts-no-new-function", "ts-no-implied-eval"] {
+        check(
+            id,
+            "panel.jsx",
+            "const x = <div>Function(); setInterval('a');</div>;",
+            0,
+        );
+        check(
+            id,
+            "panel.tsx",
+            "const x = <div>{Function(s)}{setTimeout('s')}</div>;",
+            1,
+        );
+    }
+}
+
+#[test]
+fn dynamic_call_writes_respect_execution_order_and_unknown_assignments() {
+    for (source, constructors, timers) in [
+        (
+            "let f = Function; f(); f = other; f(); f = window.Function; new f();",
+            2,
+            0,
+        ),
+        ("let t = setInterval; t('x'); t = other; t('y');", 0, 1),
+        ("let s = 'x'; setInterval(s); s = fn; setInterval(s);", 0, 1),
+        (
+            "let t = setTimeout; t ||= other; t('x'); let f = Function; f++; f();",
+            0,
+            0,
+        ),
+        (
+            "let f = Function; function work(){ f = other; f(); } f();",
+            1,
+            0,
+        ),
+        (
+            "let f = other; function work(){ f = Function; f(); } f();",
+            1,
+            0,
+        ),
+        ("let t = setInterval; const x = (t = noop); t('a');", 0, 0),
+        ("let f; ({Function: f} = window); f();", 1, 0),
+        (
+            "class Box {static {var Function=local;new Function();}} new Function();",
+            1,
+            0,
+        ),
+        ("let f = other; if(flag) f = Function; new f();", 0, 0),
+        ("let f = Function; if(flag) f = other; new f();", 0, 0),
+        ("let f = other; if(flag) {f = Function; f();} f();", 1, 0),
+        (
+            "let t = setTimeout; for (t of timers) t('x'); t('x');",
+            0,
+            0,
+        ),
+        (
+            "let t = setTimeout; t('x'); {const t = other; t('x');} t('y');",
+            0,
+            2,
+        ),
+    ] {
+        check("ts-no-new-function", "source.js", source, constructors);
+        check("ts-no-implied-eval", "source.js", source, timers);
+    }
+}
+
+#[test]
+fn timer_callbacks_require_a_known_string_value() {
+    for (callback, expected) in [
+        ("'tick' + suffix", 1),
+        ("prefix + (n + '()')", 1),
+        ("tag + n + suffix", 0),
+        ("1 + 2", 0),
+        ("'run' === comparison", 0),
+        ("() => 'tick' + x", 0),
+        ("tag`text`", 0),
+        ("text + n", 1),
+        ("text", 1),
+        ("(key, text)", 1),
+        ("(text, fn)", 0),
+    ] {
+        check(
+            "ts-no-implied-eval",
+            "timer.ts",
+            &format!("const text = 'a'; const task = {callback}; setTimeout(task);"),
+            expected,
+        );
     }
 }
 
@@ -607,20 +978,15 @@ fn filtered_browser_calls_keep_every_visible_binding_from_the_full_tree() {
         let bytes = source.as_bytes();
         let tree = review::parse(bytes, "typescript", "main.ts", deadline).unwrap();
         let positions = |kinds: &[&str]| {
-            let view =
-                View::for_kinds(&tree, bytes, &Default::default(), deadline, 0, kinds).unwrap();
-            let names = TypeScript::browser(&view).unwrap();
-            view.nodes
-                .iter()
-                .filter_map(|&node| {
-                    names
-                        .global_call(node, &view, &["alert", "prompt", "eval"])
-                        .unwrap()
-                })
+            let view = View::for_kinds(&tree, bytes, &[1].into(), deadline, 0, kinds).unwrap();
+            typescript_calls::resolve(&view)
+                .unwrap()
+                .into_iter()
+                .map(|site| (site.target, site.bytes))
                 .collect::<Vec<_>>()
         };
         let full = positions(&[]);
         assert_eq!(full.len(), 1, "{source}");
-        assert_eq!(positions(TypeScript::CALL_KINDS), full, "{source}");
+        assert_eq!(positions(&typescript_calls::KINDS), full, "{source}");
     }
 }

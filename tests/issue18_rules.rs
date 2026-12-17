@@ -94,6 +94,58 @@ fn rule<'a>(report: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
+fn parenthesized_native_calls_keep_global_qualification_and_skip_members() {
+    let repository = fixture();
+    let root = repository.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-c]\nrules: {c-no-atoi: {}, c-no-process-launch: {}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a.c"),
+        concat!(
+            "int parse(char *s) { return (atoi)(s); }\n",
+            "int run(char *s) { return ((system))(s); }\n",
+            "int custom(char *s) { return (api->atoi)(s); }\n",
+            "int other(char *s) { return (api.system)(s); }\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("b.cpp"),
+        concat!(
+            "int parse(char *s) { return (/* global */ ::std::atol)\n(s); }\n",
+            "int run(char *s) { return (std::system)(s); }\n",
+            "int custom(char *s) { return (example::atoi)(s); }\n",
+            "int other(char *s) { return (example::system)(s); }\n",
+        ),
+    )
+    .unwrap();
+    let result = check(root, 0);
+    for (id, spans) in [
+        ("c-no-atoi", [("a.c", 1, 1), ("b.cpp", 1, 2)]),
+        ("c-no-process-launch", [("a.c", 2, 2), ("b.cpp", 3, 3)]),
+    ] {
+        let row = rule(&result, id);
+        assert_eq!(row["execution"]["status"], "completed");
+        let found = row["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                (
+                    item["file"].as_str().unwrap(),
+                    item["range"]["start_line"].as_u64().unwrap(),
+                    item["range"]["end_line"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found, spans, "{id}");
+    }
+}
+
+#[test]
 fn c_rules_are_opt_in_discoverable_and_have_fixed_language_scope() {
     let repository = fixture();
     let root = repository.path();

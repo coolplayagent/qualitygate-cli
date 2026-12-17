@@ -6,10 +6,18 @@ fn matches(id: &str, source: &str) -> usize {
     let mut pending = vec![tree.root_node()];
     let mut count = 0;
     while let Some(node) = pending.pop() {
-        if node.kind() == candidate_kind(id).unwrap() {
-            count += usize::from(
-                matches_candidate(id, node, source.as_bytes(), deadline, &mut 0).unwrap(),
-            );
+        if let Some(kind) = NativeKind::of(node.kind())
+            && let Some((target, _)) = candidate_focus(kind, node, source.as_bytes())
+            && target == target_for(id).unwrap()
+        {
+            if target == NativeTarget::ObjectMacro {
+                let value = node.child_by_field_name("value").unwrap();
+                count += usize::from(
+                    numeric_macro(text(value, source.as_bytes()), deadline, &mut 0).unwrap(),
+                );
+            } else {
+                count += 1;
+            }
         }
         let mut cursor = node.walk();
         pending.extend(node.children(&mut cursor));
@@ -23,6 +31,12 @@ fn syntax_distinguishes_tokens_and_calls_from_documentation_and_unrelated_names(
         ("c-no-atoi", "int f() { return std::atoi(text); }"),
         ("c-no-atoi", "int f() { return ::atoll(text); }"),
         ("c-no-atoi", "int f() { return ::std::atoi(text); }"),
+        ("c-no-atoi", "int f() { return (::atoi)(text); }"),
+        ("c-no-atoi", "int f() { return ((::std::atoll))(text); }"),
+        (
+            "c-no-process-launch",
+            "int f() { return (std::system)(name); }",
+        ),
         (
             "c-no-process-launch",
             "void f() { ::CreateProcessW(args); }",
@@ -62,6 +76,11 @@ fn syntax_distinguishes_tokens_and_calls_from_documentation_and_unrelated_names(
             "c-no-process-launch",
             "int system(const char*); void f() { custom::system(x); obj.system(x); }",
         ),
+        ("c-no-atoi", "auto p = (::std::atoi*)(arg);"),
+        ("c-no-atoi", "auto p = (const std::atol)(arg);"),
+        ("c-no-atoi", "auto p = (std::atof) arg;"),
+        ("c-no-atoi", "auto p = (lib::atoi)(arg);"),
+        ("c-no-process-launch", "auto r = (custom::system)(value);"),
         ("cpp-no-const-cast", "auto x = static_cast<int>(p);"),
         ("cpp-no-delete-this", "void f() { delete other; }"),
         ("cpp-use-nullptr", "auto x = nullptr; int NULLABLE = 1;"),
@@ -82,6 +101,7 @@ fn smart_pointer_rule_recognizes_constructors_without_matching_other_allocations
         "auto x = std::shared_ptr<Widget>{new Widget()};",
         "std::unique_ptr<Widget> x(new Widget());",
         "auto x = std::shared_ptr<Widget>(new Widget());",
+        "auto x = std::shared_ptr<Widget>((/* direct */ (new Widget())));",
         "std::unique_ptr<std::vector<int>> x(new std::vector<int>());",
     ] {
         assert_eq!(
@@ -99,6 +119,7 @@ fn smart_pointer_rule_recognizes_constructors_without_matching_other_allocations
         "std::unique_ptr<Widget> x; auto other = new Widget();",
         "auto x = std::unique_ptr<Widget>(factory(new Widget()));",
         "auto x = std::unique_ptr<Widget>{factory()};",
+        "Handle make_handle() { return {new Widget()}; }",
     ] {
         assert_eq!(
             matches("cpp-prefer-make-smart-pointer", source),
@@ -168,6 +189,10 @@ const char *note = R"txt(ignore NULL)txt";
 void f() {
     /* goto end; */ auto x = NULL;
     auto n = std::atoi(convert("ignore\\n"));
+    auto m = (std::atoi)(s);
+    if (m) goto out;
+    delete p;
+    out:;
     auto p = std::unique_ptr<int>(new int(1));
     auto q = reinterpret_cast<int*>(p.get());
 }"#,
@@ -198,13 +223,35 @@ void f(void) {
         assert!(std::ptr::eq(positions, first.native_positions().unwrap()));
         let mut pending = vec![first.tree.root_node()];
         let mut indexed = reused.tree.walk();
-        for &(kind, index) in positions {
-            let expected = pending.pop().unwrap();
-            indexed.goto_descendant(index);
-            assert_eq!(indexed.descendant_index(), index);
-            assert_eq!(kind, expected.kind());
-            assert_eq!(indexed.node().kind(), expected.kind());
-            assert_eq!(indexed.node().byte_range(), expected.byte_range());
+        let mut visits = 0;
+        let mut calls = positions.for_kind(NativeKind::CallOrCast).iter();
+        let mut jumps = positions.for_kind(NativeKind::Goto).iter();
+        let mut deletes = positions.for_kind(NativeKind::Delete).iter();
+        let mut allocations = positions.for_kind(NativeKind::New).iter();
+        let mut nulls = positions.for_kind(NativeKind::Null).iter();
+        let mut macros = positions.for_kind(NativeKind::Macro).iter();
+        let mut imports = positions.for_kind(NativeKind::Using).iter();
+        while let Some(expected) = pending.pop() {
+            visits += 1;
+            // Independent walk and grouping, including excluded nodes in
+            // the visit count and validating every retained cursor position.
+            let group = match expected.kind() {
+                "call_expression" | "cast_expression" => Some(&mut calls),
+                "goto_statement" => Some(&mut jumps),
+                "delete_expression" => Some(&mut deletes),
+                "new_expression" => Some(&mut allocations),
+                "null" => Some(&mut nulls),
+                "preproc_def" => Some(&mut macros),
+                "using_declaration" => Some(&mut imports),
+                _ => None,
+            };
+            if let Some(group) = group {
+                let &index = group.next().unwrap();
+                indexed.goto_descendant(index);
+                assert_eq!(indexed.descendant_index(), index);
+                assert_eq!(indexed.node().kind(), expected.kind());
+                assert_eq!(indexed.node().byte_range(), expected.byte_range());
+            }
             if !matches!(
                 expected.kind(),
                 "comment" | "string_literal" | "raw_string_literal" | "char_literal"
@@ -214,7 +261,10 @@ void f(void) {
                 }
             }
         }
-        assert!(pending.is_empty());
+        assert_eq!(positions.visited, visits);
+        for mut group in [calls, jumps, deletes, allocations, nulls, macros, imports] {
+            assert_eq!(group.next(), None);
+        }
     }
 }
 
@@ -409,4 +459,131 @@ fn changed_token_selection_ignores_comments_and_bounds_traversal_even_without_a_
             "{replacement}"
         );
     }
+}
+fn selected(
+    cache: Option<&syntax::Cache>,
+    source: &[u8],
+    lines: &[usize],
+    id: &str,
+) -> Result<Vec<Diagnostic>> {
+    let change = Change {
+        kind: "modified".into(),
+        old_path: None,
+        removed_lines: Default::default(),
+        added_lines: lines.iter().copied().collect(),
+    };
+    inspect(
+        &BuiltinResult::new(crate::domain::CheckResult::pending(
+            id,
+            true,
+            crate::domain::Severity::Error,
+        )),
+        &NativeInput {
+            path: "input.hpp",
+            language: "cpp",
+            bytes: source,
+            change: &change,
+        },
+        target_for(id)?,
+        cache,
+    )
+}
+
+#[test]
+fn native_groups_share_locations_but_recheck_selection_and_macro_values() {
+    let cache = syntax::Cache::default();
+    let source = br#"void *p = NULL;
+int f() { return std::atoi(atoi(s)); }
+void jump() { goto end; end: return; }
+void launch() { ::CreateProcessW(args); }
+auto x = const_cast<int*>(q);
+struct X { void drop() { delete this; } };
+#define LIMIT 16
+auto y = reinterpret_cast<int*>(p);
+using namespace std;
+std::unique_ptr<Widget> w{new Widget()};
+#define OTHER variable
+#define COUNT (-17)
+"#;
+    let all = (1..=12).collect::<Vec<_>>();
+    for (id, expected) in [
+        ("cpp-use-nullptr", vec![1]),
+        ("c-no-atoi", vec![2, 2]),
+        ("c-no-goto", vec![3]),
+        ("c-no-process-launch", vec![4]),
+        ("cpp-no-const-cast", vec![5]),
+        ("cpp-no-delete-this", vec![6]),
+        ("cpp-no-macro-constant", vec![7, 12]),
+        ("cpp-no-reinterpret-cast", vec![8]),
+        ("cpp-no-using-namespace-in-header", vec![9]),
+        ("cpp-prefer-make-smart-pointer", vec![10]),
+    ] {
+        let hits = selected(Some(&cache), source, &all, id).unwrap();
+        let rows: Vec<_> = hits
+            .iter()
+            .map(|d| d.range.as_ref().unwrap().start_line)
+            .collect();
+        assert_eq!(rows, expected, "{id}");
+        let cold = selected(None, source, &all, id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&hits).unwrap(),
+            serde_json::to_value(cold).unwrap()
+        );
+        if hits.len() > 1 {
+            assert_ne!(hits[0].fingerprint, hits[1].fingerprint);
+        }
+        for line in &all {
+            let single = selected(Some(&cache), source, &[*line], id).unwrap();
+            let expected: Vec<_> = hits
+                .iter()
+                .filter(|d| d.range.as_ref().unwrap().start_line == *line)
+                .collect();
+            assert_eq!(
+                serde_json::to_value(single).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "{id} on line {line}"
+            );
+        }
+    }
+    assert!(selected(Some(&cache), b"void f( {", &all, "c-no-goto").is_err());
+}
+
+#[test]
+fn exhausted_selection_is_not_partial_evidence_or_an_error_for_an_unrelated_rule() {
+    let cache = syntax::Cache::default();
+    let mut source = String::from(
+        "void f(int a){if(a) goto done; if(!a) goto done; goto done; done: return;}\n#define LIMIT 16\n",
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let prefix = syntax::review_tree(
+        None,
+        "input.hpp",
+        "cpp",
+        source.as_bytes(),
+        deadline,
+        || parse(source.as_bytes(), "cpp", deadline),
+    )
+    .unwrap();
+    // Three steps cover all three unchanged spans. On the edited row the
+    // first goto costs two, the second exhausts the budget and the third
+    // must be skipped. No partial evidence can escape from the first goto.
+    let remaining = MAX_NODES - prefix.native_positions().unwrap().visited - 3;
+    source.push_str(&"//\n".repeat(remaining));
+    let source = source.as_bytes();
+    let run = |id| selected(Some(&cache), source, &[1, 2], id);
+    assert!(run("cpp-use-nullptr").unwrap().is_empty());
+    for id in ["c-no-goto", "cpp-no-macro-constant", "c-no-goto"] {
+        let error = run(id).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("200000 nodes"),
+            "{id}: {error:#}"
+        );
+    }
+    assert!(run("cpp-no-delete-this").unwrap().is_empty());
+    // Replacing the selected rows requires fresh syntax selection.
+    assert!(
+        selected(Some(&cache), source, &[3], "c-no-goto")
+            .unwrap()
+            .is_empty()
+    );
 }

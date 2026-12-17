@@ -1,6 +1,6 @@
 id: ts-no-alert
 version: 2
-description: Review direct browser dialog calls with unshadowed global names
+description: Review changed calls to global browser dialogs and their file-local aliases
 spec: "Use application UI for user interaction requiring a response."
 implementation: language-syntax
 language: [typescript]

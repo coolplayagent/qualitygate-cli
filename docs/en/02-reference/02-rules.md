@@ -47,8 +47,13 @@ line regexes: three `c-no-*` rules and seven C++ rules from
 They skip comments and literals, recognize multiline syntax and inspect nodes
 intersecting changed lines. Existing headers are included; `.h` uses the C++
 grammar for C++ rules. Only `paths` and fixed `languages` are configurable.
-API checks exclude member calls and unrelated namespaces, but cannot resolve
-unqualified shadowing. Macro expansion, conditional compilation and type/symbol
+API checks recognize parenthesized names such as `(atoi)(s)` and
+`(std::system)(cmd)`. They exclude member calls and unrelated namespaces.
+Unqualified shadowing and ambiguous C++ casts still need review. For
+`std::unique_ptr` and `std::shared_ptr`, only a direct `new` in the first
+argument counts, including parentheses around the allocation. Changing a
+shared type selects its declarators. Changing one initializer selects only
+that declarator. Macro expansion, conditional compilation and type/symbol
 resolution still require an external analyzer. Syntax errors and resource-limit
 exhaustion produce incomplete execution. Older regex-based rules retain their
 explicit textual limitations.
@@ -57,18 +62,19 @@ Internal Python V3.4, Go V3.4, Shell V2.2 and JavaScript/TypeScript V3.2 rules
 cite the corresponding internal language specifications through the
 `internal-python-coding`, `internal-go-coding`, `internal-shell-coding` and
 `internal-typescript-coding` sources. Including six Java reviews,
-32 structured rules use bounded `language-syntax` parsing, with Go import
+35 structured rules use bounded `language-syntax` parsing, with Go import
 bindings, TypeScript lexical scopes and Shell command operands. Comments and
 literal text are excluded; executable interpolations remain in scope. Malformed
 syntax and exhausted budgets remain incomplete. Cross-file types, runtime
 expansion and data flow remain external-analyzer or human-review concerns.
 See the [bundled rule guide](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews) for exact boundaries.
 
-**Upgrading existing policies.** Sixteen changed-code rules now check syntax in v2.
+**Upgrading existing policies.** Since v1.9.0, nineteen changed-code rules have moved to syntax in v2.
 They are `go-dot-import`, `go-relative-import-path`, `java-empty-catch`,
 `java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale`,
-`py-eval-exec`, `py-bare-except`, `py-mutable-default-argument`,
-`py-assert-in-production`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval` and `ts-no-debugger`. Each check counts matching
+`py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-mutable-default-argument`,
+`py-assert-in-production`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`,
+`ts-no-new-function`, `ts-no-implied-eval` and `ts-no-debugger`. Each check counts matching
 constructs with changed tokens. A file can contain several on one line.
 `paths` and the fixed `languages` remain available. Review and remove
 `prohibited_patterns` overrides before selecting v2. A frozen v1 definition
@@ -83,11 +89,37 @@ explicit generic class bounds, casts, new threads and `Thread.currentThread()`. 
 
 The JavaScript and TypeScript checks recognize direct `alert`, `confirm`, `prompt`
 and `eval` calls and static members of unshadowed `window` and `globalThis`.
-Python checks direct `eval` and `exec` calls, including explicit builtins imports and
-simple aliases. Changes to a later argument alone do not introduce a call.
+They also recognize indirect calls such as `(0, eval)(code)` and
+`const {prompt: ask} = window; ask(message)`. The callee or opening parenthesis
+must change. A tagged template or a constructor invocation of a browser
+dialog or `eval` falls outside these checks.
+`ts-no-new-function` checks the global constructor with or without `new`, including
+`new Function` without parentheses. The trigger includes the callee and opening
+parenthesis when present. `ts-no-implied-eval` also checks changes to the first
+argument of `setTimeout` and `setInterval`. It recognizes strings, templates,
+simple string aliases and concatenations with a known string. An edit to the
+delay alone is ignored. All four checks follow simple assignments, aliases,
+static global members and first-level object destructuring. Assignments to
+known global functions and deletions of their static properties affect reads
+through `window`, `globalThis` and their aliases. In
+`const saved = eval; window.eval = parse;`, a later
+`saved(code)` still calls the original function. A local declaration hides
+only the bare name. Type-only imports leave runtime bindings visible.
+Dynamic keys, writes to arbitrary objects, wrappers and runtime control flow
+require separate evidence.
+
+Python checks built-in `eval` and `exec` calls and `tempfile.mktemp`, including
+explicit imports and simple aliases. In `run, create = eval, tmp.mktemp`,
+each name receives its corresponding value. A swap such as
+`run, create = create, run` reads both old values. This requires flat names
+and a tuple or list of equal length without starred elements. Dynamic
+iterables leave the targets unknown. A standalone fragment may refer to
+`tempfile.mktemp()` without an import. Bare `mktemp()` requires a known binding.
+The callee or opening parenthesis must change, even across multiple lines.
 A function's aliases use the final visible bindings in outer functions and the
 module. An assignment later in the same function still makes the name local.
 This approximation cannot determine when a function runs relative to a rebind.
+
 Mutable default constructors use the enclosing Python scope. For example, in
 `def f(list, x=list()): ...` the parameter cannot shadow the outer constructor.
 A type annotation without a value reserves a function local. At module or

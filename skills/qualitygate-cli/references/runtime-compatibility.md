@@ -109,6 +109,7 @@ still needs a build that advertises it.
 | Named JUnit targets, delivery eligibility and independent findings | v1.8.0 | Check for `reports.junit.expected-cases.v1`, `decision.delivery-eligibility.v1` and `rules.independent-findings.v1` respectively. |
 | Retry outcomes, required counterexamples and offline feedback verification | v1.9.0 | Check for `reports.junit.execution-outcomes.v1`, `reports.junit.required-counterexamples.v1` and `feedback.verify.v1` respectively. |
 | Test inventories, anchored replacements and set difference | v1.10.0 | Check for `reports.test-inventory.v1`, `rules.operators.anchored-replace.v1` and `rules.operators.difference.v1` respectively. |
+| Syntax checks for `py-tempfile-mktemp`, `ts-no-new-function` and `ts-no-implied-eval` | v1.11.0 | Use `rules describe <id> --format json` to confirm version 2 and the `language-syntax` implementation. Frozen v1 definitions retain text matching. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

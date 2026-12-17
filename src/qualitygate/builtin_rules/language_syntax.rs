@@ -1,15 +1,20 @@
 //! Structured review signals for Java, Python, Go, Shell and TypeScript/JavaScript.
 use crate::adapters::diagnostic_budget::BuiltinResult;
 use crate::adapters::language_bindings::{Go, Java, TypeScript};
-use crate::adapters::language_shell;
-use crate::adapters::syntax::review::View;
 use crate::adapters::syntax::{
+    self,
     java_types::JavaTypes,
     python_calls::{self, Python, Target},
-    review,
+    review::{self, CallTarget, ChangedCall, View},
 };
+use crate::adapters::{language_shell, parallel};
 use crate::report_evidence::report::diagnostic;
-use crate::{config::RuleSetting, domain::Range, snapshot::Snapshot};
+use crate::source_analysis::typescript_calls;
+use crate::{
+    config::RuleSetting,
+    domain::{Diagnostic, Range},
+    snapshot::{Change, Snapshot},
+};
 use anyhow::{Context, Result, ensure};
 use globset::{Glob, GlobSetBuilder};
 use std::{
@@ -31,9 +36,11 @@ fn syntax_rule(id: &str) -> Result<(&'static str, &'static [&'static str])> {
         "py-walrus-operator" => ("python", &["named_expression"]),
         "py-lambda-assignment" => ("python", &["assignment"]),
         "py-sql-string-format" => ("python", &["call"]),
-        "py-mutable-default-argument" | "py-eval-exec" => ("python", python_calls::KINDS),
+        "py-mutable-default-argument" | "py-eval-exec" | "py-tempfile-mktemp" => {
+            ("python", python_calls::KINDS)
+        }
         "py-assert-in-production" => ("python", &["assert_statement"]),
-        "go-unsafe-package" | "go-os-exit" => ("go", &[]),
+        "go-unsafe-package" | "go-os-exit" => ("go", Go::KINDS),
         "go-import-alias" | "go-dot-import" | "go-relative-import-path" => ("go", &["import_spec"]),
         "shell-eval"
         | "shell-alias"
@@ -44,7 +51,9 @@ fn syntax_rule(id: &str) -> Result<(&'static str, &'static [&'static str])> {
         "ts-no-with" => ("typescript", &["with_statement"]),
         "ts-no-var" => ("typescript", &["variable_declaration", "for_in_statement"]),
         "ts-no-arguments" => ("typescript", &[]),
-        "ts-no-alert" | "ts-no-eval" => ("typescript", TypeScript::CALL_KINDS),
+        "ts-no-alert" | "ts-no-eval" | "ts-no-new-function" | "ts-no-implied-eval" => {
+            ("typescript", &typescript_calls::KINDS)
+        }
         "ts-eqeqeq" => ("typescript", &["binary_expression"]),
         "ts-no-debugger" => ("typescript", &["debugger_statement"]),
         _ => anyhow::bail!("Unsupported language syntax rule: {id}"),
@@ -55,7 +64,7 @@ pub(crate) fn evaluate(
     result: &mut BuiltinResult,
     setting: &RuleSetting,
     snapshot: &Snapshot,
-    cache: Option<&crate::adapters::syntax::Cache>,
+    cache: Option<&syntax::Cache>,
 ) -> Result<()> {
     let (expected, kinds) = syntax_rule(&result.id)?;
     ensure!(
@@ -74,6 +83,15 @@ pub(crate) fn evaluate(
         paths_filter.add(Glob::new(&path)?);
     }
     let paths_filter = paths_filter.build()?;
+    let call_target = match result.id.as_str() {
+        "py-eval-exec" | "ts-no-eval" => Some(CallTarget::Evaluate),
+        "ts-no-alert" => Some(CallTarget::Dialog),
+        "py-tempfile-mktemp" => Some(CallTarget::Mktemp),
+        "ts-no-new-function" => Some(CallTarget::Function),
+        "ts-no-implied-eval" => Some(CallTarget::StringTimer),
+        _ => None,
+    };
+    let mut sources = Vec::new();
     for (path, change) in &snapshot.changes {
         result.check_deadline()?;
         if change.kind == "deleted"
@@ -92,89 +110,36 @@ pub(crate) fn evaluate(
         {
             continue;
         }
+        if call_target.is_some() {
+            sources.push(CallInput {
+                path,
+                bytes: &file.bytes,
+                change,
+            });
+            continue;
+        }
         let deadline = result
             .deadline()
             .min(Instant::now() + Duration::from_secs(2));
         let mut work = 0;
-        let parsed = crate::adapters::syntax::review_tree(
-            cache,
-            path,
-            expected,
-            &file.bytes,
-            deadline,
-            || {
-                if result.id == "shell-comparison-spaces" {
-                    let (tree, recovery_work) =
-                        review::parse_shell_comparisons(&file.bytes, path, deadline)?;
-                    work = recovery_work;
-                    Ok(tree)
-                } else {
-                    review::parse(&file.bytes, expected, path, deadline)
-                }
-            },
-        )?;
-        let build_view = || {
-            View::for_kinds(
-                &parsed.tree,
-                &file.bytes,
-                &change.added_lines,
-                deadline,
-                work,
-                kinds,
-            )
-        };
-        if result.id == "py-eval-exec" {
-            let mut view = None;
-            // Only added files share complete call lists with file-syntax
-            // rules. A modified file may need just a prefix of its module.
-            let added = change.kind == "added";
-            let calls = crate::adapters::syntax::cached_python_calls(
-                cache.filter(|_| added),
-                path,
-                &file.bytes,
-                deadline,
-                || {
-                    let input = if added {
-                        build_view()?
-                    } else {
-                        python_calls::edited_view(
-                            &parsed.tree,
-                            &file.bytes,
-                            &change.added_lines,
-                            deadline,
-                        )?
-                    };
-                    python_calls::resolve(view.insert(input))
-                },
-            )?;
-            for site in calls.iter().filter(|site| site.target == Target::Evaluate) {
-                ensure!(
-                    Instant::now() < deadline,
-                    "Python call review exceeded its deadline"
-                );
-                let changed = if let Some(end) = site.multiline_focus_end {
-                    let tokens = match &view {
-                        Some(tokens) => tokens,
-                        None => view.insert(build_view()?),
-                    };
-                    tokens.changed(site.bytes.start..end)
-                } else {
-                    change.added_lines.contains(&site.lines.start_line)
-                };
-                if changed {
-                    report_span(
-                        result,
-                        path,
-                        expected,
-                        "call",
-                        site.lines.clone(),
-                        site.bytes.clone(),
-                    )?;
-                }
+        let parsed = syntax::review_tree(cache, path, expected, &file.bytes, deadline, || {
+            if result.id == "shell-comparison-spaces" {
+                let (tree, recovery_work) =
+                    review::parse_shell_comparisons(&file.bytes, path, deadline)?;
+                work = recovery_work;
+                Ok(tree)
+            } else {
+                review::parse(&file.bytes, expected, path, deadline)
             }
-            continue;
-        }
-        let view = build_view()?;
+        })?;
+        let view = View::for_kinds(
+            &parsed.tree,
+            &file.bytes,
+            &change.added_lines,
+            deadline,
+            work,
+            kinds,
+        )?;
         let mut bindings = Bindings::new(&result.id, &view)?;
         for &node in &view.nodes {
             view.charge()?;
@@ -184,18 +149,27 @@ pub(crate) fn evaluate(
             if !view.changed(focus) {
                 continue;
             }
-            let lines = Range {
-                start_line: node.start_position().row + 1,
-                end_line: node.end_position().row + usize::from(node.end_position().column != 0),
-            };
-            report_span(
-                result,
+            result.matched_entities += 1;
+            result.push(span_diagnostic(
+                &result.id,
                 path,
                 expected,
                 node.kind(),
-                lines,
+                review::lines(node),
                 node.byte_range(),
-            )?;
+            ))?;
+        }
+    }
+    if let Some(target) = call_target {
+        let batches = parallel::map_sources(
+            &sources,
+            result.deadline(),
+            |source| source.bytes.len(),
+            |source| inspect_calls(result, source, expected, target, cache),
+        )?;
+        for batch in batches {
+            result.matched_entities += batch.len();
+            result.diagnostics.extend(batch);
         }
     }
     result
@@ -204,30 +178,156 @@ pub(crate) fn evaluate(
     Ok(())
 }
 
-fn report_span(
-    result: &mut BuiltinResult,
+struct CallInput<'a> {
+    path: &'a str,
+    bytes: &'a [u8],
+    change: &'a Change,
+}
+
+fn inspect_calls(
+    result: &BuiltinResult,
+    input: &CallInput<'_>,
+    language: &'static str,
+    target: CallTarget,
+    cache: Option<&syntax::Cache>,
+) -> Result<Vec<Diagnostic>> {
+    let CallInput {
+        path,
+        bytes,
+        change,
+    } = *input;
+    let lines = &change.added_lines;
+    let deadline = result
+        .deadline()
+        .min(Instant::now() + Duration::from_secs(2));
+    let parse = || {
+        syntax::review_tree(cache, path, language, bytes, deadline, || {
+            review::parse(bytes, language, path, deadline)
+        })
+    };
+    let mut findings = Vec::new();
+    let mut emit = |kind, lines, bytes| {
+        ensure!(
+            Instant::now() < deadline,
+            "Call review exceeded its deadline"
+        );
+        result.push_buffered(
+            &mut findings,
+            span_diagnostic(&result.id, path, language, kind, lines, bytes),
+        )
+    };
+    if language == "python" && change.kind == "added" {
+        // A complete call list from any of the five Python rules remains
+        // valid after tree eviction. Only a miss or a partial multiline
+        // selection needs tokens from this exact source.
+        let tree = std::cell::OnceCell::new();
+        let build_view = || {
+            let parsed = match tree.get() {
+                Some(parsed) => parsed,
+                None => {
+                    let parsed = parse()?;
+                    tree.get_or_init(|| parsed)
+                }
+            };
+            View::for_kinds(&parsed.tree, bytes, lines, deadline, 0, python_calls::KINDS)
+        };
+        let mut view = None;
+        let calls = syntax::cached_python_calls(cache, path, bytes, deadline, || {
+            python_calls::resolve(view.insert(build_view()?))
+        })?;
+        for site in calls
+            .iter()
+            .filter(|s| python_target(s.target) == Some(target))
+        {
+            let changed = if lines.contains(&site.lines.start_line) {
+                true
+            } else if let Some(end) = site.multiline_focus_end {
+                let tokens = match &view {
+                    Some(tokens) => tokens,
+                    None => view.insert(build_view()?),
+                };
+                tokens.changed(site.bytes.start..end)
+            } else {
+                false
+            };
+            if changed {
+                emit("call", site.lines.clone(), site.bytes.clone())?;
+            }
+        }
+    } else {
+        let calls = syntax::changed_calls(cache, path, language, bytes, lines, deadline, || {
+            // Even when the tree exceeds the retention budget, later rules
+            // can reuse the positions without parsing the file again.
+            let parsed = parse()?;
+            if language == "python" {
+                let view = python_calls::edited_view(&parsed.tree, bytes, lines, deadline)?;
+                changed_python_calls(&view)
+            } else {
+                let view = typescript_calls::edited_view(&parsed.tree, bytes, lines, deadline)?;
+                typescript_calls::resolve(&view)
+            }
+        })?;
+        for site in calls.iter().filter(|s| s.target == target) {
+            emit(site.kind, site.lines.clone(), site.bytes.clone())?;
+        }
+    }
+    ensure!(
+        Instant::now() < deadline,
+        "Call review exceeded its deadline"
+    );
+    Ok(findings)
+}
+
+fn python_target(target: Target) -> Option<CallTarget> {
+    match target {
+        Target::Evaluate => Some(CallTarget::Evaluate),
+        Target::Mktemp => Some(CallTarget::Mktemp),
+        _ => None,
+    }
+}
+
+fn changed_python_calls(view: &View<'_>) -> Result<Vec<ChangedCall>> {
+    let mut calls = Vec::new();
+    for site in python_calls::resolve(view)? {
+        let Some(target) = python_target(site.target) else {
+            continue;
+        };
+        let end = site.multiline_focus_end.unwrap_or(site.bytes.start + 1);
+        if view.changed(site.bytes.start..end) {
+            calls.push(ChangedCall {
+                target,
+                kind: "call",
+                lines: site.lines,
+                bytes: site.bytes,
+            });
+        }
+    }
+    Ok(calls)
+}
+
+fn span_diagnostic(
+    id: &str,
     path: &str,
     expected: &str,
     kind: &str,
     lines: Range,
     bytes: Bytes<usize>,
-) -> Result<()> {
-    result.matched_entities += 1;
+) -> Diagnostic {
     let evidence = serde_json::json!({
         "language": expected,
         "node_kind": kind,
         "analysis": "syntax",
         "resolution": "file-local lexical bindings only"
     });
-    result.push(diagnostic(
-        &result.id,
+    diagnostic(
+        id,
         Some(path),
         Some(lines),
-        format!("Changed syntax matches review rule {}", result.id),
+        format!("Changed syntax matches review rule {id}"),
         evidence,
         "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
         &format!("{path}:{}:{}:{kind}", bytes.start, bytes.end),
-    ))
+    )
 }
 
 #[derive(Default)]
@@ -249,7 +349,6 @@ impl<'a> Bindings<'a> {
                 bindings.types = Some(JavaTypes::new(view)?)
             }
             "ts-no-arguments" => bindings.typescript = Some(TypeScript::new(view)?),
-            "ts-no-alert" | "ts-no-eval" => bindings.typescript = Some(TypeScript::browser(view)?),
             _ => {}
         }
         Ok(bindings)
@@ -402,18 +501,6 @@ fn signal<'a>(
                 return Ok(Some(node.start_byte()..body.start_byte()));
             }
             node.kind() == "variable_declaration"
-        }
-        "ts-no-alert" | "ts-no-eval" => {
-            let names: &[&str] = if id == "ts-no-eval" {
-                &["eval"]
-            } else {
-                &["alert", "confirm", "prompt"]
-            };
-            return bindings
-                .typescript
-                .as_ref()
-                .context("TypeScript binding evidence is absent")?
-                .global_call(node, view, names);
         }
         "ts-no-arguments" => bindings
             .typescript

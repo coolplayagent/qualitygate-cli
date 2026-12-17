@@ -112,6 +112,99 @@ fn rule<'a>(report: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
+fn tempfile_calls_follow_imports_and_rebindings_but_only_changed_callees_count() {
+    let repo = fixture();
+    let root = repo.path();
+    let id = "py-tempfile-mktemp";
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-python]\nrules: {py-tempfile-mktemp: {}}\n",
+    )
+    .unwrap();
+    let path = root.join("names.py");
+    let source = r#"import tempfile as tmp
+from tempfile import mktemp as reserve
+name = tmp.mktemp
+name(); reserve()
+path = (tmp.mktemp
+        (suffix='.log'))
+name = tmp.mkstemp
+name()
+def service(tmp, reserve):
+    return tmp.mktemp(), reserve()
+# tempfile.mktemp()
+example = 'tempfile.mktemp()'
+obj.tempfile.mktemp()
+"#;
+    fs::write(&path, source).unwrap();
+    let report = check(root, 1);
+    let row = rule(&report, id);
+    let lines: Vec<_> = row["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["range"]["start_line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [4, 4, 5]);
+    assert_eq!(row["rule_version"], 2);
+    assert_eq!(row["metadata"]["analysis"], "language-syntax");
+    assert_eq!(row["diagnostics"][2]["range"]["end_line"], 6);
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "Existing temporary names"]);
+    fs::write(&path, source.replace("tmp.mktemp\n", "tmp.mkstemp\n")).unwrap();
+    check(root, 0);
+    fs::write(&path, source.replace("suffix='.log'", "suffix='.out'")).unwrap();
+    assert_eq!(rule(&check(root, 1), id)["matched_entities"], 1);
+    fs::write(&path, "from tempfile import mktemp\nmktemp(\n").unwrap();
+    assert!(rule(&check(root, 2), id)["verdict"].is_null());
+}
+
+#[test]
+fn python_unpacking_preserves_call_targets_across_swaps_and_sparse_edits() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(
+        root.join("qualitygate.yaml"),
+        "schema_version: 1\nrulesets: [lang-python]\nrules: {py-eval-exec: {}, py-tempfile-mktemp: {}}\n",
+    )
+    .unwrap();
+    let path = root.join("swap.py");
+    let prefix = "from builtins import eval as read\nimport tempfile as tmp\nfirst, second = read, tmp.mktemp\n[first, second] = [second, first]\n";
+    let assert_swap = |offset: usize| {
+        let result = check(root, 1);
+        for (id, line) in [("py-tempfile-mktemp", 5), ("py-eval-exec", 6)] {
+            let check = rule(&result, id);
+            assert_eq!(check["execution"]["status"], "completed");
+            assert_eq!(check["matched_entities"], 1);
+            let range = &check["diagnostics"][0]["range"];
+            assert_eq!(range["start_line"], offset + line);
+            assert_eq!(range["end_line"], offset + line);
+        }
+    };
+    fs::write(&path, format!("{prefix}first()\nsecond(text)\n")).unwrap();
+    assert_swap(0);
+    let retained = "item = other\n".repeat(6_000);
+    fs::write(&path, format!("{prefix}{retained}make()\nparse(text)\n")).unwrap();
+    common::git(root, &["add", "."]);
+    common::git(
+        root,
+        &[
+            "commit",
+            "-qm",
+            "Keep aliases above a large unchanged region",
+        ],
+    );
+    fs::write(&path, format!("{prefix}{retained}first()\nsecond(text)\n")).unwrap();
+    assert_swap(6_000);
+    fs::write(
+        &path,
+        format!("{prefix}{retained}first, second = callbacks\nfirst()\nsecond(text)\n"),
+    )
+    .unwrap();
+    check(root, 0);
+}
+
+#[test]
 fn sparse_python_call_edits_preserve_bindings_and_validate_unedited_syntax() {
     let repo = fixture();
     let root = repo.path();

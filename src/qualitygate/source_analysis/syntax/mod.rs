@@ -11,7 +11,8 @@ mod tests_in_source;
 mod typescript_registrations;
 pub use cache::Cache;
 pub(crate) use cache::{
-    TestSources, parse_cached, python_calls as cached_python_calls, review_tree,
+    TestSources, changed_calls, native_facts, parse_cached, python_calls as cached_python_calls,
+    review_tree,
 };
 
 use crate::domain::Range;
@@ -265,7 +266,11 @@ fn ts_require<'a>(value: Node<'_>, bytes: &'a [u8]) -> Option<(&'a str, Option<&
 
 /// Recover the imported key for a direct, aliased or defaulted local in a
 /// first-level object pattern. Deeper destructuring and dynamic keys are unknown.
-fn ts_destructured_key<'a>(pattern: Node<'_>, name: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+pub(crate) fn ts_destructured_key<'a>(
+    pattern: Node<'_>,
+    name: Node<'_>,
+    bytes: &'a [u8],
+) -> Option<&'a str> {
     if pattern.kind() != "object_pattern" {
         return None;
     }

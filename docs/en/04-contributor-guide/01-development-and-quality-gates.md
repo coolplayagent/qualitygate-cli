@@ -130,6 +130,15 @@ Run the architecture test after owner or import changes. Run package and site
 tests after Skill, release, version, or documentation-entry changes. Bazel is a
 separate supported build surface; it does not replace the Cargo commands above.
 
+The Bazel `adapters_unit_tests` target runs the large native and sparse-call
+fixtures under the production two-second per-file deadline. Multiple Rust test
+processes can each start a full set of workers on the same host. The
+`exclusive-if-local` tag lets the adapter target run after other local targets.
+Tests inside the binary still run in parallel. To check scheduling without
+reusing test results, run `bazel test --lockfile_mode=error --nocache_test_results //...`.
+Check that Bazel ran every test target and reported both syntax cases as passed
+in the adapter test log.
+
 ## Reproduce guardrail measurements
 
 Run `cargo run --locked --release --example guardrail_benchmark` in each
@@ -188,13 +197,36 @@ definitions understood by both binaries. All measured rules run as required
 errors in the isolated benchmark policy. The header fixture adds eight C++
 headers with 480 functions each. Each of ten native rules must report one
 finding per file in the failing run. The sparse fixture changes just the first
-line in six Python files with 60,000 retained lines each. Nine Python text rules, `security-sensitive-api`
-and `todo-marker` must each visit six lines. Only `security-sensitive-api` fires
-on the changed `eval` call. This keeps the sparse workload on v1 text rules.
+line in six Python files with 60,000 retained lines each. Eight Python text rules, `security-sensitive-api`
+and `todo-marker` must each visit six lines. The remaining rule, `py-tempfile-mktemp` v2,
+must complete with zero matched calls. Only `security-sensitive-api` fires
+on the changed `eval` call. Use the matching v1.10.0 harness and definitions to reproduce
+the earlier all-text sparse comparison.
 Both passing runs require zero diagnostics. The harness verifies the saved
 full report, exact locations, match counts, diagnostic digests, snapshot,
 policy, delivery scope and completion for every pair. A skipped or incomplete
 check invalidates the comparison. Keep the raw JSON Lines for review.
+
+Use `--headers` to run only the C++ fixture, including when the two builds
+support different Python rule versions. Use `--large-headers` to put pressure
+on tree retention. Each of eight C++ headers defines 2,000 functions that
+call an unrelated function. In the failing case the ten rules must each
+find exactly one occurrence per header on their respective lines 2,001–2,010.
+
+Use `--browser` for `ts-no-eval`
+and `ts-no-alert` v2. Sixteen JavaScript files each contain 400 functions
+with shadowing parameters. The passing run must find no calls. The failing
+run must find the global calls on lines 401 and 402 of every file.
+
+Use `--edits` to measure late edits in six Python and six TypeScript files.
+Each file retains 6,000 assignments. Check `py-eval-exec` on line 6,001 or
+`ts-no-eval` and `ts-no-alert` on lines 6,001 and 6,002 respectively.
+The passing fixtures replace each target with an unrelated call.
+
+Use `--mixed` to measure uneven file sizes under the same TypeScript checks.
+The first four files in path order retain 6,000 assignments each. The next
+twelve retain ten each. The failing run must find both calls in each file
+at lines 6,001 and 6,002 or 11 and 12, according to file size.
 
 For two builds supporting the same v2 definitions, use `--bindings` in place
 of `--rules`. The four added Python test files each contain 1,400 functions
@@ -210,6 +242,35 @@ to a later import, with two files per case. The passing case requires zero
 matched calls. The failing case requires one diagnostic per file on the
 expected line (1, 60,002 or 2). Exceeding the work budget invalidates the
 measurement.
+
+Use `--calls` when both builds support the three v2 call definitions.
+Six Python files retain 25,000 update statements before the edited calls.
+The failing run needs a `py-tempfile-mktemp` finding on line 25,004 and a
+`py-eval-exec` finding on line 25,005 in every file. Six added Python files
+each contain 6,000 unrelated calls. Their trees exceed the combined retention
+budget. The two checks must find the same targets at lines 6,004 and 6,005
+in the failing run, even after tree eviction. Each of four added
+TypeScript files contains 800 functions whose parameters shadow both globals.
+Only the global aliases at lines 802 and 803 may trigger the constructor and
+timer checks. The controls require zero matched calls. Compare 31 alternating
+pairs after three warm-ups, keeping pass and fail results separate. Measure
+any move from text to syntax separately because the matching units differ.
+
+Measure typed evaluation separately from file selection and CLI startup.
+Build the same [operator harness](../../../examples/operator_benchmark.rs)
+against both libraries in separate target directories.
+
+```bash
+cargo run --release --locked --example operator_benchmark
+```
+
+For each of V2, V3 and V4, evaluate two comparisons over 7,000 entities.
+One run passes and the other changes every seventh name. Three warm-ups
+precede 31 samples per case. JSON Lines include individual nanosecond
+timings, median, nearest-rank p95 and a digest of the entire outcome.
+Serialization and hashing happen outside the timed evaluation. Check the
+digests across builds before comparing speed. A failure must retain 64
+observations and count 1,937 omitted observations in source order.
 
 For a real execution of the Skill task, put pytest 8.4.2 on PATH and run
 `cargo test --locked --test junit_live -- --ignored`. The CI producer job

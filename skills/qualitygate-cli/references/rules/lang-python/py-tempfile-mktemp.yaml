@@ -1,8 +1,8 @@
 id: py-tempfile-mktemp
-version: 1
-description: Review race-prone tempfile.mktemp calls
+version: 2
+description: Review calls to tempfile.mktemp and its local aliases on changed Python lines
 spec: "Create temporary files with an API that reserves the path atomically."
-implementation: source-pattern
+implementation: language-syntax
 language: [python]
 requires_capabilities: [files]
 defaults:
@@ -10,8 +10,6 @@ defaults:
   severity: error
   parameters:
     languages: [python]
-    prohibited_patterns:
-      python: ['\btempfile\.mktemp\s*\(']
 standard_refs:
   - {source_id: ruff-rules, controls: [python-lint-patterns]}
 lifecycle_inputs: [py-tempfile-mktemp-review]

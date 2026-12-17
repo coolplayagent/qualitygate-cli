@@ -99,6 +99,7 @@ filegroup(
         "rule_engine/assertion_v4.rs",
         "rule_engine/operators_v4_facts.rs",
         "rule_engine/scalar_collections.rs",
+        "rule_engine/scalar_collections_tests.rs",
         "rule_catalog/category.rs",
         "rule_catalog/language.rs",
         "rule_catalog/normative.rs",
@@ -355,6 +356,8 @@ filegroup(
         "source_analysis/graph_rust_tests.rs",
         "source_analysis/language_bindings.rs",
         "source_analysis/language_shell.rs",
+        "source_analysis/typescript_calls.rs",
+        "source_analysis/typescript_calls_tests.rs",
         "xml_parsing/document.rs",
         "//bazel:owners/adapters.rs",
         "//src/qualitygate/report_evidence/tool_reports:sources",
@@ -382,6 +385,9 @@ rust_test(
     name = "adapters_unit_tests",
     crate = ":adapters",
     compile_data = ["//:packaged_rules"],
+    # Large syntax fixtures exercise the real per-file deadlines. Keep
+    # libtest's parallel workers, but avoid competing local test binaries.
+    tags = ["exclusive-if-local"],
     aliases = aliases(
         normal_dev = True,
         proc_macro_dev = True,

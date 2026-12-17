@@ -168,8 +168,8 @@ inputs:
     outcome: violation
     source_ids: [eslint-rules]
     evidence: [changed-typescript-line, syntax-node, file-local-context]
-    applicability: Changed eval calls on unshadowed globals or static window and globalThis members.
-    critical_adoption: Dynamic member names and runtime indirection need additional evidence.
+    applicability: Changed calls to global eval, static window or globalThis members and their file-local aliases.
+    critical_adoption: Static writes to known browser globals affect subsequent reads. Dynamic keys and runtime indirection require review.
   - id: ts-no-debugger-review
     status: enforced
     rule_id: ts-no-debugger
@@ -191,9 +191,9 @@ inputs:
     enforcement: deterministic-static
     outcome: warning
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, syntax-node]
-    applicability: Changed alert, confirm and prompt calls on unshadowed globals, window or globalThis.
-    critical_adoption: Only file-local bindings and static property names are resolved. Browser availability and intent require review.
+    evidence: [changed-typescript-line, syntax-node, file-local-context]
+    applicability: Changed calls to global alert, confirm and prompt, including static members and file-local aliases.
+    critical_adoption: Saved aliases retain their values after replacement of a known browser function. Dynamic keys, browser availability and intent require review.
   - id: ts-no-implied-eval-review
     status: enforced
     rule_id: ts-no-implied-eval
@@ -203,9 +203,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
-    applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: The pattern recognizes a same-line string literal at a timer call and cannot resolve aliases.
+    evidence: [changed-typescript-line, syntax-node]
+    applicability: Changed global setTimeout or setInterval calls with a string first argument, including local aliases.
+    critical_adoption: Literals, templates and concatenation with a known string are recognized. Dynamic values and external bindings require review.
   - id: ts-no-new-function-review
     status: enforced
     rule_id: ts-no-new-function
@@ -215,9 +215,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [eslint-rules]
-    evidence: [changed-typescript-line, regex-pattern]
-    applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
-    critical_adoption: Constructor aliases and comments need semantic review beyond this pattern.
+    evidence: [changed-typescript-line, syntax-node]
+    applicability: Changed calls to the global Function constructor with or without new, including local aliases.
+    critical_adoption: Local values shadow globals. Dynamic property names and wrappers require review.
   - id: ts-eqeqeq-review
     status: enforced
     rule_id: ts-eqeqeq

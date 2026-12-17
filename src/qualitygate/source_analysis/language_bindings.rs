@@ -1,19 +1,15 @@
 //! File-local bindings for Go package names, Java receivers and JavaScript values.
 use crate::source_analysis::syntax::review::View;
 use anyhow::{Result, ensure};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::Range,
-};
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
-struct Binding {
-    scope: Range<usize>,
-    from: usize,
-}
+/// For presence checks the earliest declaration of a name in a scope
+/// subsumes all later declarations in that same scope. A use only needs to
+/// look at its ancestors, never declarations in unrelated functions.
 #[derive(Default)]
 struct Bindings {
-    names: BTreeMap<String, Vec<Binding>>,
+    names: BTreeMap<String, BTreeMap<usize, usize>>,
     declarations: BTreeSet<usize>,
 }
 impl Bindings {
@@ -21,29 +17,34 @@ impl Bindings {
         self.names
             .entry(view.text(name).into())
             .or_default()
-            .push(Binding {
-                scope: scope.byte_range(),
-                from,
-            });
+            .entry(scope.id())
+            .and_modify(|first| *first = (*first).min(from))
+            .or_insert(from);
         self.declarations.insert(name.id());
     }
     fn shadows(
         &self,
         view: &View<'_>,
         name: &str,
-        position: usize,
-        inside: Option<Range<usize>>,
+        reference: Node<'_>,
+        boundary: Option<Node<'_>>,
     ) -> Result<bool> {
-        for binding in self.names.get(name).into_iter().flatten() {
+        let Some(scopes) = self.names.get(name) else {
+            return Ok(false);
+        };
+        let mut current = reference.parent();
+        while let Some(scope) = current {
             view.charge()?;
-            if binding.from <= position
-                && binding.scope.contains(&position)
-                && inside.as_ref().is_none_or(|scope| {
-                    scope.start <= binding.scope.start && binding.scope.end <= scope.end
-                })
+            if scopes
+                .get(&scope.id())
+                .is_some_and(|&from| from <= reference.start_byte())
             {
                 return Ok(true);
             }
+            if Some(scope) == boundary {
+                break;
+            }
+            current = scope.parent();
         }
         Ok(false)
     }
@@ -147,7 +148,7 @@ impl<'a> Imports<'a> {
             }
             _ => return Ok(None),
         };
-        if bindings.shadows(view, alias, node.start_byte(), None)? {
+        if import.is_none() || bindings.shadows(view, alias, node, None)? {
             return Ok(None);
         }
         Ok(import.map(|import| (member, import)))
@@ -155,6 +156,29 @@ impl<'a> Imports<'a> {
 }
 
 impl Go {
+    /// Keep all declarations consumed by go_bindings, package imports and
+    /// possible references. The latter include bare names from dot imports.
+    /// Receivers and declaration scopes still use the original tree.
+    pub(crate) const KINDS: &[&str] = &[
+        "identifier",
+        "type_identifier",
+        "call_expression",
+        "selector_expression",
+        "qualified_type",
+        "import_spec",
+        "function_declaration",
+        "parameter_declaration",
+        "variadic_parameter_declaration",
+        "var_spec",
+        "const_spec",
+        "type_spec",
+        "type_alias",
+        "type_switch_statement",
+        "short_var_declaration",
+        "range_clause",
+        "receive_statement",
+    ];
+
     pub fn new(view: &View<'_>) -> Result<Self> {
         let mut imports = Imports::default();
         for &node in &view.nodes {
@@ -204,7 +228,8 @@ impl Go {
         let mut unsafe_uses = imports.unsafe_nodes.clone();
         for &node in &view.nodes {
             view.charge()?;
-            if let Some((_, import)) = imports.reference(node, view, &bindings)?
+            if !imports.unsafe_nodes.is_empty()
+                && let Some((_, import)) = imports.reference(node, view, &bindings)?
                 && import.path == "unsafe"
                 && !view.changed(import.node.byte_range())
             {
@@ -385,7 +410,7 @@ pub(crate) fn go_sleeps<'a>(view: &View<'a>) -> Result<BTreeSet<usize>> {
             }
             _ => continue,
         };
-        if !bindings.shadows(view, view.text(receiver), node.start_byte(), None)? {
+        if !bindings.shadows(view, view.text(receiver), node, None)? {
             calls.insert(node.id());
         }
     }
@@ -606,9 +631,7 @@ impl Java {
         } else {
             return Ok(false);
         };
-        Ok(!self
-            .bindings
-            .shadows(view, view.text(root), root.start_byte(), None)?)
+        Ok(!self.bindings.shadows(view, view.text(root), root, None)?)
     }
 }
 
@@ -661,7 +684,7 @@ const JAVA_EXECUTABLES: &[&str] = &[
     "record_declaration",
 ];
 
-const TS_FUNCTIONS: &[&str] = &[
+pub(crate) const TS_FUNCTIONS: &[&str] = &[
     "function_declaration",
     "function_expression",
     "generator_function_declaration",
@@ -730,10 +753,19 @@ pub(crate) fn ts_binding_scope<'a>(view: &View<'a>, node: Node<'a>) -> Result<Op
         _ => false,
     };
     if is_var {
-        return match view.ancestor(node, TS_FUNCTIONS)? {
-            Some(function) => Ok(Some(function)),
-            None => view.ancestor(node, &["program"]),
-        };
+        // Body locals do not shadow parameter defaults. Static blocks
+        // and namespace bodies also have their own var environment.
+        let mut scope = node;
+        while let Some(parent) = scope.parent() {
+            view.charge()?;
+            match parent.kind() {
+                "program" => return Ok(Some(parent)),
+                "class_static_block" | "internal_module" => return Ok(Some(scope)),
+                kind if TS_FUNCTIONS.contains(&kind) => return Ok(Some(scope)),
+                _ => scope = parent,
+            }
+        }
+        return Ok(None);
     }
     match node.kind() {
         "required_parameter" | "optional_parameter" => Ok(view
@@ -748,6 +780,39 @@ pub(crate) fn ts_binding_scope<'a>(view: &View<'a>, node: Node<'a>) -> Result<Op
         "import_specifier" => view.ancestor(node, &["program"]),
         _ => view.ancestor(node, TS_SCOPES),
     }
+}
+
+/// Return the runtime binding pattern, omitting type-only imports. Default
+/// and namespace imports bind a name outside an import specifier.
+pub(crate) fn ts_value_pattern<'a>(view: &View<'a>, node: Node<'a>) -> Result<Option<Node<'a>>> {
+    if !matches!(
+        node.kind(),
+        "import_clause" | "import_require_clause" | "namespace_import" | "import_specifier"
+    ) {
+        return Ok(ts_binding_pattern(node));
+    }
+    let specifier = node.kind() == "import_specifier";
+    if specifier && node.child(0).is_some_and(|n| n.kind() == "type") {
+        return Ok(None);
+    }
+    if let Some(import) = view.ancestor(node, &["import_statement"])? {
+        for part in import.children(&mut import.walk()) {
+            view.charge()?;
+            if part.kind() == "type" {
+                return Ok(None);
+            }
+            if part.is_named() && !part.is_extra() {
+                break;
+            }
+        }
+    }
+    if specifier {
+        return Ok(ts_binding_pattern(node));
+    }
+    Ok(view
+        .children(node)?
+        .into_iter()
+        .find(|n| n.kind() == "identifier"))
 }
 
 pub(crate) struct TypeScript {
@@ -788,110 +853,16 @@ impl TypeScript {
                 bindings.declarations.insert(pattern.id());
                 continue;
             }
-            let scope = ts_binding_scope(view, node)?;
             for name in ts_pattern(view, pattern)? {
                 if view.text(name) == "arguments" {
                     bindings.declarations.insert(name.id());
-                    if let Some(scope) = scope {
+                    if let Some(scope) = ts_binding_scope(view, node)? {
                         bindings.add(view, name, scope, scope.start_byte());
                     }
                 }
             }
         }
         Ok(Self { bindings })
-    }
-
-    /// Browser globals require a value reference. A type-only import does not
-    /// shadow the runtime global, but default and namespace imports do.
-    pub fn browser(view: &View<'_>) -> Result<Self> {
-        let mut bindings = Bindings::default();
-        for &node in &view.nodes {
-            view.charge()?;
-            let import = matches!(
-                node.kind(),
-                "import_clause" | "import_require_clause" | "namespace_import" | "import_specifier"
-            );
-            let pattern = if import && node.kind() != "import_specifier" {
-                view.children(node)?
-                    .into_iter()
-                    .find(|name| name.kind() == "identifier")
-            } else {
-                ts_binding_pattern(node)
-            };
-            let Some(pattern) = pattern else { continue };
-            for name in ts_pattern(view, pattern)? {
-                if !matches!(
-                    view.text(name),
-                    "alert" | "confirm" | "prompt" | "eval" | "window" | "globalThis"
-                ) {
-                    continue;
-                }
-                if import {
-                    let specifier_type = node.kind() == "import_specifier"
-                        && node.child(0).is_some_and(|child| child.kind() == "type");
-                    if specifier_type
-                        || view
-                            .ancestor(node, &["import_statement"])?
-                            .is_some_and(|import| {
-                                import
-                                    .children(&mut import.walk())
-                                    .any(|n| n.kind() == "type")
-                            })
-                    {
-                        continue;
-                    }
-                }
-                if let Some(scope) = ts_binding_scope(view, node)? {
-                    bindings.add(view, name, scope, scope.start_byte());
-                }
-            }
-        }
-        Ok(Self { bindings })
-    }
-
-    pub fn global_call(
-        &self,
-        node: Node<'_>,
-        view: &View<'_>,
-        names: &[&str],
-    ) -> Result<Option<Range<usize>>> {
-        if node.kind() != "call_expression" {
-            return Ok(None);
-        }
-        let Some((function, args)) = node
-            .child_by_field_name("function")
-            .zip(node.child_by_field_name("arguments"))
-        else {
-            return Ok(None);
-        };
-        if args.kind() != "arguments" {
-            return Ok(None);
-        }
-        let callee = view.unparen(function)?;
-        let (root, name) = if callee.kind() == "identifier" {
-            (callee, view.text(callee))
-        } else if let Some((object, property)) =
-            crate::source_analysis::syntax::ts_member(callee, view.bytes)
-        {
-            let object = view.unparen(object)?;
-            if object.kind() != "identifier"
-                || !matches!(view.text(object), "window" | "globalThis")
-            {
-                return Ok(None);
-            }
-            (object, property)
-        } else {
-            return Ok(None);
-        };
-        if !names.contains(&name)
-            || self
-                .bindings
-                .shadows(view, view.text(root), root.start_byte(), None)?
-        {
-            return Ok(None);
-        }
-        // Edits to later arguments do not introduce a call.
-        Ok(Some(function.start_byte()..args.start_byte() + 1))
     }
 
     pub fn implicit_arguments(&self, node: Node<'_>, view: &View<'_>) -> Result<bool> {
@@ -904,12 +875,9 @@ impl TypeScript {
         let mut owner = node;
         while let Some(function) = view.ancestor(owner, TS_FUNCTIONS)? {
             if function.kind() != "arrow_function" {
-                return Ok(!self.bindings.shadows(
-                    view,
-                    "arguments",
-                    node.start_byte(),
-                    Some(function.byte_range()),
-                )?);
+                return Ok(!self
+                    .bindings
+                    .shadows(view, "arguments", node, Some(function))?);
             }
             owner = function;
         }
@@ -949,6 +917,53 @@ pub(crate) fn ts_pattern<'a>(view: &View<'a>, pattern: Node<'a>) -> Result<Vec<N
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filtered_go_nodes_preserve_package_and_sleep_evidence_for_every_changed_line() {
+        use crate::source_analysis::syntax::review;
+        use std::time::{Duration, Instant};
+
+        for source in [
+            r#"package example
+import proc "os"
+import mem "unsafe"
+import clock "time"
+var p mem.Pointer
+func direct() { (proc.Exit)(1); clock.Sleep(2); _ = mem.Sizeof(p) }
+func params(proc T, clock ...T) { proc.Exit(0); clock.Sleep(0) }
+func inner(v any) {
+    if proc := v; ok { proc.Exit(0) }
+    switch clock := v.(type) { case T: clock.Sleep(0) }
+    for _, mem := range values { _ = mem.Sizeof(v) }
+    select { case proc := <-ch: proc.Exit(0) }
+    var mem T; _ = mem.Sizeof(v)
+}
+"#,
+            r#"package example
+import . "os"
+import . "unsafe"
+import . "time"
+type P = Pointer
+func direct() { Exit(1); Sleep(2); _ = Sizeof(0) }
+func inner() { type Pointer T; var a Pointer; const Exit = c; Exit(0); _ = a }
+func sleep() {}
+func local() { sleep(); Sleep := run; Sleep(0) }
+"#,
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let bytes = source.as_bytes();
+            let tree = review::parse(bytes, "go", "scope.go", deadline).unwrap();
+            for row in 1..=source.lines().count() {
+                let rows = BTreeSet::from([row]);
+                let positions = |kinds: &[&str]| {
+                    let view = View::for_kinds(&tree, bytes, &rows, deadline, 0, kinds).unwrap();
+                    let go = Go::new(&view).unwrap();
+                    (go.exits, go.unsafe_uses, go_sleeps(&view).unwrap())
+                };
+                assert_eq!(positions(Go::KINDS), positions(&[]), "row {row}");
+            }
+        }
+    }
 
     #[test]
     fn go_import_literal_decoding_preserves_actual_package_identity() {

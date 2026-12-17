@@ -122,7 +122,7 @@ handlers, and PEP 428 does not require every project to replace `os.path`.
 
 Select `rulesets: [lang-typescript]` and the desired rule IDs. All fifteen
 rules are opt-in and fixed to `languages: [typescript]`, which includes
-`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`. Eight inspect changed UTF-8
+`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`. Six inspect changed UTF-8
 lines with bounded `source-pattern` matching and accept `paths` and
 `prohibited_patterns.typescript` overrides. A pattern can match a comment or
 string and cannot establish data flow, receiver type or production reachability.
@@ -132,11 +132,11 @@ for semantic lint results.
 
 | Rule | Default | Review signal |
 | --- | --- | --- |
-| `ts-no-eval` | error | direct eval call |
+| `ts-no-eval` | error | call to global `eval` or its file-local alias |
 | `ts-no-debugger` | error | debugger statement, including inline statements |
-| `ts-no-alert` | warning | direct dialog call on an unshadowed browser global |
-| `ts-no-implied-eval` | error | string passed to timer callback |
-| `ts-no-new-function` | error | dynamic Function constructor |
+| `ts-no-alert` | warning | call to a global browser dialog or its file-local alias |
+| `ts-no-implied-eval` | error | known string as the first argument to a global timer or its alias |
+| `ts-no-new-function` | error | global Function constructor or its alias, with or without new |
 | `ts-eqeqeq` | warning | loose equality operator |
 | `ts-no-extend-native` | error | direct native prototype assignment |
 | `ts-no-prototype-builtins` | warning | direct prototype method call |
@@ -188,8 +188,10 @@ only `paths` and their fixed `languages: [c, cpp]` scope. `.c` uses the C gramma
 use the C++ grammar (which also recognizes C header syntax). This avoids
 rejecting C++ declarations in ambiguously named `.h` files.
 They ignore comments and literals, and inspect syntax intersecting changed
-lines. Direct API calls accept unqualified, global and `std::` names, but
-exclude member calls and other namespaces. Unqualified shadowing cannot be
+lines. Direct API calls accept unqualified, global and `std::` names, including
+`(atoi)(s)` and `(::std::atoi)(s)`. The C++ grammar can parse the latter
+as a cast. The check excludes pointer types, type qualifiers, member calls
+and other namespaces. Unqualified shadowing cannot be
 resolved. None of these rules establishes type safety, data flow or CERT
 compliance. Use the [GCC SARIF ratchet reference](gcc-analyzer-ratchet.yaml)
 for semantic analyzer evidence.
@@ -254,7 +256,7 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 | `cpp-no-reinterpret-cast` | warning | `reinterpret_cast` expression |
 | `cpp-no-const-cast` | warning | `const_cast` expression |
 | `cpp-no-delete-this` | warning | `delete this` expression |
-| `cpp-prefer-make-smart-pointer` | warning | `unique_ptr` or `shared_ptr` constructed from `new` |
+| `cpp-prefer-make-smart-pointer` | warning | direct `new` in the first argument of `std::unique_ptr` or `std::shared_ptr`, including a parenthesized allocation |
 | `cpp-use-nullptr` | warning | `NULL` token in C++ code |
 | `cpp-no-macro-constant` | warning | numeric `#define` constant |
 | `cpp-no-using-namespace-in-header` | warning | `using namespace` in a changed header |
@@ -262,7 +264,7 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 ## Python review signals
 
 Select `rulesets: [lang-python]` and the desired rule IDs. All seventeen rules
-are opt-in and fixed to `languages: [python]`. Nine inspect changed UTF-8 `.py`
+are opt-in and fixed to `languages: [python]`. Eight inspect changed UTF-8 `.py`
 lines with bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.python` overrides. Calls and names are review signals:
 they do not prove tainted input, credential validity, production use, safe YAML
@@ -278,7 +280,7 @@ for semantic lint results.
 | `py-yaml-unsafe-load` | error | yaml.load call for Loader review |
 | `py-sql-string-format` | error | formatted first argument of an execute/executemany call |
 | `py-hardcoded-credentials` | error | credential-like name assigned a literal |
-| `py-tempfile-mktemp` | error | tempfile.mktemp call |
+| `py-tempfile-mktemp` | error | tempfile.mktemp call, including imported and assigned aliases |
 | `py-bare-except` | warning | bare except clause |
 | `py-mutable-default-argument` | warning | list, dict or set expression in a parameter default |
 | `py-assert-in-production` | warning | assert statement for context review |
@@ -291,14 +293,14 @@ for semantic lint results.
 
 ## Structured language reviews
 
-The following 32 rules use `language-syntax`.
+The following 35 rules use `language-syntax`.
 
 | Language | Rules |
 | --- | --- |
 | Java | `java-empty-catch`, `java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale` |
-| Python | `py-eval-exec`, `py-bare-except`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
+| Python | `py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
 | Go | `go-unsafe-package`, `go-os-exit`, `go-import-alias`, `go-dot-import`, `go-relative-import-path` |
-| TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-debugger` |
+| TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-new-function`, `ts-no-implied-eval`, `ts-no-debugger` |
 | Shell | `shell-eval`, `shell-alias`, `shell-chmod-read`, `shell-comparison-spaces`, `shell-trap-uncapturable`, `shell-assignment-spaces` |
 
 These rules accept `paths` and their fixed `languages` only. Tree-sitter parses immutable
@@ -322,10 +324,35 @@ Dynamic factories and runtime
 rebinding remain outside this analysis. `py-assert-in-production`
 checks actual assert statements. Set `paths` to select production files.
 
+Version 2 of `py-tempfile-mktemp` follows `import tempfile as tmp`,
+`from tempfile import mktemp as reserve` and simple assignments such as
+`name = tmp.mktemp`. The Python call index pairs flat names with an
+equal-length tuple or list, including swaps. Starred elements and dynamic
+iterables leave the new values unknown. A fragment may use an unbound `tempfile.mktemp()`.
+Bare `mktemp()` needs a binding to that function. Only a changed callee or
+opening parenthesis triggers review. A later edit to a suffix alone is ignored.
+
 Version 2 of `ts-no-alert` checks `alert`, `confirm` and `prompt`.
-`ts-no-eval` checks `eval`. Both check direct calls and static members of
-`window` or `globalThis`, including string keys. They require a changed callee
-or opening parenthesis, as does `py-eval-exec`. Local values shadow these globals.
+`ts-no-eval` checks `eval`. Both checks accept parenthesized calls,
+`(0, eval)(code)` and aliases such as `const {prompt: ask} = window; ask(msg)`.
+They require a changed callee or opening parenthesis. Local declarations and
+replacement assignments can hide these targets. Tagged templates and
+constructor calls to these functions fall outside the checks.
+
+Version 2 of `ts-no-new-function` checks `Function(body)`, `new Function(body)`
+and `new Function`. The trigger extends from the start of the expression
+through the opening parenthesis or the end of a constructor without arguments.
+`ts-no-implied-eval` checks `setTimeout` and `setInterval` through their first
+argument. Strings, templates, their simple aliases and concatenation with a
+known string count. A function callback or an edit confined to the delay does
+not trigger a finding. All four rules follow unshadowed globals, static members
+of `window` and `globalThis`, simple assignments and first-level object
+destructuring. Static writes and deletions of known global functions through
+those objects or their aliases affect subsequent reads. Previously saved aliases retain their
+values. A local declaration hides only the bare name. Type-only imports leave
+runtime globals visible. Dynamic keys, writes to arbitrary objects, wrappers,
+conditional execution and cross-file values require review.
+
 The Java call checks recognize zero-argument `System.gc()`, `Runtime.getRuntime().gc()`
 and `Thread.yield()`, including `java.lang` qualification. They exclude visible
 local owners with the same name. `java-implicit-locale` checks edits to the method
@@ -394,7 +421,7 @@ Parsing is bounded to 4 MiB per file, 200,000 traversal/binding work steps and a
 2-second per-file deadline, within shared rule time and diagnostic budgets.
 Invalid UTF-8, malformed syntax outside the specific comparison recovery, and
 exhausted budgets produce incomplete execution. Version 1 frozen definitions of
-the 20 migrated rules retain their original `source-pattern` implementation
+the 23 migrated language rules retain their original `source-pattern` implementation
 and regex parameters. Version 2 definitions reject `prohibited_patterns`.
 Review local overrides before migrating. A distinct project text rule can
 preserve a custom expression when it remains appropriate.

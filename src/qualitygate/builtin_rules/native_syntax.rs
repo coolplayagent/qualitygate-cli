@@ -1,7 +1,18 @@
 //! Bounded C/C++ syntax review. No name resolution or preprocessing is implied.
-use crate::adapters::diagnostic_budget::BuiltinResult;
+use crate::adapters::{
+    diagnostic_budget::BuiltinResult,
+    parallel,
+    syntax::{
+        self,
+        review::{self, MacroDefinition, NativeFacts, NativeKind, NativeSite, NativeTarget},
+    },
+};
 use crate::report_evidence::report::diagnostic;
-use crate::{config::RuleSetting, domain::Range, snapshot::Snapshot};
+use crate::{
+    config::RuleSetting,
+    domain::Diagnostic,
+    snapshot::{Change, Snapshot},
+};
 use anyhow::{Context, Result, ensure};
 use globset::{Glob, GlobSetBuilder};
 use std::{
@@ -10,20 +21,22 @@ use std::{
 };
 use tree_sitter::{Node, ParseOptions, Parser, Tree};
 
-const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_NODES: usize = crate::adapters::syntax::review::MAX_WORK;
+const MAX_BYTES: usize = review::MAX_BYTES;
+const MAX_NODES: usize = review::MAX_WORK;
 
-fn candidate_kind(id: &str) -> Result<&'static str> {
+fn target_for(id: &str) -> Result<NativeTarget> {
+    use NativeTarget::*;
     Ok(match id {
-        "c-no-goto" => "goto_statement",
-        "c-no-atoi" | "c-no-process-launch" | "cpp-no-reinterpret-cast" | "cpp-no-const-cast" => {
-            "call_expression"
-        }
-        "cpp-no-delete-this" => "delete_expression",
-        "cpp-prefer-make-smart-pointer" => "new_expression",
-        "cpp-use-nullptr" => "null",
-        "cpp-no-macro-constant" => "preproc_def",
-        "cpp-no-using-namespace-in-header" => "using_declaration",
+        "c-no-goto" => Goto,
+        "c-no-atoi" => Conversion,
+        "c-no-process-launch" => Launch,
+        "cpp-no-reinterpret-cast" => ReinterpretCast,
+        "cpp-no-const-cast" => ConstCast,
+        "cpp-no-delete-this" => DeleteThis,
+        "cpp-prefer-make-smart-pointer" => SmartPointer,
+        "cpp-use-nullptr" => NullMacro,
+        "cpp-no-macro-constant" => ObjectMacro,
+        "cpp-no-using-namespace-in-header" => UsingNamespace,
         _ => anyhow::bail!("Unsupported native syntax rule: {id}"),
     })
 }
@@ -32,9 +45,9 @@ pub(crate) fn evaluate(
     result: &mut BuiltinResult,
     setting: &RuleSetting,
     snapshot: &Snapshot,
-    cache: Option<&crate::adapters::syntax::Cache>,
+    cache: Option<&syntax::Cache>,
 ) -> Result<()> {
-    let target = candidate_kind(&result.id)?;
+    let target = target_for(&result.id)?;
     let languages: Vec<String> = serde_json::from_value(
         setting
             .parameters
@@ -62,6 +75,7 @@ pub(crate) fn evaluate(
         filter.add(Glob::new(&path)?);
     }
     let filter = filter.build()?;
+    let mut sources = Vec::new();
     for (path, change) in &snapshot.changes {
         result.check_deadline()?;
         if change.kind == "deleted"
@@ -89,81 +103,217 @@ pub(crate) fn evaluate(
             .files
             .get(path)
             .with_context(|| format!("Changed native file is absent from snapshot: {path}"))?;
-        let source = std::str::from_utf8(&file.bytes)
-            .with_context(|| format!("Native source is not UTF-8: {path}"))?;
-        let deadline = result
-            .deadline()
-            .min(Instant::now() + Duration::from_secs(2));
-        let parsed = crate::adapters::syntax::review_tree(
-            cache,
+        sources.push(NativeInput {
             path,
             language,
-            source.as_bytes(),
-            deadline,
-            || parse(source.as_bytes(), language, deadline),
-        )
-        .with_context(|| format!("Native syntax evidence incomplete: {path}"))?;
-        let positions = parsed.native_positions()?;
-        // Indexing already bounded the complete walk. Every rule still pays
-        // for every visited node, plus its own macro and changed-token work.
-        let mut visited = positions.len();
-        let mut cursor = parsed.tree.walk();
-        for &(kind, index) in positions {
-            if kind != target {
-                continue;
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "Native syntax traversal exceeded its budget: {path}"
-            );
-            cursor.goto_descendant(index);
-            let node = cursor.node();
-            ensure!(
-                cursor.descendant_index() == index && node.kind() == target,
-                "Native syntax position mismatch: {path}"
-            );
-            if matches_candidate(&result.id, node, source.as_bytes(), deadline, &mut visited)? {
-                // A smart-pointer finding belongs to the construction, not just
-                // its allocation argument: changing the type must trigger review.
-                let evidence_node = if result.id == "cpp-prefer-make-smart-pointer" {
-                    smart_owner(node).expect("matched smart-pointer construction")
-                } else {
-                    node
-                };
-                let range = Range {
-                    start_line: evidence_node.start_position().row + 1,
-                    end_line: evidence_node.end_position().row
-                        + usize::from(evidence_node.end_position().column != 0),
-                };
-                if changed_token(evidence_node, &change.added_lines, deadline, &mut visited)? {
-                    result.matched_entities += 1;
-                    let finding = diagnostic(
-                        &result.id,
-                        Some(path),
-                        Some(range),
-                        format!("Changed C/C++ syntax matches review rule {}", result.id),
-                        serde_json::json!({"language":language,"node_kind":evidence_node.kind(),"analysis":"syntax","symbol_resolution":false}),
-                        "Review the syntax in context; types, macro expansion and symbol ownership are not resolved",
-                        &format!(
-                            "{path}:{}:{}:{}",
-                            node.start_byte(),
-                            node.end_byte(),
-                            node.kind()
-                        ),
-                    );
-                    result.push(finding)?;
-                }
-            }
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "Native syntax traversal exceeded its budget: {path}"
-        );
+            bytes: &file.bytes,
+            change,
+        });
+    }
+    let batches = parallel::map_sources(
+        &sources,
+        result.deadline(),
+        |source| source.bytes.len(),
+        |source| inspect(result, source, target, cache),
+    )?;
+    for batch in batches {
+        result.matched_entities += batch.len();
+        result.diagnostics.extend(batch);
     }
     result
         .metadata
         .insert("analysis".into(), serde_json::json!("native-syntax"));
     Ok(())
+}
+
+struct NativeInput<'a> {
+    path: &'a str,
+    language: &'static str,
+    bytes: &'a [u8],
+    change: &'a Change,
+}
+
+fn inspect(
+    result: &BuiltinResult,
+    input: &NativeInput<'_>,
+    target: NativeTarget,
+    cache: Option<&syntax::Cache>,
+) -> Result<Vec<Diagnostic>> {
+    let NativeInput {
+        path,
+        language,
+        bytes,
+        change,
+    } = *input;
+    let mut findings = Vec::new();
+    ensure!(
+        bytes.len() <= MAX_BYTES,
+        "Native source exceeds 4 MiB: {path}"
+    );
+    std::str::from_utf8(bytes).with_context(|| format!("Native source is not UTF-8: {path}"))?;
+    let deadline = result
+        .deadline()
+        .min(Instant::now() + Duration::from_secs(2));
+    let facts = syntax::native_facts(
+        cache,
+        path,
+        language,
+        bytes,
+        &change.added_lines,
+        deadline,
+        || {
+            let parsed = syntax::review_tree(cache, path, language, bytes, deadline, || {
+                parse(bytes, language, deadline)
+            })?;
+            select_sites(&parsed, bytes, &change.added_lines, deadline)
+        },
+    )
+    .with_context(|| format!("Native syntax evidence incomplete: {path}"))?;
+    let group = &facts.groups[target as usize];
+    // Each rule pays for the whole traversal and only its own selection.
+    let mut visited = facts.visited + group.token_steps;
+    ensure!(
+        visited <= MAX_NODES,
+        "Native syntax exceeds {MAX_NODES} nodes"
+    );
+    for site in &group.sites {
+        ensure!(
+            Instant::now() < deadline,
+            "Native syntax traversal exceeded its budget: {path}"
+        );
+        if let Some(definition) = &site.definition {
+            // Expansion parses are private to the macro rule. A nonnumeric
+            // replacement incurs no changed-token work.
+            let value = std::str::from_utf8(&bytes[definition.value.clone()])?;
+            if !numeric_macro(value, deadline, &mut visited)? {
+                continue;
+            }
+            visited += definition.token_steps;
+            ensure!(
+                visited <= MAX_NODES,
+                "Native syntax exceeds {MAX_NODES} nodes"
+            );
+            if !definition.changed {
+                continue;
+            }
+        }
+        let finding = diagnostic(
+            &result.id,
+            Some(path),
+            Some(site.lines.clone()),
+            format!("Changed C/C++ syntax matches review rule {}", result.id),
+            serde_json::json!({"language":language,"node_kind":site.kind,"analysis":"syntax","symbol_resolution":false}),
+            "Review the syntax in context; types, macro expansion and symbol ownership are not resolved",
+            &format!(
+                "{path}:{}:{}:{}",
+                site.anchor.start, site.anchor.end, site.anchor_kind
+            ),
+        );
+        result.push_buffered(&mut findings, finding)?;
+    }
+    ensure!(
+        Instant::now() < deadline,
+        "Native syntax traversal exceeded its budget: {path}"
+    );
+    Ok(findings)
+}
+
+fn select_sites(
+    parsed: &review::Parsed,
+    bytes: &[u8],
+    lines: &std::collections::BTreeSet<usize>,
+    deadline: Instant,
+) -> Result<NativeFacts> {
+    let positions = parsed.native_positions()?;
+    let mut facts = NativeFacts {
+        visited: positions.visited,
+        ..Default::default()
+    };
+    let mut cursor = parsed.tree.walk();
+    // Each syntax form has exactly one group. Visiting each group in
+    // preorder preserves diagnostic order even for nested calls.
+    for kind in NativeKind::ALL {
+        for &index in positions.for_kind(kind) {
+            ensure!(
+                Instant::now() < deadline,
+                "Native syntax selection exceeded its budget"
+            );
+            cursor.goto_descendant(index);
+            let node = cursor.node();
+            ensure!(
+                cursor.descendant_index() == index && NativeKind::of(node.kind()) == Some(kind),
+                "Native syntax position mismatch"
+            );
+            let Some((target, focus)) = candidate_focus(kind, node, bytes) else {
+                continue;
+            };
+            let group = &mut facts.groups[target as usize];
+            if facts.visited + group.token_steps > MAX_NODES {
+                continue;
+            }
+            let is_macro = target == NativeTarget::ObjectMacro;
+            let mut visits = if is_macro {
+                0
+            } else {
+                facts.visited + group.token_steps
+            };
+            let selected = changed_focus(focus, lines, deadline, &mut visits);
+            if !is_macro {
+                group.token_steps = visits - facts.visited;
+                // Record an exhausted group even if this file was requested
+                // by another rule. No consumer can emit a partial selection.
+                // Only the node limit advances visits past MAX_NODES.
+                if visits > MAX_NODES {
+                    continue;
+                }
+            }
+            let (changed, evidence) = selected?;
+            let definition = if is_macro {
+                Some(MacroDefinition {
+                    value: node
+                        .child_by_field_name("value")
+                        .context("Missing macro value")?
+                        .byte_range(),
+                    token_steps: visits,
+                    changed,
+                })
+            } else if changed {
+                None
+            } else {
+                continue;
+            };
+            group.sites.push(NativeSite {
+                anchor: node.byte_range(),
+                anchor_kind: node.kind(),
+                lines: review::lines(evidence),
+                kind: evidence.kind(),
+                definition,
+            });
+        }
+    }
+    Ok(facts)
+}
+
+fn changed_focus<'tree>(
+    focus: Node<'tree>,
+    lines: &std::collections::BTreeSet<usize>,
+    deadline: Instant,
+    visited: &mut usize,
+) -> Result<(bool, Node<'tree>)> {
+    let changed = changed_token(focus, lines, deadline, visited)?;
+    if focus.kind() != "init_declarator" {
+        return Ok((changed, focus));
+    }
+    // A shared type edit applies to every pointer, an initializer edit
+    // only to the declarator that owns that allocation.
+    let declaration = focus.parent().context("Missing declaration")?;
+    let ty = declaration
+        .child_by_field_name("type")
+        .context("Missing pointer type")?;
+    Ok((
+        changed || changed_token(ty, lines, deadline, visited)?,
+        declaration,
+    ))
 }
 
 fn parse(bytes: &[u8], language: &str, deadline: Instant) -> Result<Tree> {
@@ -207,78 +357,48 @@ fn text<'a>(node: Node<'_>, bytes: &'a [u8]) -> &'a str {
         .expect("syntax node boundaries preserve validated UTF-8")
 }
 
-fn matches_candidate(
-    id: &str,
-    node: Node<'_>,
+fn candidate_focus<'tree>(
+    kind: NativeKind,
+    node: Node<'tree>,
     bytes: &[u8],
-    deadline: Instant,
-    visited: &mut usize,
-) -> Result<bool> {
-    Ok(match id {
-        "c-no-goto" => true,
-        "c-no-atoi" | "c-no-process-launch" => {
-            node.child_by_field_name("function")
-                .is_some_and(|function| {
-                    let name = call_name(function, bytes);
-                    if id == "c-no-atoi" {
-                        matches!(name, Some("atoi" | "atol" | "atoll" | "atof"))
-                    } else {
-                        matches!(
-                            name,
-                            Some(
-                                "system"
-                                    | "popen"
-                                    | "execl"
-                                    | "execlp"
-                                    | "execle"
-                                    | "execv"
-                                    | "execve"
-                                    | "execvp"
-                                    | "execvpe"
-                                    | "WinExec"
-                                    | "CreateProcess"
-                                    | "CreateProcessA"
-                                    | "CreateProcessW"
-                                    | "ShellExecute"
-                                    | "ShellExecuteA"
-                                    | "ShellExecuteW"
-                            )
-                        )
-                    }
-                })
-        }
-        "cpp-no-reinterpret-cast" | "cpp-no-const-cast" => node
-            .child_by_field_name("function")
-            .is_some_and(|function| {
-                function.kind() == "template_function"
-                    && function.child_by_field_name("name").is_some_and(|name| {
-                        text(name, bytes)
-                            == if id == "cpp-no-const-cast" {
-                                "const_cast"
-                            } else {
-                                "reinterpret_cast"
-                            }
-                    })
-            }),
-        "cpp-no-delete-this" => {
-            first_named(node).is_some_and(|child| unwrap_parentheses(child).kind() == "this")
-        }
-        "cpp-use-nullptr" => text(node, bytes) == "NULL",
-        "cpp-no-using-namespace-in-header" => {
-            let mut cursor = node.walk();
-            node.children(&mut cursor)
-                .any(|child| child.kind() == "namespace")
-        }
-        "cpp-prefer-make-smart-pointer" => smart_pointer_new(node, bytes),
-        "cpp-no-macro-constant" => {
-            if let Some(value) = node.child_by_field_name("value") {
-                numeric_macro(text(value, bytes), deadline, visited)?
+) -> Option<(NativeTarget, Node<'tree>)> {
+    use NativeTarget::*;
+    let target = match kind {
+        NativeKind::CallOrCast => {
+            let function = native_callee(node)?;
+            if function.kind() == "template_function" {
+                match text(function.child_by_field_name("name")?, bytes) {
+                    "reinterpret_cast" => ReinterpretCast,
+                    "const_cast" => ConstCast,
+                    _ => return None,
+                }
             } else {
-                false
+                match call_name(function, bytes)? {
+                    "atoi" | "atol" | "atoll" | "atof" => Conversion,
+                    "system" | "popen" | "execl" | "execlp" | "execle" | "execv" | "execve"
+                    | "execvp" | "execvpe" | "WinExec" | "CreateProcess" | "CreateProcessA"
+                    | "CreateProcessW" | "ShellExecute" | "ShellExecuteA" | "ShellExecuteW" => {
+                        Launch
+                    }
+                    _ => return None,
+                }
             }
         }
-        _ => anyhow::bail!("Unsupported native syntax rule: {id}"),
-    })
+        NativeKind::Goto => Goto,
+        NativeKind::Delete if unwrap_parentheses(first_named(node)?).kind() == "this" => DeleteThis,
+        NativeKind::New => return Some((SmartPointer, smart_constructor(node, bytes)?)),
+        NativeKind::Null if text(node, bytes) == "NULL" => NullMacro,
+        NativeKind::Using
+            if node
+                .children(&mut node.walk())
+                .any(|c| c.kind() == "namespace") =>
+        {
+            UsingNamespace
+        }
+        NativeKind::Macro if node.child_by_field_name("value").is_some() => ObjectMacro,
+        _ => return None,
+    };
+    Some((target, node))
 }
 
 fn first_named(node: Node<'_>) -> Option<Node<'_>> {
@@ -308,15 +428,37 @@ fn without_global_scope(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
+fn native_callee(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() == "call_expression" {
+        return node.child_by_field_name("function");
+    }
+    // The C++ grammar can parse (std::atoi)(s) as a cast. Only a bare
+    // qualified name followed by a parenthesized operand is ambiguous.
+    if node.kind() != "cast_expression"
+        || node.child_by_field_name("value")?.kind() != "parenthesized_expression"
+    {
+        return None;
+    }
+    let descriptor = node.child_by_field_name("type")?;
+    let name = descriptor.child_by_field_name("type")?;
+    if name.kind() != "qualified_identifier"
+        || descriptor.start_byte() != name.start_byte()
+        || descriptor.end_byte() != name.end_byte()
+    {
+        return None;
+    }
+    Some(name)
+}
+
 fn call_name<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
-    let node = without_global_scope(node);
-    if node.kind() == "identifier" {
+    let node = without_global_scope(unwrap_parentheses(node));
+    if matches!(node.kind(), "identifier" | "type_identifier") {
         return Some(text(node, bytes));
     }
     if node.kind() == "qualified_identifier" {
         let scope = node.child_by_field_name("scope")?;
         let name = node.child_by_field_name("name")?;
-        if text(scope, bytes) == "std" && name.kind() == "identifier" {
+        if text(scope, bytes) == "std" && matches!(name.kind(), "identifier" | "type_identifier") {
             return Some(text(name, bytes));
         }
     }
@@ -341,15 +483,6 @@ fn smart_type(node: Node<'_>, bytes: &[u8]) -> bool {
             .is_some_and(|name| matches!(text(name, bytes), "unique_ptr" | "shared_ptr"))
 }
 
-fn smart_owner(node: Node<'_>) -> Option<Node<'_>> {
-    let owner = node.parent()?.parent()?;
-    if owner.kind() == "init_declarator" {
-        owner.parent()
-    } else {
-        Some(owner)
-    }
-}
-
 fn changed_token(
     node: Node<'_>,
     lines: &std::collections::BTreeSet<usize>,
@@ -368,15 +501,20 @@ fn changed_token(
             "Native syntax exceeds {MAX_NODES} nodes"
         );
         let current = cursor.node();
-        if current.kind() != "comment" {
+        // Charge the node before pruning. Its descendants cannot contain
+        // changed tokens if their enclosing source span misses every edit.
+        let span = review::lines(current);
+        if current.kind() != "comment"
+            && span.start_line <= span.end_line
+            && lines
+                .range(span.start_line..=span.end_line)
+                .next()
+                .is_some()
+        {
             if cursor.goto_first_child() {
                 continue;
             }
-            let start = current.start_position().row + 1;
-            let end = current.end_position().row + usize::from(current.end_position().column != 0);
-            if start <= end && lines.range(start..=end).next().is_some() {
-                return Ok(true);
-            }
+            return Ok(true);
         }
         loop {
             if cursor.goto_next_sibling() {
@@ -389,29 +527,27 @@ fn changed_token(
     }
 }
 
-fn smart_pointer_new(node: Node<'_>, bytes: &[u8]) -> bool {
-    let Some(arguments) = node.parent() else {
-        return false;
-    };
-    if !matches!(arguments.kind(), "argument_list" | "initializer_list") {
-        return false;
+fn smart_constructor<'tree>(mut allocation: Node<'tree>, bytes: &[u8]) -> Option<Node<'tree>> {
+    let mut arguments = allocation.parent()?;
+    while arguments.kind() == "parenthesized_expression" {
+        allocation = arguments;
+        arguments = arguments.parent()?;
     }
-    let Some(owner) = arguments.parent() else {
-        return false;
-    };
-    match owner.kind() {
-        "call_expression" => owner
-            .child_by_field_name("function")
-            .is_some_and(|ty| smart_type(ty, bytes)),
-        "compound_literal_expression" => owner
-            .child_by_field_name("type")
-            .is_some_and(|ty| smart_type(ty, bytes)),
-        "init_declarator" => owner
-            .parent()
-            .and_then(|declaration| declaration.child_by_field_name("type"))
-            .is_some_and(|ty| smart_type(ty, bytes)),
-        _ => false,
+    // In the shared_ptr aliasing overload, a later argument supplies the
+    // stored pointer and ownership follows the first argument.
+    if !matches!(arguments.kind(), "argument_list" | "initializer_list")
+        || first_named(arguments)? != allocation
+    {
+        return None;
     }
+    let owner = arguments.parent()?;
+    let ty = match owner.kind() {
+        "call_expression" => owner.child_by_field_name("function")?,
+        "compound_literal_expression" => owner.child_by_field_name("type")?,
+        "init_declarator" => owner.parent()?.child_by_field_name("type")?,
+        _ => return None,
+    };
+    smart_type(ty, bytes).then_some(owner)
 }
 
 fn numeric_macro(value: &str, deadline: Instant, visited: &mut usize) -> Result<bool> {

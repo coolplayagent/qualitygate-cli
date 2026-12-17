@@ -338,6 +338,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("language_bindings", "adapters"),
             ("language_shell", "adapters"),
             ("syntax", "adapters"),
+            ("typescript_calls", "adapters"),
         ],
     ),
     (

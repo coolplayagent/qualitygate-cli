@@ -29,10 +29,13 @@ fn full_corpus_runs_real_evaluators_and_keeps_negative_cases_green_only_on_golde
         "py-assert-in-production",
         "py-bare-except",
         "py-eval-exec",
+        "py-tempfile-mktemp",
         "py-mutable-default-argument",
         "ts-eqeqeq",
         "ts-no-alert",
         "ts-no-eval",
+        "ts-no-implied-eval",
+        "ts-no-new-function",
         "ts-no-debugger",
     ] {
         for suite in ["minimal", "typical", "stress"] {

@@ -8,6 +8,154 @@ use std::path::Path;
 const SOURCE: &str = "# Tests\nAdd at least one named test for the changed behavior.\n";
 
 #[test]
+fn full_depth_paths_retain_argument_indices_even_in_decided_boolean_branches() {
+    use qualitygate::{
+        rule_catalog::operator_v4::SourceType,
+        rule_evaluation::{operators_v2 as v2, operators_v3 as v3, operators_v4 as v4},
+    };
+    use std::collections::BTreeMap;
+
+    let mut args = vec![json!({"op":"bool","value":true}); 12];
+    let mut nested = json!({"op":"bool","value":false});
+    for _ in 0..15 {
+        nested = json!({"op":"not","arg":nested});
+    }
+    args.push(nested);
+    let expr = json!({"op":"or","args":args});
+    let v2 = v2::evaluate(
+        &serde_json::from_value(expr.clone()).unwrap(),
+        v2::Facts {
+            entities: &[],
+            complete: true,
+        },
+    )
+    .unwrap();
+    let named = BTreeMap::from([(
+        "entities".to_owned(),
+        v3::Collection {
+            entities: vec![],
+            complete: true,
+        },
+    )]);
+    let typed = BTreeMap::from([(
+        "entities".to_owned(),
+        v4::Collection {
+            records: vec![],
+            complete: true,
+            source_type: SourceType::Syntax,
+        },
+    )]);
+    let v3 = v3::evaluate(&serde_json::from_value(expr.clone()).unwrap(), &named).unwrap();
+    let v4 = v4::evaluate(&serde_json::from_value(expr).unwrap(), &typed).unwrap();
+    for (root, result) in [
+        ("/expression", json!(v2)),
+        ("/expression", json!(v3)),
+        ("/assertion", json!(v4)),
+    ] {
+        assert_eq!(result["passed"], true);
+        assert_eq!(result["operations"], 29);
+        assert_eq!(result["omitted_observations"], 0);
+        let observations = result["false_observations"].as_array().unwrap();
+        assert_eq!(observations.len(), 8);
+        for (index, observed) in observations.iter().enumerate() {
+            let suffix = "/arg".repeat(15 - 2 * index);
+            assert_eq!(
+                observed["expression_path"],
+                format!("{root}/args/12{suffix}")
+            );
+        }
+    }
+}
+
+#[test]
+fn sibling_bindings_keep_source_relative_indices_and_release_inner_names() {
+    use qualitygate::{
+        rule_catalog::operator_v4::SourceType,
+        rule_evaluation::{operators_v2 as v2, operators_v3 as v3, operators_v4 as v4},
+    };
+    use std::collections::BTreeMap;
+
+    let input = json!({"op":"source","name":"tests"});
+    let name = |binding| json!({"op":"field","name":"name","of":{"op":"var","name":binding}});
+    let expr = json!({"op":"or","args":[
+        {"op":"all","input":{"op":"entities"},"as":"item","predicate":{
+            "op":"any","input":input,"as":"candidate","predicate":{
+                "op":"compare","relation":"eq","left":name("item"),"right":name("candidate")}}},
+        {"op":"all","input":input,"as":"item","predicate":{
+            "op":"compare","relation":"eq","left":name("item"),"right":{"op":"string","value":"ready"}}}
+    ]});
+    let make = |name, file| v2::Entity {
+        name,
+        path: Some(file),
+        text: "",
+        range: None,
+    };
+    let sources = BTreeMap::from([
+        (
+            "entities".to_owned(),
+            v3::Collection {
+                entities: vec![make("ready", "src/order.rs")],
+                complete: true,
+            },
+        ),
+        (
+            "tests".to_owned(),
+            v3::Collection {
+                entities: vec![make("ready", "tests/a.rs"), make("other", "tests/b.rs")],
+                complete: true,
+            },
+        ),
+    ]);
+    let typed = sources
+        .iter()
+        .map(|(name, source)| {
+            (
+                name.clone(),
+                v4::Collection {
+                    records: source
+                        .entities
+                        .iter()
+                        .map(|e| v4::Record::syntax(e.name, e.text, e.path, e.range))
+                        .collect(),
+                    complete: true,
+                    source_type: SourceType::Syntax,
+                },
+            )
+        })
+        .collect();
+    let v3 = v3::evaluate(&serde_json::from_value(expr.clone()).unwrap(), &sources).unwrap();
+    let v4 = v4::evaluate(&serde_json::from_value(expr).unwrap(), &typed).unwrap();
+    for (root, result) in [("/expression", json!(v3)), ("/assertion", json!(v4))] {
+        // The first candidate already satisfies "any". Its second iteration
+        // and the sibling "all" still produce distinct false observations.
+        assert_eq!(result["passed"], true);
+        let observed = result["false_observations"].as_array().unwrap();
+        assert_eq!(observed.len(), 3);
+        let nested = &observed[0];
+        let sibling = &observed[1];
+        assert_eq!(
+            nested["expression_path"],
+            format!("{root}/args/0/predicate/predicate")
+        );
+        assert_eq!(nested["bindings"]["item"]["source"], "entities");
+        assert_eq!(nested["bindings"]["item"]["entity_index"], 0);
+        assert_eq!(nested["bindings"]["candidate"], sibling["bindings"]["item"]);
+        assert_eq!(
+            sibling["expression_path"],
+            format!("{root}/args/1/predicate")
+        );
+        assert_eq!(sibling["bindings"].as_object().unwrap().len(), 1);
+        assert_eq!(sibling["bindings"]["item"], sibling["current"]);
+        assert_eq!(sibling["current"]["source"], "tests");
+        assert_eq!(sibling["current"]["entity_index"], 1);
+        assert_eq!(sibling["current"]["file"], "tests/b.rs");
+        assert_eq!(observed[2]["expression_path"], format!("{root}/args/1"));
+        assert_eq!(observed[2]["bindings"], json!({}));
+        assert!(observed[2]["current"].is_null());
+    }
+}
+
+#[test]
 fn historical_cargo_v4_paths_share_the_evaluator_collection_type() {
     use qualitygate::{
         rule_catalog::{operator_v4::Expr, operator_v4_types::SourceType},

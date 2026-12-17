@@ -167,7 +167,7 @@ inputs:
     source_ids: [internal-cpp-coding]
     evidence: [changed-cpp-syntax, syntax-node]
     applicability: Selected changed C++ lines when this optional rule is enabled.
-    critical_adoption: Explicit std::unique_ptr/shared_ptr construction with a direct new argument in parentheses or braces is recognized; custom deleters and factory boundaries need review.
+    critical_adoption: Explicit std::unique_ptr/shared_ptr construction requires a direct new in the first argument, optionally parenthesized. Custom deleters and factory boundaries need review.
   - id: cpp-use-nullptr-review
     status: enforced
     rule_id: cpp-use-nullptr

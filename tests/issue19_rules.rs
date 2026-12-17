@@ -285,6 +285,8 @@ fn cpp_smart_pointer_review_covers_braced_and_parenthesized_construction() {
         "auto widget = std::shared_ptr<Widget>{new Widget()};",
         "std::shared_ptr<Widget> widget(new Widget());",
         "auto widget = std::unique_ptr<Widget>(new Widget());",
+        "auto widget = std::shared_ptr<Widget>((new Widget()));",
+        "std::shared_ptr<Widget> widget{/* owned */ (new Widget()), release};",
     ] {
         fs::write(root.join("sample.cpp"), source).unwrap();
         assert_eq!(
@@ -300,6 +302,8 @@ fn cpp_smart_pointer_review_covers_braced_and_parenthesized_construction() {
         "auto widget = std::make_unique<Widget>();",
         "std::unique_ptr<Widget> widget{factory()};",
         "std::unique_ptr<Widget> widget; auto other = new Widget();",
+        "auto alias = std::shared_ptr<Widget>(owner, new Widget());",
+        "std::shared_ptr<Widget> alias{owner, new Widget()};",
     ] {
         fs::write(root.join("sample.cpp"), source).unwrap();
         assert!(
@@ -418,6 +422,39 @@ fn native_rules_reject_regex_overrides_and_language_scope_drift() {
                 .code(),
             Some(2),
             "{parameters}"
+        );
+    }
+}
+
+#[test]
+fn smart_pointer_edits_only_select_the_changed_declarator_or_its_shared_type() {
+    let repo = fixture();
+    let root = repo.path();
+    let id = "cpp-prefer-make-smart-pointer";
+    fs::write(
+        root.join("qualitygate.yaml"),
+        format!("schema_version: 1\nrulesets: [lang-cpp]\nrules: {{{id}: {{}}}}\n"),
+    )
+    .unwrap();
+    let path = root.join("pair.cpp");
+    let baseline = "std::shared_ptr<Widget>\n first(new Widget()),\n second(new Widget());\n";
+    fs::write(&path, baseline).unwrap();
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "Two existing declarators"]);
+    for (replacement, count) in [
+        (
+            baseline.replace("second(new Widget())", "second(factory())"),
+            0,
+        ),
+        (baseline.replace("first(", "renamed("), 1),
+        (baseline.replace("shared_ptr", "unique_ptr"), 2),
+    ] {
+        fs::write(&path, &replacement).unwrap();
+        let result = check(root, 0);
+        assert_eq!(
+            rule(&result, id)["matched_entities"],
+            count,
+            "{replacement}"
         );
     }
 }

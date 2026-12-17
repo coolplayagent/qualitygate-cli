@@ -30,7 +30,7 @@ pub(crate) fn kinds(language: &str) -> Result<&'static [&'static str]> {
         ],
         "java" => Java::KINDS,
         "typescript" => language_bindings::TypeScript::CALL_KINDS,
-        "go" => &[],
+        "go" => language_bindings::Go::KINDS,
         _ => anyhow::bail!("Unsupported sleep syntax: {language}"),
     })
 }

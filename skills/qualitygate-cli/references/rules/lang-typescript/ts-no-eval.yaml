@@ -1,6 +1,6 @@
 id: ts-no-eval
 version: 2
-description: Review direct eval calls on changed JavaScript or TypeScript lines
+description: Review changed calls to global eval and its file-local aliases
 spec: "Use a parser or a closed dispatch table to interpret external input."
 implementation: language-syntax
 language: [typescript]
