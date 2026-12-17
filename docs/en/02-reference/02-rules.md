@@ -62,7 +62,7 @@ Internal Python V3.4, Go V3.4, Shell V2.2 and JavaScript/TypeScript V3.2 rules
 cite the corresponding internal language specifications through the
 `internal-python-coding`, `internal-go-coding`, `internal-shell-coding` and
 `internal-typescript-coding` sources. Including six Java reviews,
-35 structured rules use bounded `language-syntax` parsing, with Go import
+36 structured rules use bounded `language-syntax` parsing, with Go import
 bindings, TypeScript lexical scopes and Shell command operands. Comments and
 literal text are excluded; executable interpolations remain in scope. Malformed
 syntax and exhausted budgets remain incomplete. Cross-file types, runtime
@@ -107,6 +107,33 @@ through `window`, `globalThis` and their aliases. In
 only the bare name. Type-only imports leave runtime bindings visible.
 Dynamic keys, writes to arbitrary objects, wrappers and runtime control flow
 require separate evidence.
+
+**Python function state.** Enable [`py-no-global-in-function`](../../../skills/qualitygate-cli/references/rules/lang-python/py-no-global-in-function.yaml)
+to block new or edited `global` statements in `.py` files. It is opt-in,
+listed under `style`, and defaults to `required: true` and `severity: error`.
+
+```yaml
+schema_version: 1
+rulesets: [lang-python]
+rules:
+  py-no-global-in-function: {}
+```
+
+The rule covers ordinary and nested functions, `async def` and methods.
+Each statement counts once, even `global x, y` without a subsequent write.
+Selection works by changed line. An edit on a continuation line selects the
+full declaration. Editing an assignment on a separate line leaves the
+declaration out of scope. Two declarations on one changed line produce two
+findings. The rule ignores module and class bodies, `nonlocal`, comments and
+string contents.
+It does not trace indirect writes such as updates through `globals()`.
+
+For example, give the caller ownership of the registry and pass it explicitly.
+
+```python
+def set_agent_instance_invalidator(invalidator, registry):
+    registry.agent_instance_invalidator = invalidator
+```
 
 Python checks built-in `eval` and `exec` calls and `tempfile.mktemp`, including
 explicit imports and simple aliases. In `run, create = eval, tmp.mktemp`,

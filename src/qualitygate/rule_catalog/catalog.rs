@@ -748,10 +748,7 @@ fn validate_builtin_standards(rule: &Builtin, standards: &Standards) -> Result<B
         rule.effective_language_scope(),
     )?;
     if let Some(diagnostic) = rule.effective_diagnostic() {
-        if rule.implementation != "source-pattern" {
-            bail!("Builtin diagnostic presentation is supported only by source-pattern");
-        }
-        diagnostic.validate()?;
+        diagnostic.validate_for(&rule.implementation)?;
     }
     if rule.standard_refs.is_empty() || rule.lifecycle_inputs.is_empty() {
         bail!(

@@ -69,9 +69,9 @@ inputs:
     enforcement: deterministic-static
     outcome: violation
     source_ids: [ruff-rules]
-    evidence: [changed-python-line, regex-pattern]
-    applicability: Selected changed Python lines when this optional rule is enabled.
-    critical_adoption: Same-line formatted execute calls are signals; taint and query semantics require analysis.
+    evidence: [changed-python-line, syntax-node]
+    applicability: Changed callee or first argument of execute or executemany with a formatted query, including multiline calls.
+    critical_adoption: Formatting alone does not establish taint or SQL semantics.
   - id: py-hardcoded-credentials-review
     status: enforced
     rule_id: py-hardcoded-credentials
@@ -108,6 +108,18 @@ inputs:
     evidence: [changed-python-line, syntax-node]
     applicability: Selected Python except headers with a changed token.
     critical_adoption: A bare handler can be intentional. Review its recovery or propagation behavior.
+  - id: py-no-global-in-function-review
+    status: enforced
+    rule_id: py-no-global-in-function
+    lifecycle_stage: implementation
+    languages: [python]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: violation
+    source_ids: [ruff-rules]
+    evidence: [changed-python-line, syntax-node, file-local-context]
+    applicability: Changed global statements whose nearest Python scope is a function, including methods, nested functions and async functions.
+    critical_adoption: A declaration is sufficient. Module and class bodies are excluded. Indirect writes to shared state need separate review.
   - id: py-mutable-default-argument-review
     status: enforced
     rule_id: py-mutable-default-argument

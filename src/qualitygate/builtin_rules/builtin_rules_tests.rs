@@ -77,6 +77,81 @@ fn line_endings_only_default_to_lf_for_new_files_and_require_recorded_inputs() {
 }
 
 #[test]
+fn python_globals_belong_to_the_nearest_scope_and_count_once_per_statement() {
+    let source = r#"global module_name
+if ready:
+    global another_module_name
+class Top:
+    global class_name
+    @classmethod
+    async def configure(cls):
+        if ready:
+            global first, second
+def outer():
+    """global docstring"""
+    name = "global literal"
+    # global comment
+    get_name = lambda: name
+    class Local:
+        global local_class_name
+        def update(self): global method_name
+    def inner():
+        nonlocal name
+        global nested
+    global one; global two
+    global continued, \
+        last
+    last = name
+"#;
+    let settings = setting(serde_json::json!({"languages": ["python"]}));
+    let cache = crate::adapters::syntax::Cache::default();
+    let facts = crate::rule_engine::evaluation_facts::RuleFacts {
+        syntax: Some(&cache),
+        ..Default::default()
+    };
+    let run = |rows: &[usize]| {
+        evaluate_with_context(
+            "py-no-global-in-function",
+            "language-syntax",
+            &settings,
+            &snapshot("state.py", "", source, rows),
+            &facts,
+        )
+    };
+    let spans = [(9, 9), (17, 17), (20, 20), (21, 21), (21, 21), (22, 23)];
+    let all = run(&(1..=source.lines().count()).collect::<Vec<_>>());
+    assert_eq!(all.verdict, Some(Verdict::Fail), "{:?}", all.execution);
+    assert_eq!(all.matched_entities, spans.len());
+    assert_eq!(all.diagnostics.len(), spans.len());
+    for (diagnostic, (start, end)) in all.diagnostics.iter().zip(spans) {
+        let range = diagnostic.range.as_ref().unwrap();
+        assert_eq!((range.start_line, range.end_line), (start, end));
+        assert_eq!(diagnostic.evidence["node_kind"], "global_statement");
+    }
+    assert_ne!(
+        all.diagnostics[3].fingerprint,
+        all.diagnostics[4].fingerprint
+    );
+    for line in 1..=source.lines().count() {
+        let expected = spans
+            .iter()
+            .filter(|&&(start, end)| (start..=end).contains(&line))
+            .count();
+        let result = run(&[line]);
+        assert_eq!(result.matched_entities, expected, "line {line}");
+        assert_eq!(result.diagnostics.len(), expected);
+        assert_eq!(
+            result.verdict,
+            Some(if expected == 0 {
+                Verdict::Pass
+            } else {
+                Verdict::Fail
+            })
+        );
+    }
+}
+
+#[test]
 fn review_cache_shares_parse_only_and_rechecks_changed_tokens() {
     let cache = crate::adapters::syntax::Cache::default();
     let facts = crate::rule_engine::evaluation_facts::RuleFacts {
@@ -315,6 +390,43 @@ fn presentation_comes_from_the_definition_and_cannot_mask_execution_gaps() {
         );
         assert_eq!(result.execution.status, ExecutionStatus::Blocked);
         assert_eq!(result.verdict, None);
+    }
+}
+
+#[test]
+fn syntax_guidance_preserves_evidence_for_statements_and_buffered_calls() {
+    let settings = setting(serde_json::json!({"languages": ["python"]}));
+    let facts = crate::rule_engine::evaluation_facts::RuleFacts::default();
+    let wording = crate::domain::rule_guidance::Diagnostic {
+        message: "Review the selected syntax".into(),
+        fix: "Pass the dependency as an argument".into(),
+    };
+    let input = snapshot("state.py", "", "def f(): global name; eval(text)\n", &[1]);
+    for id in ["py-no-global-in-function", "py-eval-exec"] {
+        let run =
+            |text| evaluate_with_guidance(id, "language-syntax", &settings, &input, &facts, text);
+        let generic = run(None);
+        let mut guided = run(Some(&wording));
+        assert_eq!(guided.verdict, Some(Verdict::Fail));
+        assert_eq!(guided.diagnostics.len(), 1);
+        let diagnostic = &mut guided.diagnostics[0];
+        assert_eq!(diagnostic.message, wording.message);
+        assert_eq!(diagnostic.fix, wording.fix);
+        diagnostic
+            .message
+            .clone_from(&generic.diagnostics[0].message);
+        diagnostic.fix.clone_from(&generic.diagnostics[0].fix);
+        assert_eq!(
+            serde_json::to_value(guided).unwrap(),
+            serde_json::to_value(generic).unwrap()
+        );
+        let invalid = crate::domain::rule_guidance::Diagnostic {
+            fix: " ".into(),
+            ..wording.clone()
+        };
+        let blocked = run(Some(&invalid));
+        assert_eq!(blocked.execution.status, ExecutionStatus::Blocked);
+        assert!(blocked.verdict.is_none());
     }
 }
 

@@ -392,6 +392,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "no-emoji",
         "commit-message-format",
         "python-test-naming",
+        "py-no-global-in-function",
         "shell-hardcoded-secret",
         "shell-debug-mode",
         "shell-env-dump",
@@ -579,6 +580,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "lang-python/py-hardcoded-credentials",
         "lang-python/py-tempfile-mktemp",
         "lang-python/py-bare-except",
+        "lang-python/py-no-global-in-function",
         "lang-python/py-mutable-default-argument",
         "lang-python/py-assert-in-production",
         "lang-python/py-sensitive-info-in-log",
@@ -860,6 +862,29 @@ fn executable_catalog_reads_skill_reference_rules_without_compiled_manifests() {
     assert!(catalog.entries.values().all(|entry| {
         entry.builtin.is_some() && entry.origin.starts_with("skill:references/rules/")
     }));
+    let release = read(root, ".github/workflows/release.yml");
+    let rules = release
+        .split_once("required_rules=(")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .expect("release rule inventory")
+        .0;
+    let mut required = BTreeSet::new();
+    for path in rules.split_whitespace() {
+        assert!(
+            required.insert(path.to_owned()),
+            "duplicate release rule: {path}"
+        );
+    }
+    let packaged = catalog
+        .entries
+        .iter()
+        .map(|(id, entry)| {
+            let path = format!("{}/{id}", entry.package);
+            assert_eq!(entry.origin, format!("skill:references/rules/{path}.yaml"));
+            path
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(required, packaged, "release rules differ from the catalog");
     let catalog = read(root, "src/qualitygate/rule_catalog/catalog.rs");
     let environment = read(root, "src/qualitygate/env.rs");
     assert!(!catalog.contains("include_str!(\"../../../qualitygate/rules/"));

@@ -1,0 +1,20 @@
+{
+  "issue117-retained-global-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/diagnostic_count": 0
+  },
+  "issue117-continuation-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/diagnostic_count": 1,
+    "/diagnostics/0/range/start_line": 2,
+    "/diagnostics/0/range/end_line": 3
+  },
+  "issue117-incomplete-stress": {
+    "/execution/status": "blocked",
+    "/execution/reason": {"$contains": "could not be parsed completely"},
+    "/verdict": null,
+    "/diagnostic_count": 0
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "issue117-other-scopes-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/diagnostic_count": 0
+  },
+  "issue117-method-and-closure-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/diagnostic_count": 2,
+    "/matched_entities": 2,
+    "/diagnostics/0/range/start_line": 5,
+    "/diagnostics/1/range/start_line": 7
+  }
+}

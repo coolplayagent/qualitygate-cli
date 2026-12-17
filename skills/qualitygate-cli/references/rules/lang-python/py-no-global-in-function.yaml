@@ -1,0 +1,18 @@
+id: py-no-global-in-function
+version: 1
+description: Reject changed global statements in Python functions and methods
+spec: "Do not declare global names inside a Python function. Pass state explicitly or return the updated value to the caller."
+implementation: language-syntax
+language: [python]
+requires_capabilities: [files]
+diagnostic:
+  message: This Python function declares module-level names with global.
+  fix: Remove the global declaration. For writes, pass a state object into the function or return the updated value to the caller.
+defaults:
+  required: true
+  severity: error
+  parameters:
+    languages: [python]
+standard_refs:
+  - {source_id: ruff-rules, controls: [python-lint-patterns]}
+lifecycle_inputs: [py-no-global-in-function-review]

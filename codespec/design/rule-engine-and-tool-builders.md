@@ -392,6 +392,21 @@ Python 同时启用 `py-eval-exec`，TypeScript 同时启用构造和定时器�
 主机同时承载其他进程。涉及 Miri 并行运行的计时中，Miri 分片固定在 CPU 8–15。
 以上合成负载用于比较指定实现，不能推算实际项目的端到端加速比。
 
+### Python 函数内的全局声明（Issue #117）
+
+[`py-no-global-in-function`](../../skills/qualitygate-cli/references/rules/lang-python/py-no-global-in-function.yaml)
+按声明检查。调用方可以持有注册表并将它传入配置函数，也可以接收函数返回的新值。
+策略显式启用后，默认按 error 阻断函数体内新增或修改的 `global` 声明。
+
+1. 复用 `language-syntax` 的有界解析与变更行索引。只保留 `global_statement` 候选，
+   只对命中变更行的声明查找作用域。检查整个文件的语法，无法完整解析时保留未完成状态。
+2. 通过 `python_calls::scope` 找到最近的词法作用域。普通函数、嵌套函数、异步函数和
+   方法都由 `function_definition` 持有。函数内嵌类的类体拥有独立作用域。
+3. 按整条语句计数并绑定字节范围。`global a, b` 产生一条诊断，单行两条声明可分别复验。
+   只改另起一行的赋值不会重新报告未改的声明。检查不推断共享对象是否被写入，也不推断竞态。
+4. 诊断和修复建议随规则 YAML 一起维护。目录加载与执行共用文案校验，保留通用指纹和输出预算。
+   [CLI 回归](../../tests/issue16_rules.rs)核对暂存区、工作区、路径筛选和严重级覆盖。
+
 ### 已复现的契约差异
 
 以下为修复前基线的历史记录，当前共享校验见[事实契约设计](tool-facts-and-assertions.md)。

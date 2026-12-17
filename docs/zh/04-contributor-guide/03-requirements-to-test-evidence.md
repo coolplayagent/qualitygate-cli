@@ -330,6 +330,10 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 | Requirement | Evidence |
 | --- | --- |
 | 语法、绑定、插值、纯注释变更与有界未完成 | `builtin_rules::language_syntax::tests` |
+| [Issue #117](https://github.com/coolplayagent/qualitygate-cli/issues/117) · `py-no-global-in-function` 作用域、续行和同一行多条声明 | `python_globals_belong_to_the_nearest_scope_and_count_once_per_statement` 对照嵌套函数、异步函数、方法、模块和类体、`nonlocal`、注释、字符串及未改行。`global_declarations_require_complete_source_and_a_live_deadline` 验证超时、缺失源码和无效 UTF-8。 |
+| Issue #117 · 发现、策略、修复与未完成 | [Python CLI 测试](../../../tests/issue16_rules.rs)中的 `python_rules_are_discoverable_opt_in_and_reject_scope_drift`、`python_patterns_find_changed_lines_then_repair` 和 `python_global_declarations_follow_the_selected_snapshot_and_policy`。另由 `tests/selfcheck.rs` 核对 minimal、typical、stress 中 7 个 `issue117-*` 案例的独立预期。 |
+| CLEAN-03 · 语法诊断文案 | `syntax_guidance_preserves_evidence_for_statements_and_buffered_calls` 验证文案。`literal_guidance_is_closed_and_bounded_by_utf8_bytes` 和 `syntax_guidance_is_charged_at_its_serialized_size` 分别验证 UTF-8 字节上限和 JSON 输出限额。 |
+| 规则清单与打包 | `python_review_guide_and_lifecycle_match_the_rule_catalog` 核对证据类型、严重级和结果。`executable_catalog_reads_skill_reference_rules_without_compiled_manifests` 核对发布清单与随包规则路径。 |
 | 6 条 v2 规则的真实触发点、文档反例、修复及语法失败 | `builtin_rules::language_syntax::tests::upgraded_review_rules_select_parsed_defaults_imports_and_statements`，`tests/internal_language_rules.rs::{syntax_reviews_bind_the_trigger_to_code_inside_the_changed_file, migrated_syntax_rules_reject_legacy_regex_overrides}` |
 | 7 条 v2 调用规则的作用域遮蔽、变更 token、修复与解析失败 | `builtin_rules::language_syntax::tests::calls` 和 `tests/internal_language_rules.rs::call_reviews_require_static_owners_and_report_the_changed_invocation` |
 | 另 3 条 v2 调用规则的 18 个应报、18 个反例及暂存区和工作区隔离 | [逐项标注的源码和位置](../../../tests/call_targets.rs)、`tempfile_calls_follow_imports_and_rebindings_but_only_changed_callees_count`、`dynamic_calls_bind_global_aliases_and_limit_edits_to_the_trigger` |

@@ -157,6 +157,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/golden/issue80-minimal.json"),
     ),
     EmbeddedSuite::new(
+        "minimal",
+        "fixtures/minimal/issue117-cases.json",
+        include_str!("../../../fixtures/minimal/issue117-cases.json"),
+        "fixtures/golden/issue117-minimal.json",
+        include_str!("../../../fixtures/golden/issue117-minimal.json"),
+    ),
+    EmbeddedSuite::new(
         "typical",
         "fixtures/typical/cases.json",
         include_str!("../../../fixtures/typical/cases.json"),
@@ -255,6 +262,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/golden/issue80-typical.json"),
     ),
     EmbeddedSuite::new(
+        "typical",
+        "fixtures/typical/issue117-cases.json",
+        include_str!("../../../fixtures/typical/issue117-cases.json"),
+        "fixtures/golden/issue117-typical.json",
+        include_str!("../../../fixtures/golden/issue117-typical.json"),
+    ),
+    EmbeddedSuite::new(
         "stress",
         "fixtures/stress/cases.json",
         include_str!("../../../fixtures/stress/cases.json"),
@@ -351,6 +365,13 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/stress/issue80-cases.json"),
         "fixtures/golden/issue80-stress.json",
         include_str!("../../../fixtures/golden/issue80-stress.json"),
+    ),
+    EmbeddedSuite::new(
+        "stress",
+        "fixtures/stress/issue117-cases.json",
+        include_str!("../../../fixtures/stress/issue117-cases.json"),
+        "fixtures/golden/issue117-stress.json",
+        include_str!("../../../fixtures/golden/issue117-stress.json"),
     ),
 ];
 

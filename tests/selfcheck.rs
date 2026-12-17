@@ -12,7 +12,28 @@ fn full_corpus_runs_real_evaluators_and_keeps_negative_cases_green_only_on_golde
     assert_eq!(result["decision"], "pass");
     assert!(result["errors"].as_array().unwrap().is_empty());
     let cases = result["fixtures"].as_array().unwrap();
-    assert_eq!(cases.len(), 1143, "Shipped fixture inventory changed");
+    assert_eq!(cases.len(), 1150, "Shipped fixture inventory changed");
+    let globals: Vec<_> = cases
+        .iter()
+        .filter(|case| case["rule"] == "py-no-global-in-function")
+        .collect();
+    assert_eq!(globals.len(), 7);
+    for suite in ["minimal", "typical", "stress"] {
+        for verdict in ["pass", "fail"] {
+            assert!(globals.iter().any(|case| case["suite"] == suite
+                && case["observed"]["verdict"] == verdict
+                && case["observed"]["rule_version"] == 1
+                && case["decision"] == "pass"));
+        }
+    }
+    assert!(
+        globals
+            .iter()
+            .any(|case| case["fixture"] == "issue117-incomplete-stress"
+                && case["observed"]["execution"]["status"] == "blocked"
+                && case["observed"]["verdict"].is_null()
+                && case["decision"] == "pass")
+    );
     for rule in [
         "no-test-sleep",
         "no-print",

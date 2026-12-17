@@ -1,0 +1,41 @@
+[
+  {
+    "id": "issue117-retained-global-stress",
+    "rule": "py-no-global-in-function",
+    "description": "An edit to a later assignment leaves the declaration unchanged.",
+    "input": {
+      "kind": "rule",
+      "base_files": {
+        "state.py": "def update():\n    global first, \\\n        second\n    first = 0\n"
+      },
+      "files": {
+        "state.py": "def update():\n    global first, \\\n        second\n    first = 1\n"
+      }
+    }
+  },
+  {
+    "id": "issue117-continuation-stress",
+    "rule": "py-no-global-in-function",
+    "description": "Changing only a continued name reports the full statement once.",
+    "input": {
+      "kind": "rule",
+      "base_files": {
+        "state.py": "def update():\n    global first, \\\n        second\n    first = 0\n"
+      },
+      "files": {
+        "state.py": "def update():\n    global first, \\\n        third\n    first = 0\n"
+      }
+    }
+  },
+  {
+    "id": "issue117-incomplete-stress",
+    "rule": "py-no-global-in-function",
+    "description": "Malformed source prevents a verdict even with a visible declaration.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "state.py": "def update():\n    global first\n    first = (\n"
+      }
+    }
+  }
+]

@@ -12,7 +12,7 @@ use crate::report_evidence::report::diagnostic;
 use crate::source_analysis::typescript_calls;
 use crate::{
     config::RuleSetting,
-    domain::{Diagnostic, Range},
+    domain::{Diagnostic, Range, rule_guidance},
     snapshot::{Change, Snapshot},
 };
 use anyhow::{Context, Result, ensure};
@@ -32,6 +32,7 @@ fn syntax_rule(id: &str) -> Result<(&'static str, &'static [&'static str])> {
         "java-implicit-locale" => ("java", &["method_invocation"]),
         "java-finally-exit" | "java-thread-stop" => ("java", JavaTypes::KINDS),
         "py-bare-except" => ("python", &["except_clause"]),
+        "py-no-global-in-function" => ("python", &["global_statement"]),
         "py-none-comparison" => ("python", &["comparison_operator"]),
         "py-walrus-operator" => ("python", &["named_expression"]),
         "py-lambda-assignment" => ("python", &["assignment"]),
@@ -65,6 +66,7 @@ pub(crate) fn evaluate(
     setting: &RuleSetting,
     snapshot: &Snapshot,
     cache: Option<&syntax::Cache>,
+    guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Result<()> {
     let (expected, kinds) = syntax_rule(&result.id)?;
     ensure!(
@@ -157,6 +159,7 @@ pub(crate) fn evaluate(
                 node.kind(),
                 review::lines(node),
                 node.byte_range(),
+                guidance,
             ))?;
         }
     }
@@ -165,7 +168,7 @@ pub(crate) fn evaluate(
             &sources,
             result.deadline(),
             |source| source.bytes.len(),
-            |source| inspect_calls(result, source, expected, target, cache),
+            |source| inspect_calls(result, source, expected, target, cache, guidance),
         )?;
         for batch in batches {
             result.matched_entities += batch.len();
@@ -190,6 +193,7 @@ fn inspect_calls(
     language: &'static str,
     target: CallTarget,
     cache: Option<&syntax::Cache>,
+    guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Result<Vec<Diagnostic>> {
     let CallInput {
         path,
@@ -213,7 +217,7 @@ fn inspect_calls(
         );
         result.push_buffered(
             &mut findings,
-            span_diagnostic(&result.id, path, language, kind, lines, bytes),
+            span_diagnostic(&result.id, path, language, kind, lines, bytes, guidance),
         )
     };
     if language == "python" && change.kind == "added" {
@@ -312,6 +316,7 @@ fn span_diagnostic(
     kind: &str,
     lines: Range,
     bytes: Bytes<usize>,
+    guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Diagnostic {
     let evidence = serde_json::json!({
         "language": expected,
@@ -319,13 +324,20 @@ fn span_diagnostic(
         "analysis": "syntax",
         "resolution": "file-local lexical bindings only"
     });
+    let (message, fix) = match guidance {
+        Some(text) => (text.message.clone(), text.fix.as_str()),
+        None => (
+            format!("Changed syntax matches review rule {id}"),
+            "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
+        ),
+    };
     diagnostic(
         id,
         Some(path),
         Some(lines),
-        format!("Changed syntax matches review rule {id}"),
+        message,
         evidence,
-        "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
+        fix,
         &format!("{path}:{}:{}:{kind}", bytes.start, bytes.end),
     )
 }
@@ -403,6 +415,10 @@ fn signal<'a>(
         "py-bare-except" => {
             return Ok(python_calls::bare_header(view, node)?
                 .map(|colon| node.start_byte()..colon.end_byte()));
+        }
+        "py-no-global-in-function" => {
+            view.changed(node.byte_range())
+                && python_calls::scope(view, node)?.kind() == "function_definition"
         }
         "py-none-comparison" => {
             let operands = view.children(node)?;

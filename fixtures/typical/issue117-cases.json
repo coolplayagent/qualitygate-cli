@@ -1,0 +1,24 @@
+[
+  {
+    "id": "issue117-other-scopes-typical",
+    "rule": "py-no-global-in-function",
+    "description": "Exclude module and local class suites, closure bindings and documentation.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "scope.py": "global module_name\ndef outer():\n    text = 'global example'\n    # global comment\n    class Local:\n        global class_name\n    def inner():\n        nonlocal text\n        return text\n"
+      }
+    }
+  },
+  {
+    "id": "issue117-method-and-closure-typical",
+    "rule": "py-no-global-in-function",
+    "description": "An async method and its nested function each own a declaration, even without writes.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "scope.py": "class Registry:\n    @classmethod\n    async def reset(cls):\n        if ready:\n            global first, second\n        def inner():\n            global third\n"
+      }
+    }
+  }
+]

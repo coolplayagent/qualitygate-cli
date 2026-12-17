@@ -110,11 +110,7 @@ pub fn evaluate_bound(
     ));
     let evaluation = (|| -> Result<()> {
         if let Some(guidance) = guidance {
-            anyhow::ensure!(
-                implementation == "source-pattern",
-                "Builtin diagnostic presentation is supported only by source-pattern"
-            );
-            guidance.validate()?;
+            guidance.validate_for(implementation)?;
         }
         if let Some(facts) = provenance {
             facts.ensure_binding(snapshot, id)?;
@@ -201,6 +197,7 @@ pub fn evaluate_bound(
                 setting,
                 snapshot,
                 facts.syntax,
+                guidance,
             ),
             "native-syntax" => crate::builtin_rules::native_syntax::evaluate(
                 &mut result,

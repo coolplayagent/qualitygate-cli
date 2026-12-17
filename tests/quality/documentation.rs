@@ -381,6 +381,73 @@ fn bilingual_book_has_matching_paths_switches_and_complete_indexes() {
 }
 
 #[test]
+fn python_review_guide_and_lifecycle_match_the_rule_catalog() {
+    use qualitygate::domain::Severity;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guide =
+        std::fs::read_to_string(root.join("skills/qualitygate-cli/references/builtin-rules.md"))
+            .unwrap();
+    let (_, structured) = guide.split_once("## Structured language reviews").unwrap();
+    let python = structured
+        .lines()
+        .find(|line| line.starts_with("| Python |"))
+        .unwrap();
+    let matrix: serde_json::Value = serde_norway::from_str(
+        &std::fs::read_to_string(root.join(
+            "knowledge/best-practices/engineering-standards/lifecycle-rule-matrix-python.yaml",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let inputs = matrix["inputs"].as_array().unwrap();
+    let config = qualitygate::config::Config {
+        rulesets: vec!["lang-python".into()],
+        ..Default::default()
+    };
+    let catalog = qualitygate::config::catalog::Catalog::load(&config, std::iter::empty()).unwrap();
+    let reviews = catalog
+        .entries
+        .iter()
+        .filter(|(id, _)| id.starts_with("py-"))
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.len(), reviews.len(), "Python lifecycle inventory");
+    assert_eq!(
+        guide
+            .lines()
+            .filter(|line| line.starts_with("| `py-"))
+            .count(),
+        reviews.len(),
+        "Python review table"
+    );
+    let mut syntax_count = 0;
+    for (id, entry) in reviews {
+        let rule = entry.builtin.as_ref().unwrap();
+        let (severity, outcome) = match rule.defaults.severity {
+            Severity::Error => ("error", "violation"),
+            Severity::Warning => ("warning", "warning"),
+            Severity::Info => panic!("{id} has no Python review outcome for info"),
+        };
+        let row = format!("| `{id}` | {severity} |");
+        assert_eq!(guide.matches(&row).count(), 1, "{row}");
+        let syntax = rule.implementation == "language-syntax";
+        syntax_count += usize::from(syntax);
+        assert_eq!(python.contains(&format!("`{id}`")), syntax, "{id}");
+        let input = inputs.iter().find(|input| input["rule_id"] == *id).unwrap();
+        assert_eq!(input["outcome"], outcome, "{id}");
+        let evidence = input["evidence"].as_array().unwrap();
+        for (kind, expected) in [("syntax-node", syntax), ("regex-pattern", !syntax)] {
+            assert_eq!(
+                evidence.iter().any(|item| item == kind),
+                expected,
+                "{id} {kind}"
+            );
+        }
+    }
+    assert_eq!(python.matches("`py-").count(), syntax_count);
+}
+
+#[test]
 fn architecture_uses_four_plus_one_views_and_explains_every_rule_implementation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for language in ["en", "zh"] {
