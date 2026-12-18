@@ -5,7 +5,7 @@ use crate::{
     domain::{Artifact, CheckResult},
     snapshot::Snapshot,
     tool_evidence::{
-        contracts::{CoverageEvidence, ToolFacts, ToolFormat},
+        contracts::{CoverageEvidence, MAX_SOURCE_BYTES, ToolFacts, ToolFormat},
         normalization::{ExecutionReceipt, NormalizeContext},
     },
 };
@@ -113,7 +113,7 @@ pub(crate) async fn collect(
                 .checked_add(file.bytes.len())
                 .context("Source inventory overflow")?;
             ensure!(
-                total <= 32 * 1024 * 1024,
+                total <= MAX_SOURCE_BYTES,
                 "Fact source inventory exceeds 32 MiB"
             );
             sources.insert(path.clone(), file.bytes.clone());

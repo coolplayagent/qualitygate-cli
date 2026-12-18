@@ -1,10 +1,13 @@
 //! Acquire bounded rule subjects, sharing one allowance across every named source.
-use super::{
-    CustomRule, Range, Result, Snapshot, Subject, file_inventory, require_syntax_capabilities,
-};
+use super::{Result, Snapshot, Subject, file_inventory};
 use crate::{
     adapters::{entity_changes, syntax},
-    domain::operator::{MAX_ENTITIES, MAX_FACT_BYTES},
+    domain::{
+        Range,
+        language::require_syntax_capabilities,
+        operator::{MAX_ENTITIES, MAX_FACT_BYTES},
+    },
+    rule_catalog::custom_validation::{Scope, Selector},
     rule_engine::{evaluation_facts::BorrowedRuleFacts, markers},
 };
 use anyhow::{bail, ensure};
@@ -18,8 +21,12 @@ pub(super) struct Budget {
 
 impl Budget {
     pub(super) fn new() -> Self {
+        Self::until(crate::adapters::parallel::deadline())
+    }
+
+    pub(super) fn until(deadline: Instant) -> Self {
         Self {
-            deadline: crate::adapters::parallel::deadline(),
+            deadline,
             entities: 0,
             bytes: 0,
         }
@@ -65,19 +72,81 @@ impl Budget {
     }
 }
 
-pub(super) fn collect(
-    rule: &CustomRule,
+/// File inventory and retained dependency checks apply the same path and language filters.
+pub(super) struct FileFilter<'a> {
+    paths: std::borrow::Cow<'a, globset::GlobSet>,
+    languages: &'a [String],
+}
+
+impl<'a> FileFilter<'a> {
+    pub(super) fn new(selector: Selector<'a>) -> Result<Self> {
+        Ok(Self {
+            paths: selector.paths()?,
+            languages: selector.language,
+        })
+    }
+
+    pub(super) fn matches(&self, path: &str) -> bool {
+        (self.paths.is_empty() || self.paths.is_match(path))
+            && (self.languages.is_empty()
+                || syntax::language(path)
+                    .is_some_and(|language| self.languages.iter().any(|value| value == language)))
+    }
+}
+
+fn requirements(
+    selector: Selector<'_>,
     snapshot: &Snapshot,
     facts: &BorrowedRuleFacts<'_>,
-    independent: bool,
-    budget: Option<&mut Budget>,
+) -> Result<()> {
+    selector.validate()?;
+    if selector.requires("external_provenance") && facts.provenance.is_none() {
+        bail!("Required project capability unavailable: external_provenance");
+    }
+    if selector.applies_to.provenance_scope.as_deref() == Some("ai_only")
+        && facts.provenance.is_none()
+    {
+        bail!("AI-only scope requires verified external execution provenance");
+    }
+    if selector
+        .marker
+        .is_some_and(|marker| marker.kind == "git_trailer")
+        && facts.git_trailers.is_none()
+    {
+        bail!("Commit-to-entity provenance is required for git_trailer binding");
+    }
+    if selector.requires("dependency_resolution") {
+        require_projects(facts, snapshot)?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_projects(facts: &BorrowedRuleFacts<'_>, snapshot: &Snapshot) -> Result<()> {
+    ensure!(
+        !facts.projects.is_empty(),
+        "Required project capability unavailable: dependency_resolution; declare depends_on for a project facts command"
+    );
+    if facts.projects.iter().any(|project| {
+        project.schema_version != 1
+            || !matches!(project.ecosystem.as_str(), "maven" | "python")
+            || project.snapshot_digest != snapshot.identity.content_digest
+    }) {
+        bail!("Required project facts are unsupported or belong to another snapshot");
+    }
+    Ok(())
+}
+
+pub(super) fn collect(
+    selector: Selector<'_>,
+    snapshot: &Snapshot,
+    facts: &BorrowedRuleFacts<'_>,
+    budget: &mut Budget,
 ) -> Result<Vec<Subject>> {
-    let mut local_budget = Budget::new();
-    let budget = budget.unwrap_or(&mut local_budget);
     budget.check()?;
+    requirements(selector, snapshot, facts)?;
     let provenance = facts.provenance;
-    let change = rule.when.change.as_deref().unwrap_or("added");
-    if rule.when.entity == "commit" {
+    let change = selector.change();
+    if selector.when.entity == "commit" {
         let mut subjects = Vec::new();
         for (oid, message) in &snapshot.commits {
             let name = message.lines().next().unwrap_or_default();
@@ -95,15 +164,15 @@ pub(super) fn collect(
         budget.check()?;
         return Ok(subjects);
     }
-    if rule.when.entity == "file" {
-        return file_inventory::selected_subjects(rule, snapshot, independent, Some(budget));
+    if selector.when.entity == "file" {
+        return file_inventory::selected_subjects(selector, snapshot, budget);
     }
-    let files = entity_changes::collect_before(
+    let files = entity_changes::collect_filtered(
         snapshot,
-        &rule.applies_to.paths,
-        &rule.language,
-        independent,
-        if rule.when.entity == "test_method" {
+        selector.paths()?.as_ref(),
+        selector.language,
+        selector.scope == Scope::Named,
+        if selector.when.entity == "test_method" {
             entity_changes::Discovery::Tests
         } else {
             entity_changes::Discovery::Local
@@ -112,56 +181,34 @@ pub(super) fn collect(
         facts.syntax,
     )?;
     let mut subjects = Vec::new();
-    let mut previous_views = BTreeMap::new();
     for file in files {
         budget.check()?;
-        require_syntax_capabilities(&file.view.language, &rule.requires_capabilities)?;
-        match rule.when.entity.as_str() {
+        require_syntax_capabilities(&file.view.language, selector.requires_capabilities)?;
+        match selector.when.entity.as_str() {
             "test_method" => {
                 let bytes = &snapshot.files[&file.path].bytes;
                 for test in &file.tests {
                     budget.check()?;
-                    let in_scope = rule.applies_to.provenance_scope.as_deref() != Some("ai_only")
+                    let in_scope = selector.applies_to.provenance_scope.as_deref()
+                        != Some("ai_only")
                         || provenance
                             .is_some_and(|facts| facts.participated(&file.path, &test.entity));
                     let triggered = (change == "any" || test.kind == change) && in_scope;
-                    let previous_declaration = if let (Some(binding), Some(previous), Some(path)) =
-                        (&rule.binding, &test.previous, &test.previous_path)
-                    {
-                        if !previous_views.contains_key(path) {
-                            let bytes = &snapshot.base_files[path].bytes;
-                            let view =
-                                syntax::parse_cached(facts.syntax, path, bytes, budget.deadline())?;
-                            previous_views
-                                .insert(path.clone(), view.expect("previous supported syntax"));
-                        }
-                        markers::bound_declaration(
-                            &binding.marker,
-                            previous,
-                            &previous_views[path],
-                            path,
-                            true,
-                            facts.git_trailers,
-                        )?
-                    } else {
-                        None
-                    };
-                    let retained = previous_declaration.is_some();
-                    let declaration = rule
-                        .binding
-                        .as_ref()
-                        .map(|binding| {
+                    let (previous_declaration, declaration) = match selector.marker {
+                        Some(marker) => (
+                            markers::previous_declaration(marker, test, facts.git_trailers)?,
                             markers::bound_declaration(
-                                &binding.marker,
+                                marker,
                                 &test.entity,
                                 &file.view,
                                 &file.path,
                                 false,
                                 facts.git_trailers,
-                            )
-                        })
-                        .transpose()?
-                        .flatten();
+                            )?,
+                        ),
+                        None => (None, None),
+                    };
+                    let retained = previous_declaration.is_some();
                     if !triggered && !retained && declaration.is_none() {
                         continue;
                     }
@@ -194,12 +241,12 @@ pub(super) fn collect(
             "comment" | "import" => {
                 let mut counts = BTreeMap::new();
                 if let Some(previous) = &file.previous {
-                    for (text, _) in text_entities(previous, &rule.when.entity) {
+                    for (text, _) in text_entities(previous, &selector.when.entity) {
                         budget.check()?;
                         *counts.entry(text).or_insert(0usize) += 1;
                     }
                 }
-                for (text, range) in text_entities(&file.view, &rule.when.entity) {
+                for (text, range) in text_entities(&file.view, &selector.when.entity) {
                     budget.check()?;
                     if change != "any"
                         && let Some(count) = counts.get_mut(text)

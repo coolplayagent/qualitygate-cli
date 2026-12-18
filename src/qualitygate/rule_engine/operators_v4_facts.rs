@@ -19,19 +19,21 @@ impl Record {
             .saturating_add(scope.project.len())
             .saturating_add(scope.target.as_ref().map_or(0, String::len))
             .saturating_add(scope.configuration.as_ref().map_or(0, String::len));
-        let (id, unit, measurement, locations, metric) = match record {
+        let (id, unit, measurement, first, related, metric) = match record {
             FactRecord::Metric(record) => (
                 &record.id,
                 &record.unit,
                 &record.measurement,
-                vec![&record.location],
+                &record.location,
+                None,
                 record.metric.len(),
             ),
             FactRecord::ClonePair(record) => (
                 &record.id,
                 &record.unit,
                 &record.measurement,
-                vec![&record.left, &record.right],
+                &record.left,
+                Some(&record.right),
                 0,
             ),
         };
@@ -40,7 +42,7 @@ impl Record {
             .saturating_add(unit.len())
             .saturating_add(measurement.len())
             .saturating_add(metric);
-        for location in locations {
+        for location in std::iter::once(first).chain(related) {
             bytes = bytes.saturating_add(
                 location
                     .file

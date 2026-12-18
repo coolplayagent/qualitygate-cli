@@ -113,3 +113,32 @@ fn shared_structure_and_regex_limits_reject_deep_large_and_expensive_programs() 
     );
     assert!(path.validate().unwrap().requires_path);
 }
+
+#[test]
+fn source_validation_stops_on_the_first_invalid_name_or_seventeenth_source() {
+    let names: Vec<_> = (0..=MAX_SOURCES).map(|i| format!("src_{i}")).collect();
+    let good = &names[..MAX_SOURCES];
+    validate_source_names(good).unwrap();
+    let limit = names
+        .iter()
+        .chain(std::iter::once_with(|| panic!("read past the limit")));
+    assert!(
+        validate_source_names(limit)
+            .unwrap_err()
+            .contains("16 sources")
+    );
+    for (invalid, expected) in [
+        (String::from("entities"), "reserved"),
+        (String::from("src_0"), "Repeated"),
+        ("x".repeat(65), "64"),
+    ] {
+        let stopped = [&names[0], &invalid]
+            .into_iter()
+            .chain(std::iter::once_with(|| panic!("read after invalid source")));
+        assert!(
+            validate_source_names(stopped)
+                .unwrap_err()
+                .contains(expected)
+        );
+    }
+}

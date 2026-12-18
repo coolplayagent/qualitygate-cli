@@ -19,8 +19,21 @@ fn evaluate_since(
     collections: &BTreeMap<String, Collection>,
     started: Instant,
 ) -> Result<Outcome> {
+    let deadline = started + Duration::from_secs(MAX_SECONDS);
     super::assertion_v4::evaluate_with_budget(expression, collections, &|| {
-        started.elapsed() >= Duration::from_secs(MAX_SECONDS)
+        Instant::now() >= deadline
+    })
+}
+
+pub(crate) fn evaluate_checked(
+    expression: &Expr,
+    checked: &crate::rule_catalog::operator_v4::Validated,
+    collections: &BTreeMap<String, Collection>,
+    preparation: Duration,
+) -> Result<Outcome> {
+    let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS).saturating_sub(preparation);
+    super::assertion_v4::evaluate_checked(expression, checked, collections, &|| {
+        Instant::now() >= deadline
     })
 }
 

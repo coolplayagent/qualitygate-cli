@@ -1,10 +1,8 @@
 //! Versioned rule packages and snapshot-independent policy resolution.
 
-use crate::config::Config;
-use crate::config::CustomRule;
-use crate::config::RuleSetting;
-use crate::config::StandardReference;
-use crate::config::validation;
+pub use super::catalog_entry::{Builtin, Entry};
+pub use crate::check_planning::project_inventory::{PROJECT_RULES_DIR, project_rules_directory};
+use crate::config::{Config, validation};
 use crate::rule_catalog::catalog_assets::packaged_rules;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -17,76 +15,8 @@ use url::Url;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Builtin {
-    pub id: String,
-    pub version: u32,
-    pub description: String,
-    /// Absent only in historical frozen catalogs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spec: Option<String>,
-    pub implementation: String,
-    #[serde(default)]
-    pub language: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub language_scope: Option<crate::domain::rule_parameters::LanguageScope>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diagnostic: Option<crate::domain::rule_guidance::Diagnostic>,
-    pub requires_capabilities: Vec<String>,
-    pub defaults: RuleSetting,
-    #[serde(default)]
-    pub standard_refs: Vec<StandardReference>,
-    #[serde(default)]
-    pub lifecycle_inputs: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Entry {
-    pub origin: String,
-    pub package: String,
-    pub builtin: Option<Builtin>,
-    pub custom: Option<CustomRule>,
-}
-
-impl Entry {
-    pub fn defaults(&self) -> RuleSetting {
-        if let Some(builtin) = &self.builtin {
-            builtin.defaults.clone()
-        } else {
-            let rule = self
-                .custom
-                .as_ref()
-                .expect("catalog entry has a definition");
-            RuleSetting {
-                required: rule.required,
-                severity: rule.severity,
-                source: Some(rule.source.clone()),
-                ..RuleSetting::default()
-            }
-        }
-    }
-
-    pub fn version(&self) -> u32 {
-        self.builtin
-            .as_ref()
-            .map(|rule| rule.version)
-            .or_else(|| self.custom.as_ref().map(|rule| rule.version))
-            .expect("catalog entry has a definition")
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub entries: BTreeMap<String, Entry>,
-}
-
-pub const PROJECT_RULES_DIR: &str = "qualitygate/rules";
-
-/// Project rules stay under the selected policy snapshot and require an
-/// explicit normalized directory in `custom_rules`.
-pub fn project_rules_directory(config: &Config) -> Option<&str> {
-    config.custom_rules.as_deref()
 }
 
 #[derive(Debug, Deserialize)]
@@ -848,6 +778,18 @@ impl Catalog {
         config: &Config,
         files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<Self> {
+        let mut catalog = Self::builtins(config)?;
+        catalog
+            .entries
+            .extend(crate::config::project_inventory::parse(
+                config,
+                files,
+                crate::config::parallel::jobs(),
+            )?);
+        Ok(catalog)
+    }
+
+    pub(crate) fn builtins(config: &Config) -> Result<Self> {
         let standards = bundled_standards()?;
         let mut entries = BTreeMap::new();
         let mut mapped_inputs = BTreeSet::new();
@@ -891,11 +833,6 @@ impl Catalog {
                 );
             }
         }
-        entries.extend(crate::config::project_inventory::parse(
-            config,
-            files,
-            crate::config::parallel::jobs(),
-        )?);
         Ok(Self { entries })
     }
 
@@ -907,6 +844,7 @@ impl Catalog {
                 .entries
                 .get(id)
                 .with_context(|| format!("Unknown or unavailable rule: {id}"))?;
+            entry.check_identity(id)?;
             let defaults = entry.defaults();
             if !setting.specified.contains("required") {
                 setting.required = defaults.required;

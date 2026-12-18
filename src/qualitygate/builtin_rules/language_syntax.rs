@@ -23,40 +23,133 @@ use std::{
 };
 use tree_sitter::Node;
 
-/// Each kind lists the outer node passed to the matcher. Binding and Shell
-/// rules consult neighboring declarations or commands and need the whole file.
-fn syntax_rule(id: &str) -> Result<(&'static str, &'static [&'static str])> {
+/// Resolve the policy ID once. Calls use the shared call index, while node
+/// matchers specify the syntax needed by both binding and signal detection.
+#[derive(Clone, Copy)]
+enum Matcher {
+    Calls(CallTarget),
+    Nodes(&'static [&'static str], Signal),
+}
+
+#[derive(Clone, Copy)]
+enum Signal {
+    Present,
+    EmptyCatch,
+    JavaCall(JavaMethod),
+    FinallyExit,
+    ThreadStop,
+    BareExcept,
+    GlobalInFunction,
+    NoneComparison,
+    LambdaAssignment,
+    SqlFormat,
+    MutableDefault,
+    GoUnsafe,
+    GoExit,
+    ImportName(&'static str),
+    RelativeImport,
+    Shell(language_shell::Pattern),
+    WithStatement,
+    VarDeclaration,
+    ImplicitArguments,
+    LooseEquality,
+}
+
+#[derive(Clone, Copy)]
+enum JavaMethod {
+    GarbageCollection,
+    ThreadYield,
+    ImplicitLocale,
+}
+
+fn syntax_rule(id: &str) -> Result<(&'static str, Matcher)> {
+    use Matcher::{Calls, Nodes};
+    use language_shell::Pattern;
+
     Ok(match id {
-        "java-empty-catch" => ("java", &["catch_clause"]),
-        "java-manual-gc" | "java-thread-yield" => ("java", Java::KINDS),
-        "java-implicit-locale" => ("java", &["method_invocation"]),
-        "java-finally-exit" | "java-thread-stop" => ("java", JavaTypes::KINDS),
-        "py-bare-except" => ("python", &["except_clause"]),
-        "py-no-global-in-function" => ("python", &["global_statement"]),
-        "py-none-comparison" => ("python", &["comparison_operator"]),
-        "py-walrus-operator" => ("python", &["named_expression"]),
-        "py-lambda-assignment" => ("python", &["assignment"]),
-        "py-sql-string-format" => ("python", &["call"]),
-        "py-mutable-default-argument" | "py-eval-exec" | "py-tempfile-mktemp" => {
-            ("python", python_calls::KINDS)
+        "java-empty-catch" => ("java", Nodes(&["catch_clause"], Signal::EmptyCatch)),
+        "java-manual-gc" => (
+            "java",
+            Nodes(Java::KINDS, Signal::JavaCall(JavaMethod::GarbageCollection)),
+        ),
+        "java-thread-yield" => (
+            "java",
+            Nodes(Java::KINDS, Signal::JavaCall(JavaMethod::ThreadYield)),
+        ),
+        "java-implicit-locale" => (
+            "java",
+            Nodes(
+                &["method_invocation"],
+                Signal::JavaCall(JavaMethod::ImplicitLocale),
+            ),
+        ),
+        "java-finally-exit" => ("java", Nodes(JavaTypes::KINDS, Signal::FinallyExit)),
+        "java-thread-stop" => ("java", Nodes(JavaTypes::KINDS, Signal::ThreadStop)),
+        "py-bare-except" => ("python", Nodes(&["except_clause"], Signal::BareExcept)),
+        "py-no-global-in-function" => (
+            "python",
+            Nodes(&["global_statement"], Signal::GlobalInFunction),
+        ),
+        "py-none-comparison" => (
+            "python",
+            Nodes(&["comparison_operator"], Signal::NoneComparison),
+        ),
+        "py-walrus-operator" => ("python", Nodes(&["named_expression"], Signal::Present)),
+        "py-lambda-assignment" => ("python", Nodes(&["assignment"], Signal::LambdaAssignment)),
+        "py-sql-string-format" => ("python", Nodes(&["call"], Signal::SqlFormat)),
+        "py-mutable-default-argument" => {
+            ("python", Nodes(python_calls::KINDS, Signal::MutableDefault))
         }
-        "py-assert-in-production" => ("python", &["assert_statement"]),
-        "go-unsafe-package" | "go-os-exit" => ("go", Go::KINDS),
-        "go-import-alias" | "go-dot-import" | "go-relative-import-path" => ("go", &["import_spec"]),
-        "shell-eval"
-        | "shell-alias"
-        | "shell-chmod-read"
-        | "shell-trap-uncapturable"
-        | "shell-assignment-spaces"
-        | "shell-comparison-spaces" => ("shell", &[]),
-        "ts-no-with" => ("typescript", &["with_statement"]),
-        "ts-no-var" => ("typescript", &["variable_declaration", "for_in_statement"]),
-        "ts-no-arguments" => ("typescript", &[]),
-        "ts-no-alert" | "ts-no-eval" | "ts-no-new-function" | "ts-no-implied-eval" => {
-            ("typescript", &typescript_calls::KINDS)
-        }
-        "ts-eqeqeq" => ("typescript", &["binary_expression"]),
-        "ts-no-debugger" => ("typescript", &["debugger_statement"]),
+        "py-eval-exec" => ("python", Calls(CallTarget::Evaluate)),
+        "py-tempfile-mktemp" => ("python", Calls(CallTarget::Mktemp)),
+        "py-assert-in-production" => ("python", Nodes(&["assert_statement"], Signal::Present)),
+        "go-unsafe-package" => ("go", Nodes(Go::KINDS, Signal::GoUnsafe)),
+        "go-os-exit" => ("go", Nodes(Go::KINDS, Signal::GoExit)),
+        "go-import-alias" => (
+            "go",
+            Nodes(&["import_spec"], Signal::ImportName("package_identifier")),
+        ),
+        "go-dot-import" => ("go", Nodes(&["import_spec"], Signal::ImportName("dot"))),
+        "go-relative-import-path" => ("go", Nodes(&["import_spec"], Signal::RelativeImport)),
+        "shell-eval" => ("shell", Nodes(&[], Signal::Shell(Pattern::Eval))),
+        "shell-alias" => ("shell", Nodes(&[], Signal::Shell(Pattern::Alias))),
+        "shell-chmod-read" => ("shell", Nodes(&[], Signal::Shell(Pattern::ChmodRead))),
+        "shell-trap-uncapturable" => (
+            "shell",
+            Nodes(&[], Signal::Shell(Pattern::UncapturableTrap)),
+        ),
+        "shell-assignment-spaces" => (
+            "shell",
+            Nodes(&[], Signal::Shell(Pattern::AssignmentSpaces)),
+        ),
+        "shell-comparison-spaces" => (
+            "shell",
+            Nodes(&[], Signal::Shell(Pattern::ComparisonSpaces)),
+        ),
+        "ts-no-with" => (
+            "typescript",
+            Nodes(&["with_statement"], Signal::WithStatement),
+        ),
+        "ts-no-var" => (
+            "typescript",
+            Nodes(
+                &["variable_declaration", "for_in_statement"],
+                Signal::VarDeclaration,
+            ),
+        ),
+        "ts-no-arguments" => ("typescript", Nodes(&[], Signal::ImplicitArguments)),
+        "ts-no-alert" => ("typescript", Calls(CallTarget::Dialog)),
+        "ts-no-eval" => ("typescript", Calls(CallTarget::Evaluate)),
+        "ts-no-new-function" => ("typescript", Calls(CallTarget::Function)),
+        "ts-no-implied-eval" => ("typescript", Calls(CallTarget::StringTimer)),
+        "ts-eqeqeq" => (
+            "typescript",
+            Nodes(&["binary_expression"], Signal::LooseEquality),
+        ),
+        "ts-no-debugger" => (
+            "typescript",
+            Nodes(&["debugger_statement"], Signal::Present),
+        ),
         _ => anyhow::bail!("Unsupported language syntax rule: {id}"),
     })
 }
@@ -68,7 +161,7 @@ pub(crate) fn evaluate(
     cache: Option<&syntax::Cache>,
     guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Result<()> {
-    let (expected, kinds) = syntax_rule(&result.id)?;
+    let (expected, matcher) = syntax_rule(&result.id)?;
     ensure!(
         setting.parameters.get("languages") == Some(&serde_json::json!([expected])),
         "{} requires languages: [{expected}]",
@@ -85,14 +178,6 @@ pub(crate) fn evaluate(
         paths_filter.add(Glob::new(&path)?);
     }
     let paths_filter = paths_filter.build()?;
-    let call_target = match result.id.as_str() {
-        "py-eval-exec" | "ts-no-eval" => Some(CallTarget::Evaluate),
-        "ts-no-alert" => Some(CallTarget::Dialog),
-        "py-tempfile-mktemp" => Some(CallTarget::Mktemp),
-        "ts-no-new-function" => Some(CallTarget::Function),
-        "ts-no-implied-eval" => Some(CallTarget::StringTimer),
-        _ => None,
-    };
     let mut sources = Vec::new();
     for (path, change) in &snapshot.changes {
         result.check_deadline()?;
@@ -112,20 +197,23 @@ pub(crate) fn evaluate(
         {
             continue;
         }
-        if call_target.is_some() {
+        let Matcher::Nodes(kinds, check) = matcher else {
             sources.push(CallInput {
                 path,
                 bytes: &file.bytes,
                 change,
             });
             continue;
-        }
+        };
         let deadline = result
             .deadline()
             .min(Instant::now() + Duration::from_secs(2));
         let mut work = 0;
         let parsed = syntax::review_tree(cache, path, expected, &file.bytes, deadline, || {
-            if result.id == "shell-comparison-spaces" {
+            if matches!(
+                check,
+                Signal::Shell(language_shell::Pattern::ComparisonSpaces)
+            ) {
                 let (tree, recovery_work) =
                     review::parse_shell_comparisons(&file.bytes, path, deadline)?;
                 work = recovery_work;
@@ -142,10 +230,10 @@ pub(crate) fn evaluate(
             work,
             kinds,
         )?;
-        let mut bindings = Bindings::new(&result.id, &view)?;
+        let mut bindings = Bindings::new(check, &view)?;
         for &node in &view.nodes {
             view.charge()?;
-            let Some(focus) = signal(&result.id, node, &view, &mut bindings)? else {
+            let Some(focus) = signal(check, node, &view, &mut bindings)? else {
                 continue;
             };
             if !view.changed(focus) {
@@ -163,7 +251,7 @@ pub(crate) fn evaluate(
             ))?;
         }
     }
-    if let Some(target) = call_target {
+    if let Matcher::Calls(target) = matcher {
         let batches = parallel::map_sources(
             &sources,
             result.deadline(),
@@ -352,15 +440,17 @@ struct Bindings<'a> {
 }
 
 impl<'a> Bindings<'a> {
-    fn new(id: &str, view: &View<'a>) -> Result<Self> {
+    fn new(check: Signal, view: &View<'a>) -> Result<Self> {
         let mut bindings = Self::default();
-        match id {
-            "go-os-exit" | "go-unsafe-package" => bindings.go = Some(Go::new(view)?),
-            "java-manual-gc" | "java-thread-yield" => bindings.java = Some(Java::new(view)?),
-            "java-finally-exit" | "java-thread-stop" => {
+        match check {
+            Signal::GoExit | Signal::GoUnsafe => bindings.go = Some(Go::new(view)?),
+            Signal::JavaCall(JavaMethod::GarbageCollection | JavaMethod::ThreadYield) => {
+                bindings.java = Some(Java::new(view)?)
+            }
+            Signal::FinallyExit | Signal::ThreadStop => {
                 bindings.types = Some(JavaTypes::new(view)?)
             }
-            "ts-no-arguments" => bindings.typescript = Some(TypeScript::new(view)?),
+            Signal::ImplicitArguments => bindings.typescript = Some(TypeScript::new(view)?),
             _ => {}
         }
         Ok(bindings)
@@ -379,29 +469,31 @@ impl<'a> Bindings<'a> {
             .context("Python binding evidence is absent")
     }
 
+    fn go(&self) -> Result<&Go> {
+        self.go.as_ref().context("Go binding evidence is absent")
+    }
+
     fn java_types(&self) -> Result<&JavaTypes<'a>> {
         self.types.as_ref().context("Java type evidence is absent")
     }
 }
 
 fn signal<'a>(
-    id: &str,
+    check: Signal,
     node: Node<'a>,
     view: &View<'a>,
     bindings: &mut Bindings<'a>,
 ) -> Result<Option<Bytes<usize>>> {
-    let found = match id {
-        "java-manual-gc" | "java-thread-yield" | "java-implicit-locale" => {
-            return java_call(id, node, view, bindings.java.as_ref());
-        }
-        "java-empty-catch" => {
+    let found = match check {
+        Signal::JavaCall(method) => return java_call(method, node, view, bindings.java.as_ref()),
+        Signal::EmptyCatch => {
             let body = node
                 .child_by_field_name("body")
                 .context("Missing catch block")?;
             view.children(body)?.is_empty()
         }
-        "java-finally-exit" => return finally_exit(node, view, bindings.java_types()?),
-        "java-thread-stop" => {
+        Signal::FinallyExit => return finally_exit(node, view, bindings.java_types()?),
+        Signal::ThreadStop => {
             if node.kind() != "method_invocation"
                 || !node
                     .child_by_field_name("name")
@@ -412,15 +504,15 @@ fn signal<'a>(
             }
             bindings.java_types()?.thread_receiver(view, node)?
         }
-        "py-bare-except" => {
+        Signal::BareExcept => {
             return Ok(python_calls::bare_header(view, node)?
                 .map(|colon| node.start_byte()..colon.end_byte()));
         }
-        "py-no-global-in-function" => {
+        Signal::GlobalInFunction => {
             view.changed(node.byte_range())
                 && python_calls::scope(view, node)?.kind() == "function_definition"
         }
-        "py-none-comparison" => {
+        Signal::NoneComparison => {
             let operands = view.children(node)?;
             let mut cursor = node.walk();
             for (index, operator) in node
@@ -446,8 +538,8 @@ fn signal<'a>(
             }
             false
         }
-        "py-walrus-operator" | "py-assert-in-production" | "ts-no-debugger" => true,
-        "py-mutable-default-argument" => {
+        Signal::Present => true,
+        Signal::MutableDefault => {
             if !matches!(node.kind(), "default_parameter" | "typed_default_parameter") {
                 return Ok(None);
             }
@@ -464,8 +556,8 @@ fn signal<'a>(
             }
             false
         }
-        "py-sql-string-format" => sql_format(node, view)?,
-        "py-lambda-assignment" => {
+        Signal::SqlFormat => sql_format(node, view)?,
+        Signal::LambdaAssignment => {
             if let (Some(left), Some(right)) = (
                 node.child_by_field_name("left"),
                 node.child_by_field_name("right"),
@@ -475,16 +567,10 @@ fn signal<'a>(
                 false
             }
         }
-        "go-import-alias" | "go-dot-import" => {
-            node.child_by_field_name("name").is_some_and(|name| {
-                if id == "go-import-alias" {
-                    name.kind() == "package_identifier"
-                } else {
-                    name.kind() == "dot"
-                }
-            })
-        }
-        "go-relative-import-path" => {
+        Signal::ImportName(kind) => node
+            .child_by_field_name("name")
+            .is_some_and(|name| name.kind() == kind),
+        Signal::RelativeImport => {
             let path = node
                 .child_by_field_name("path")
                 .context("Go import path is absent")?;
@@ -494,18 +580,15 @@ fn signal<'a>(
                 || value.starts_with("./")
                 || value.starts_with("../")
         }
-        "go-unsafe-package" | "go-os-exit" => bindings
-            .go
-            .as_ref()
-            .context("Go binding evidence is absent")?
-            .matches(id, node),
-        "ts-no-with" => {
+        Signal::GoUnsafe => bindings.go()?.uses_unsafe(node),
+        Signal::GoExit => bindings.go()?.calls_exit(node),
+        Signal::WithStatement => {
             let body = node
                 .child_by_field_name("body")
                 .context("With statement body is absent")?;
             return Ok(Some(node.start_byte()..body.start_byte()));
         }
-        "ts-no-var" => {
+        Signal::VarDeclaration => {
             if node.kind() == "for_in_statement"
                 && node
                     .child_by_field_name("kind")
@@ -518,30 +601,24 @@ fn signal<'a>(
             }
             node.kind() == "variable_declaration"
         }
-        "ts-no-arguments" => bindings
+        Signal::ImplicitArguments => bindings
             .typescript
             .as_ref()
             .context("TypeScript binding evidence is absent")?
             .implicit_arguments(node, view)?,
-        "ts-eqeqeq" => {
+        Signal::LooseEquality => {
             let operator = node
                 .child_by_field_name("operator")
                 .context("Missing binary operator")?;
             return Ok(matches!(operator.kind(), "==" | "!=").then(|| operator.byte_range()));
         }
-        "shell-eval"
-        | "shell-alias"
-        | "shell-chmod-read"
-        | "shell-trap-uncapturable"
-        | "shell-assignment-spaces"
-        | "shell-comparison-spaces" => language_shell::matches(id, node, view)?,
-        _ => anyhow::bail!("Unsupported language syntax rule: {id}"),
+        Signal::Shell(pattern) => language_shell::matches(pattern, node, view)?,
     };
     Ok(found.then(|| node.byte_range()))
 }
 
 fn java_call(
-    id: &str,
+    target: JavaMethod,
     node: Node<'_>,
     view: &View<'_>,
     bindings: Option<&Java>,
@@ -556,14 +633,14 @@ fn java_call(
         .child_by_field_name("name")
         .context("Missing Java method name")?;
     let name = view.text(method);
-    let owner = match (id, name) {
-        ("java-implicit-locale", "toLowerCase" | "toUpperCase") => {
+    let owner = match (target, name) {
+        (JavaMethod::ImplicitLocale, "toLowerCase" | "toUpperCase") => {
             // The receiver may be an unrelated multiline expression. Only
             // the method name and its empty argument list identify this signal.
             return Ok(no_arguments(node, view)?.then(|| method.start_byte()..node.end_byte()));
         }
-        ("java-manual-gc", "gc") => "System",
-        ("java-thread-yield", "yield") => "Thread",
+        (JavaMethod::GarbageCollection, "gc") => "System",
+        (JavaMethod::ThreadYield, "yield") => "Thread",
         _ => return Ok(None),
     };
     if !no_arguments(node, view)? {

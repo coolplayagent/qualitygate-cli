@@ -1,6 +1,16 @@
 use super::*;
+use crate::config::{CustomRule, RuleSource};
 use crate::snapshot::{File, Identity, compare_files};
 use serde_json::json;
+
+fn named_source(rule: &CustomRule) -> RuleSource {
+    RuleSource {
+        language: rule.language.clone(),
+        when: rule.when.clone(),
+        applies_to: rule.applies_to.clone(),
+        requires_capabilities: rule.requires_capabilities.clone(),
+    }
+}
 
 fn snapshot() -> Snapshot {
     let files = BTreeMap::from([(
@@ -64,13 +74,13 @@ fn retained_marker_subjects_still_consume_acquisition_capacity() {
     rule.applies_to.provenance_scope = Some("all_added_tests".into());
     rule.then.require_marker = true;
     let mut budget = Budget::new();
-    let retained = collect(&rule, &snapshot, &facts(), false, Some(&mut budget)).unwrap();
+    let retained = collect(Selector::primary(&rule), &snapshot, &facts(), &mut budget).unwrap();
     assert_eq!(retained.len(), 1);
     assert!(!retained[0].triggered);
     assert!(retained[0].declaration.is_none());
     assert_eq!(budget.entities, 1);
     budget.entities = MAX_ENTITIES;
-    assert!(collect(&rule, &snapshot, &facts(), false, Some(&mut budget)).is_err());
+    assert!(collect(Selector::primary(&rule), &snapshot, &facts(), &mut budget).is_err());
 }
 
 fn facts() -> BorrowedRuleFacts<'static> {
@@ -90,15 +100,20 @@ fn every_selector_shares_entity_and_byte_allowances_with_the_next_source() {
         let rule = rule(kind);
         let mut budget = Budget::new();
         budget.entities = MAX_ENTITIES - 1;
-        let subjects = collect(&rule, &snapshot, &facts(), false, Some(&mut budget)).unwrap();
+        let subjects = collect(Selector::primary(&rule), &snapshot, &facts(), &mut budget).unwrap();
         assert_eq!(subjects.len(), 1, "{kind}");
         let subject = &subjects[0];
         let bytes =
             subject.name.len() + subject.text.len() + subject.file.as_ref().map_or(0, String::len);
         assert_eq!((budget.entities, budget.bytes), (MAX_ENTITIES, bytes));
-        let error = collect(&rule, &snapshot, &facts(), true, Some(&mut budget))
-            .err()
-            .unwrap();
+        let error = collect(
+            Selector::named(&named_source(&rule)),
+            &snapshot,
+            &facts(),
+            &mut budget,
+        )
+        .err()
+        .unwrap();
         assert!(
             error.to_string().contains("50000 entities"),
             "{kind}: {error}"
@@ -108,9 +123,17 @@ fn every_selector_shares_entity_and_byte_allowances_with_the_next_source() {
 
         let mut budget = Budget::new();
         budget.bytes = MAX_FACT_BYTES - bytes;
-        collect(&rule, &snapshot, &facts(), false, Some(&mut budget)).unwrap();
+        collect(Selector::primary(&rule), &snapshot, &facts(), &mut budget).unwrap();
         assert_eq!(budget.bytes, MAX_FACT_BYTES);
-        assert!(collect(&rule, &snapshot, &facts(), true, Some(&mut budget)).is_err());
+        assert!(
+            collect(
+                Selector::named(&named_source(&rule)),
+                &snapshot,
+                &facts(),
+                &mut budget
+            )
+            .is_err()
+        );
         assert_eq!((budget.entities, budget.bytes), (1, MAX_FACT_BYTES));
     }
 }
@@ -121,17 +144,27 @@ fn file_budget_is_reserved_before_decoding_or_copying_the_next_fact() {
     snapshot.files.values_mut().next().unwrap().bytes = vec![0xff];
     let mut budget = Budget::new();
     budget.bytes = MAX_FACT_BYTES;
-    let error = collect(&rule("file"), &snapshot, &facts(), true, Some(&mut budget))
-        .err()
-        .unwrap();
+    let error = collect(
+        Selector::named(&named_source(&rule("file"))),
+        &snapshot,
+        &facts(),
+        &mut budget,
+    )
+    .err()
+    .unwrap();
     assert!(error.to_string().contains("32 MiB facts"));
     // Without exhaustion the same input reaches strict decoding, never lossy UTF-8.
     assert!(
-        collect(&rule("file"), &snapshot, &facts(), true, None)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("utf-8")
+        collect(
+            Selector::named(&named_source(&rule("file"))),
+            &snapshot,
+            &facts(),
+            &mut Budget::new()
+        )
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("utf-8")
     );
     assert_eq!(budget.entities, 0);
     budget.bytes = 0;
@@ -150,11 +183,22 @@ fn expired_sources_and_empty_sources_cannot_restart_the_shared_deadline() {
         }
         for kind in ["file", "commit", "test_method", "comment", "import"] {
             let mut budget = Budget::new();
-            collect(&rule(kind), &snapshot, &facts(), false, Some(&mut budget)).unwrap();
+            collect(
+                Selector::primary(&rule(kind)),
+                &snapshot,
+                &facts(),
+                &mut budget,
+            )
+            .unwrap();
             budget.deadline = Instant::now();
-            let error = collect(&rule(kind), &snapshot, &facts(), true, Some(&mut budget))
-                .err()
-                .unwrap();
+            let error = collect(
+                Selector::named(&named_source(&rule(kind))),
+                &snapshot,
+                &facts(),
+                &mut budget,
+            )
+            .err()
+            .unwrap();
             assert!(error.to_string().contains("deadline"), "{kind}: {error}");
         }
     }
@@ -237,8 +281,7 @@ fn every_rule_version_bounds_repeated_marker_declaration_bytes() {
 fn selectors_without_an_external_budget_still_reject_excess_subjects() {
     let mut snapshot = snapshot();
     snapshot.commits = vec![("oid".into(), "Subject".into()); MAX_ENTITIES + 1];
-    let error = collect(&rule("commit"), &snapshot, &facts(), false, None)
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("50000 entities"));
+    let result = super::super::evaluate(&rule("commit"), &Default::default(), &snapshot);
+    assert!(result.verdict.is_none());
+    assert!(result.execution.reason.unwrap().contains("50000 entities"));
 }

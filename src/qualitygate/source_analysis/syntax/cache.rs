@@ -6,6 +6,7 @@ use super::{
     python_calls::Call,
     review::{self, ChangedCall, NativeFacts, Parsed},
 };
+use crate::source_analysis::rust_functions::Functions;
 use anyhow::{Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,6 +33,7 @@ struct State {
     python: InputCache<[Call]>,
     changed: InputCache<[ChangedCall]>,
     native: InputCache<NativeFacts>,
+    rust_functions: InputCache<Functions>,
     bytes: usize,
 }
 
@@ -157,6 +159,32 @@ pub(crate) fn native_facts(
     )
 }
 
+/// Rust tool inventories have their own aggregate byte limit. Large single
+/// files are parsed under that limit but bypass the review cache.
+pub(crate) fn rust_functions(
+    cache: Option<&Cache>,
+    path: &str,
+    bytes: &[u8],
+    deadline: Instant,
+    collect: impl FnOnce() -> Result<Functions>,
+) -> Result<Arc<Functions>> {
+    if bytes.len() > review::MAX_BYTES {
+        check_deadline(path, deadline)?;
+        let functions = collect()?;
+        check_deadline(path, deadline)?;
+        return Ok(Arc::new(functions));
+    }
+    derived_facts(
+        cache,
+        path,
+        bytes,
+        deadline,
+        None,
+        |state| &mut state.rust_functions,
+        || collect().map(Arc::new),
+    )
+}
+
 trait Retained {
     fn bytes(&self) -> usize;
 }
@@ -164,6 +192,12 @@ trait Retained {
 impl<T> Retained for [T] {
     fn bytes(&self) -> usize {
         std::mem::size_of_val(self)
+    }
+}
+
+impl Retained for Functions {
+    fn bytes(&self) -> usize {
+        self.retained_bytes()
     }
 }
 
@@ -310,6 +344,7 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
         + state.python.len()
         + state.changed.len()
         + state.native.len()
+        + state.rust_functions.len()
         >= max_entries
         || state.bytes.saturating_add(charge) > max_bytes
     {
@@ -320,7 +355,8 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
             .or_else(|| state.entries.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.python.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.changed.pop_first().map(|(_, (_, size))| size))
-            .or_else(|| state.native.pop_first().map(|(_, (_, size))| size));
+            .or_else(|| state.native.pop_first().map(|(_, (_, size))| size))
+            .or_else(|| state.rust_functions.pop_first().map(|(_, (_, size))| size));
         let Some(removed) = removed else {
             return false;
         };

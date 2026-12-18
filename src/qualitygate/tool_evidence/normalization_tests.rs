@@ -129,6 +129,36 @@ fn native_clone_pairs_keep_both_locations_filters_and_nodes() {
 }
 
 #[test]
+fn dryer_cannot_guess_which_same_line_function_a_candidate_names() {
+    let mut context = context(ToolFormat::Dryer);
+    // A filtered run may report just one pair, so pair counts cannot resolve this ambiguity.
+    context.spec.similarity_floor = Decimal::parse("0.8").unwrap();
+    context.execution.as_mut().unwrap().argv[2] = "0.8".into();
+    let raw = DRYER
+        .replace(":end-line 3", ":end-line 1")
+        .replace(":start-line 4 :end-line 6", ":start-line 2 :end-line 2");
+    for (text, ambiguous) in [
+        ("fn alpha() {}\nfn beta() {}\n", false),
+        ("fn alpha() {} fn other() {}\nfn beta() {}\n", true),
+        ("fn other() {} fn alpha() {}\nfn beta() {}\n", true),
+    ] {
+        let files = BTreeMap::from([("src/lib.rs".into(), text.as_bytes().to_vec())]);
+        context.inventory =
+            super::super::inventory::expected_inventory(&context.spec, &files).unwrap();
+        let result = run(&raw, &mut context);
+        if ambiguous {
+            assert!(result.unwrap_err().to_string().contains("ambiguous"));
+        } else {
+            let FactRecord::ClonePair(pair) = &result.unwrap().records[0] else {
+                unreachable!()
+            };
+            assert_eq!(pair.left.symbol, "demo::alpha");
+            assert_eq!(pair.right.symbol, "demo::beta");
+        }
+    }
+}
+
+#[test]
 fn incomplete_unknown_and_malformed_native_evidence_is_rejected() {
     for raw in [
         CRAPPER.replace("100.0", "nil"),

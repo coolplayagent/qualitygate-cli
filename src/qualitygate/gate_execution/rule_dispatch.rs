@@ -2,10 +2,11 @@
 
 use super::execution_outcome::ProducedEvidence;
 use crate::{
-    config::{RuleSetting, catalog::Entry},
+    config::{ExecutionCatalog, RuleSetting, catalog::Entry},
     domain::*,
     snapshot::Snapshot,
 };
+use anyhow::Context as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -62,14 +63,14 @@ impl Context {
 pub(crate) async fn execute(
     id: &str,
     setting: &RuleSetting,
-    entry: &Entry,
+    catalog: &Arc<ExecutionCatalog>,
     context: &Context,
     provenance: Option<&crate::adapters::provenance::ProvenanceFacts>,
     git_input: Option<&crate::application::git_trailers::Input>,
 ) -> anyhow::Result<CheckResult> {
     let id = id.to_owned();
     let setting = setting.clone();
-    let entry = entry.clone();
+    let catalog = Arc::clone(catalog);
     let snapshot = Arc::clone(&context.snapshot);
     let syntax = Arc::clone(&context.syntax);
     let architecture = context.architecture.clone();
@@ -86,9 +87,10 @@ pub(crate) async fn execute(
                 .map(|facts| (id.clone(), Arc::clone(facts)))
         })
         .collect();
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || -> anyhow::Result<CheckResult> {
+        let (entry, custom) = catalog.entry(&id)?;
         let projects: Vec<_> = groups.iter().flat_map(|(_, group)| group.iter()).collect();
-        let git = if crate::adapters::git_trailers::needed(&setting, &entry) {
+        let git = if crate::adapters::git_trailers::needed(&setting, entry) {
             match &git_input {
                 Some(Ok(facts)) => Some(facts.as_ref()),
                 other => {
@@ -101,7 +103,7 @@ pub(crate) async fn execute(
                         ExecutionStatus::Blocked,
                         format!("Git declaration association could not complete: {reason}"),
                     );
-                    return result;
+                    return Ok(result);
                 }
             }
         } else {
@@ -114,10 +116,13 @@ pub(crate) async fn execute(
             git_trailers: git,
             tool_facts: Some(&tool_facts),
         };
-        let mut result = if let Some(rule) = &entry.custom {
-            crate::rule_engine::custom_rules::evaluate_borrowed(rule, &setting, &snapshot, &facts)
+        let mut result = if let Some(rule) = &custom {
+            crate::rule_engine::custom_rules::evaluate_validated(rule, &setting, &snapshot, &facts)
         } else {
-            let builtin = entry.builtin.as_ref().expect("resolved builtin");
+            let builtin = entry
+                .builtin
+                .as_ref()
+                .context("Missing built-in rule definition")?;
             let guidance = builtin.effective_diagnostic();
             crate::builtin_rules::dispatch::evaluate_bound(
                 &id,
@@ -140,11 +145,10 @@ pub(crate) async fn execute(
         result
             .metadata
             .insert("depends_on".into(), serde_json::json!(setting.depends_on));
-        validate_sources(&mut result, &setting, &entry, &snapshot);
-        result
+        validate_sources(&mut result, &setting, entry, &snapshot);
+        Ok(result)
     })
-    .await
-    .map_err(Into::into)
+    .await?
 }
 
 pub(crate) fn validate_sources(
@@ -281,11 +285,11 @@ mod tests {
         context.publish(&outcome.check_result.id, outcome.evidence);
         assert!(context.project_groups(&["producer".into()]).is_empty());
         let config = config::parse(b"schema_version: 1\nrules: {line-ending: {}}\n").unwrap();
-        let catalog = config::catalog::Catalog::load(&config, []).unwrap();
+        let catalog = Arc::new(ExecutionCatalog::load(&config, []).unwrap());
         let entry = &catalog.entries["line-ending"];
         let mut setting = entry.defaults();
         setting.depends_on = vec!["producer".into()];
-        let result = execute("line-ending", &setting, entry, &context, None, None)
+        let result = execute("line-ending", &setting, &catalog, &context, None, None)
             .await
             .unwrap();
         assert_eq!(result.metadata["depends_on"], json!(["producer"]));
@@ -300,7 +304,7 @@ mod tests {
         source.content_hash = format!("sha256:{}", "0".repeat(64));
         let context = Context::new(Arc::new(input));
         let config = config::parse(b"schema_version: 1\nrules: {line-ending: {}}\n").unwrap();
-        let catalog = config::catalog::Catalog::load(&config, []).unwrap();
+        let catalog = Arc::new(ExecutionCatalog::load(&config, []).unwrap());
         let entry = &catalog.entries["line-ending"];
         let mut setting = entry.defaults();
         setting
@@ -310,7 +314,7 @@ mod tests {
             let result = execute(
                 "line-ending",
                 &setting,
-                entry,
+                &catalog,
                 &context,
                 None,
                 unavailable.as_ref(),
@@ -333,7 +337,7 @@ mod tests {
         }
         setting.parameters.clear();
         setting.source = Some(source);
-        let result = execute("line-ending", &setting, entry, &context, None, None)
+        let result = execute("line-ending", &setting, &catalog, &context, None, None)
             .await
             .unwrap();
         assert_eq!(result.execution.status, ExecutionStatus::Blocked);

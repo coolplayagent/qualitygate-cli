@@ -1,14 +1,19 @@
 //! Version-four finite expressions over typed source and producer records.
+use super::expression_node::{
+    Expression, Literal, Logic, Node, Predicate, Replacement, SetOperation,
+};
+use super::expression_types::{self, Kind, Numeric, Sources, Types};
+use super::operator::source_map;
+pub use super::operator::{MAX_SOURCES, identifier};
 pub use super::operator_v4_types::*;
-use crate::rule_catalog::operator::MAX_DEPTH;
-use crate::rule_catalog::operator::MAX_NODES;
+use super::rule_validation::SemanticError;
 use crate::rule_catalog::operator::Relation;
 use crate::tool_evidence::decimal::Decimal;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const MAX_SOURCES: usize = 16;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expr {
@@ -120,348 +125,181 @@ pub enum Expr {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
-    Bool,
-    Number(NumericKind),
-    String,
-    Entity(String),
-    Collection(Box<Kind>),
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum NumericKind {
-    Literal,
-    Count,
-    Measured(Dimension),
-}
-impl Kind {
-    fn element(self) -> Result<Self, String> {
-        if let Self::Collection(kind) = self {
-            Ok(*kind)
-        } else {
-            Err("Expected a collection".into())
-        }
-    }
-    fn scalar(&self) -> Result<(), String> {
-        if matches!(self, Self::Bool | Self::Number(_) | Self::String) {
-            Ok(())
-        } else {
-            Err("Expected a scalar".into())
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Validated {
     pub patterns: BTreeMap<String, Regex>,
     pub required_fields: BTreeMap<String, BTreeSet<Field>>,
 }
-struct Checker<'a> {
-    sources: &'a BTreeMap<String, SourceType>,
-    variables: BTreeMap<String, Kind>,
-    checked: Validated,
-    nodes: usize,
-}
 
-pub fn identifier(name: &str) -> Result<(), String> {
-    if name.is_empty()
-        || name.len() > 64
-        || !name.as_bytes()[0].is_ascii_alphabetic()
-        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return Err(
-            "Names require 1..64 ASCII letters, digits or underscores, starting with a letter"
-                .into(),
-        );
-    }
-    Ok(())
-}
-fn expect(actual: Kind, expected: Kind) -> Result<(), String> {
-    if actual == expected
-        || matches!(
-            (&actual, &expected),
-            (Kind::Number(NumericKind::Literal), Kind::Number(_))
-                | (Kind::Number(_), Kind::Number(NumericKind::Literal))
-        )
-    {
-        Ok(())
-    } else {
-        Err(format!(
-            "Expression type mismatch: expected {expected:?}, got {actual:?}"
-        ))
-    }
-}
-fn literal(value: &str) -> Result<(), String> {
-    if value.len() <= 4096 {
-        Ok(())
-    } else {
-        Err("Expression literal exceeds 4096 UTF-8 bytes".into())
-    }
-}
-fn list(len: usize) -> Result<(), String> {
-    if (1..=64).contains(&len) {
-        Ok(())
-    } else {
-        Err("Expression list requires 1..64 operands".into())
-    }
-}
-fn scalar_kind(value: &Scalar) -> Result<Kind, String> {
-    Ok(match value {
-        Scalar::Bool(_) => Kind::Bool,
-        Scalar::Number(_) => Kind::Number(NumericKind::Literal),
-        Scalar::Decimal(value) => {
-            value.validate().map_err(|e| e.to_string())?;
-            Kind::Number(NumericKind::Literal)
-        }
-        Scalar::String(s) => {
-            literal(s)?;
-            Kind::String
-        }
-    })
-}
 impl Expr {
     pub fn validate(&self, sources: &BTreeMap<String, SourceType>) -> Result<Validated, String> {
-        if sources.len() > MAX_SOURCES {
-            return Err("Expression exceeds 16 sources".into());
+        self.validate_fields(sources, |_, _| Ok(()))
+            .map_err(|err| err.message)
+    }
+
+    /// Check the static field availability of a declaration, even on empty inputs.
+    pub fn validate_fields<'s>(
+        &self,
+        sources: impl IntoIterator<Item = (&'s String, &'s SourceType)>,
+        available: impl Fn(&str, Field) -> Result<(), String>,
+    ) -> Result<Validated, SemanticError> {
+        let sources = source_map(sources)?;
+        for source_type in sources.values() {
+            source_type.validate()?;
         }
-        for (source, source_type) in sources {
-            identifier(source)?;
-            if source == "entities" {
-                return Err("Source name entities is reserved".into());
-            }
-            if let SourceType::Metric(dimension) | SourceType::ClonePair(dimension) = source_type {
-                let expected = if matches!(source_type, SourceType::Metric(_)) {
-                    FactSchema::FunctionMetric
-                } else {
-                    FactSchema::ClonePair
-                };
-                if dimension.schema != expected {
-                    return Err("Numeric measurement schema differs from its source".into());
-                }
-                for value in [&dimension.unit, &dimension.measurement] {
-                    if value.trim().is_empty() || value.len() > 1024 {
-                        return Err("Invalid numeric measurement identity".into());
-                    }
-                }
-            }
-        }
-        let mut checker = Checker {
-            sources,
-            variables: BTreeMap::new(),
-            nodes: 0,
-            checked: Validated {
-                patterns: BTreeMap::new(),
-                required_fields: BTreeMap::new(),
-            },
-        };
-        expect(checker.kind(self, 0, None)?, Kind::Bool)?;
-        Ok(checker.checked)
+        expression_types::validate(self, &sources, available)
     }
 }
-impl Checker<'_> {
-    fn predicate(
-        &mut self,
-        input: &Expr,
-        binding: Option<&String>,
-        body: &Expr,
-        depth: usize,
-        current: Option<&Kind>,
-    ) -> Result<(Kind, Kind), String> {
-        let element = self.kind(input, depth, current)?.element()?;
-        if let Some(name) = binding {
-            identifier(name)?;
-            if self.variables.contains_key(name) {
-                return Err(format!("Variable shadowing is forbidden: {name}"));
-            }
-            self.variables.insert(name.clone(), element.clone());
-        }
-        let result = self.kind(body, depth, Some(&element));
-        if let Some(name) = binding {
-            self.variables.remove(name);
-        }
-        Ok((element, result?))
+
+impl Types for Expr {
+    type SourceDescriptor = SourceType;
+    type Checked = Validated;
+    const COUNT: Numeric = Numeric::Count;
+
+    fn number(value: &Decimal) -> Result<Numeric, SemanticError> {
+        value.validate().map_err(|e| e.to_string())?;
+        Ok(Numeric::Literal)
     }
-    fn kind(&mut self, expr: &Expr, depth: usize, current: Option<&Kind>) -> Result<Kind, String> {
-        self.nodes += 1;
-        if depth > MAX_DEPTH || self.nodes > MAX_NODES {
-            return Err("Expression exceeds depth 16 or 256 nodes".into());
+    fn ordered(operand: &Kind) -> Result<(), SemanticError> {
+        if matches!(operand, Kind::Number(_)) {
+            Ok(())
+        } else {
+            Err("Ordered comparison requires numbers".into())
         }
-        let next = depth + 1;
-        use Expr::*;
-        match expr {
-            Bool { .. } => Ok(Kind::Bool),
-            Number { .. } => Ok(Kind::Number(NumericKind::Literal)),
-            Decimal { value } => {
-                value.validate().map_err(|e| e.to_string())?;
-                Ok(Kind::Number(NumericKind::Literal))
+    }
+    fn field(
+        sources: &Sources<'_, Self::SourceDescriptor>,
+        checked: &mut Validated,
+        source: &str,
+        field: Field,
+    ) -> Result<Kind, SemanticError> {
+        let source_type = if source == "entities" {
+            &SourceType::Syntax
+        } else {
+            sources
+                .get(source)
+                .copied()
+                .ok_or("Undeclared typed source")?
+        };
+        let kind = match source_type.field(field)? {
+            ScalarType::Bool => Kind::Bool,
+            ScalarType::Number(dimension) => Kind::Number(Numeric::Measured(Box::new(dimension))),
+            ScalarType::String => Kind::String,
+        };
+        checked
+            .required_fields
+            .entry(source.into())
+            .or_default()
+            .insert(field);
+        Ok(kind)
+    }
+    fn patterns(checked: &mut Validated) -> &mut BTreeMap<String, Regex> {
+        &mut checked.patterns
+    }
+}
+
+impl Expression for Expr {
+    type Field = Field;
+    type Number = Decimal;
+    type Scalar = Scalar;
+    const ROOT: &'static str = "assertion";
+    fn integer(value: i64) -> Decimal {
+        Decimal::from_i64(value)
+    }
+    fn literal(item: &Scalar) -> Literal<'_, Decimal> {
+        match item {
+            Scalar::Bool(v) => Literal::Bool(*v),
+            Scalar::Number(v) => Literal::Number(Cow::Owned(Self::integer(*v))),
+            Scalar::String(v) => Literal::Text(v),
+            Scalar::Decimal(v) => Literal::Number(Cow::Borrowed(v)),
+        }
+    }
+    #[inline(always)]
+    fn node(&self) -> Node<'_, Self> {
+        match self {
+            Self::Bool { value } => Node::Literal(Literal::Bool(*value)),
+            Self::Number { value } => {
+                Node::Literal(Literal::Number(Cow::Owned(Self::integer(*value))))
             }
-            String { value } => {
-                literal(value)?;
-                Ok(Kind::String)
-            }
-            Entities => Ok(Kind::Collection(Box::new(Kind::Entity("entities".into())))),
-            Source { name } => {
-                if !self.sources.contains_key(name) {
-                    return Err(format!("Undeclared source: {name}"));
-                }
-                Ok(Kind::Collection(Box::new(Kind::Entity(name.clone()))))
-            }
-            Var { name } => self
-                .variables
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("Unbound variable: {name}")),
-            Field { name, of } => {
-                let value = if let Some(of) = of {
-                    self.kind(of, next, current)?
-                } else {
-                    current
-                        .cloned()
-                        .ok_or("Entity field requires a predicate binding")?
-                };
-                let Kind::Entity(source) = value else {
-                    return Err("Fields require an entity".into());
-                };
-                let source_type = if source == "entities" {
-                    &SourceType::Syntax
-                } else {
-                    self.sources.get(&source).ok_or("Undeclared typed source")?
-                };
-                self.checked
-                    .required_fields
-                    .entry(source)
-                    .or_default()
-                    .insert(*name);
-                Ok(match source_type.field(*name)? {
-                    ScalarType::Bool => Kind::Bool,
-                    ScalarType::Number(dimension) => Kind::Number(NumericKind::Measured(dimension)),
-                    ScalarType::String => Kind::String,
-                })
-            }
-            And { args } | Or { args } | Concat { args } => {
-                list(args.len())?;
-                let kind = if matches!(expr, Concat { .. }) {
-                    Kind::String
-                } else {
-                    Kind::Bool
-                };
-                for arg in args {
-                    expect(self.kind(arg, next, current)?, kind.clone())?;
-                }
-                Ok(kind)
-            }
-            Not { arg } => {
-                expect(self.kind(arg, next, current)?, Kind::Bool)?;
-                Ok(Kind::Bool)
-            }
-            All {
+            Self::String { value } => Node::Literal(Literal::Text(value)),
+            Self::Decimal { value } => Node::Literal(Literal::Number(Cow::Borrowed(value))),
+            Self::Entities => Node::Entities,
+            Self::Source { name } => Node::Source(name),
+            Self::Var { name } => Node::Variable(name),
+            Self::Field { name, of } => Node::Field(*name, of.as_deref()),
+            Self::And { args } => Node::Logic(Logic::And, args),
+            Self::Or { args } => Node::Logic(Logic::Or, args),
+            Self::Not { arg } => Node::Not(arg),
+            Self::All {
                 input,
                 binding,
                 predicate,
-            }
-            | Any {
+            } => Node::Predicate {
+                op: Predicate::All,
+                input,
+                binding: binding.as_deref(),
+                predicate,
+            },
+            Self::Any {
                 input,
                 binding,
                 predicate,
-            }
-            | Filter {
+            } => Node::Predicate {
+                op: Predicate::Any,
+                input,
+                binding: binding.as_deref(),
+                predicate,
+            },
+            Self::Filter {
                 input,
                 binding,
                 predicate,
-            } => {
-                let (element, result) =
-                    self.predicate(input, binding.as_ref(), predicate, next, current)?;
-                expect(result, Kind::Bool)?;
-                Ok(if matches!(expr, Filter { .. }) {
-                    Kind::Collection(Box::new(element))
-                } else {
-                    Kind::Bool
-                })
-            }
-            Map {
+            } => Node::Predicate {
+                op: Predicate::Filter,
+                input,
+                binding: binding.as_deref(),
+                predicate,
+            },
+            Self::Map {
                 input,
                 binding,
                 body,
-            } => {
-                let (_, result) = self.predicate(input, Some(binding), body, next, current)?;
-                result.scalar()?;
-                Ok(Kind::Collection(Box::new(result)))
-            }
-            Count { input } => {
-                self.kind(input, next, current)?.element()?;
-                Ok(Kind::Number(NumericKind::Count))
-            }
-            Distinct { input } => {
-                let element = self.kind(input, next, current)?.element()?;
-                element.scalar()?;
-                Ok(Kind::Collection(Box::new(element)))
-            }
-            Contains { input, value } => {
-                let element = self.kind(input, next, current)?.element()?;
-                element.scalar()?;
-                expect(self.kind(value, next, current)?, element)?;
-                Ok(Kind::Bool)
-            }
-            Subset { left, right } | Difference { left, right } => {
-                let element = self.kind(left, next, current)?.element()?;
-                element.scalar()?;
-                expect(self.kind(right, next, current)?.element()?, element.clone())?;
-                if matches!(expr, Difference { .. }) {
-                    Ok(Kind::Collection(Box::new(element)))
-                } else {
-                    Ok(Kind::Bool)
-                }
-            }
-            Compare {
+            } => Node::Map {
+                input,
+                binding,
+                body,
+            },
+            Self::Count { input } => Node::Count(input),
+            Self::Distinct { input } => Node::Distinct(input),
+            Self::Contains { input, value } => Node::Contains { input, value },
+            Self::Subset { left, right } => Node::Set(SetOperation::Subset, left, right),
+            Self::Difference { left, right } => Node::Set(SetOperation::Difference, left, right),
+            Self::Compare {
                 left,
                 relation,
                 right,
-            } => {
-                let kind = self.kind(left, next, current)?;
-                kind.scalar()?;
-                expect(self.kind(right, next, current)?, kind.clone())?;
-                if !matches!(relation, Relation::Eq | Relation::Ne)
-                    && !matches!(kind, Kind::Number(_))
-                {
-                    return Err("Ordered comparison requires numbers".into());
-                }
-                Ok(Kind::Bool)
-            }
-            In { value, set } => {
-                let kind = self.kind(value, next, current)?;
-                kind.scalar()?;
-                list(set.len())?;
-                for item in set {
-                    expect(scalar_kind(item)?, kind.clone())?;
-                }
-                Ok(Kind::Bool)
-            }
-            Matches { value, pattern } => {
-                expect(self.kind(value, next, current)?, Kind::String)?;
-                if pattern.len() > 1024 {
-                    return Err("Expression regex exceeds 1024 bytes".into());
-                }
-                if !self.checked.patterns.contains_key(pattern) {
-                    let regex = RegexBuilder::new(pattern)
-                        .size_limit(65_536)
-                        .dfa_size_limit(262_144)
-                        .build()
-                        .map_err(|e| format!("Invalid bounded regex: {e}"))?;
-                    self.checked.patterns.insert(pattern.clone(), regex);
-                }
-                Ok(Kind::Bool)
-            }
-            Replace { value, from, to }
-            | ReplacePrefix { value, from, to }
-            | ReplaceSuffix { value, from, to } => {
-                expect(self.kind(value, next, current)?, Kind::String)?;
-                literal(from)?;
-                literal(to)?;
-                if from.is_empty() {
-                    return Err("Replacement from must be nonempty".into());
-                }
-                Ok(Kind::String)
-            }
+            } => Node::Compare(left, *relation, right),
+            Self::In { value, set } => Node::In(value, set),
+            Self::Matches { value, pattern } => Node::Matches(value, pattern),
+            Self::Concat { args } => Node::Concat(args),
+            Self::Replace { value, from, to } => Node::Replace {
+                mode: Replacement::All,
+                value,
+                from,
+                to,
+            },
+            Self::ReplacePrefix { value, from, to } => Node::Replace {
+                mode: Replacement::Prefix,
+                value,
+                from,
+                to,
+            },
+            Self::ReplaceSuffix { value, from, to } => Node::Replace {
+                mode: Replacement::Suffix,
+                value,
+                from,
+                to,
+            },
         }
     }
 }

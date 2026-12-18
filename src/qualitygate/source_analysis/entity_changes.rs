@@ -9,12 +9,34 @@ use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::{sync::Arc, time::Instant};
 
+/// Matched tests keep their path and the exact syntax used for matching together.
+/// A move can originate in a different file from the current file's baseline.
+#[derive(Clone)]
+pub(crate) struct PreviousTest {
+    pub path: Arc<str>,
+    pub view: Arc<Structure>,
+    index: usize,
+}
+
+impl PreviousTest {
+    pub fn entity(&self) -> &Entity {
+        &self.view.tests[self.index]
+    }
+}
+
 pub(crate) struct TestChange {
     pub entity: Entity,
-    pub previous: Option<Entity>,
-    pub previous_path: Option<String>,
+    pub previous: Option<PreviousTest>,
     pub kind: &'static str,
     pub ambiguous: bool,
+}
+
+impl TestChange {
+    pub fn previous_identity(&self) -> Option<(&Entity, &str)> {
+        self.previous
+            .as_ref()
+            .map(|old| (old.entity(), old.path.as_ref()))
+    }
 }
 
 pub(crate) struct FileView {
@@ -39,12 +61,40 @@ pub(crate) fn collect_before(
     deadline: Instant,
     cache: Option<&syntax::Cache>,
 ) -> Result<Vec<FileView>> {
+    crate::adapters::parallel::check_deadline(deadline)?;
+    let mut filters = globset::GlobSetBuilder::new();
+    for path in paths {
+        filters.add(globset::Glob::new(path)?);
+    }
+    collect_filtered(
+        snapshot,
+        &filters.build()?,
+        languages,
+        independent,
+        discovery,
+        deadline,
+        cache,
+    )
+}
+
+pub(crate) fn collect_filtered(
+    snapshot: &Snapshot,
+    filters: &globset::GlobSet,
+    languages: &[String],
+    independent: bool,
+    discovery: Discovery,
+    deadline: Instant,
+    cache: Option<&syntax::Cache>,
+) -> Result<Vec<FileView>> {
     analyze(
         (&snapshot.base_files, &snapshot.files),
         &snapshot.changes,
-        (paths, languages),
+        languages,
         discovery,
-        |path| independent || snapshot.includes(path),
+        |path| {
+            (independent || snapshot.includes(path))
+                && (filters.is_empty() || filters.is_match(path))
+        },
         deadline,
         cache,
     )
@@ -57,7 +107,7 @@ pub(crate) fn collect_between(
     analyze(
         (base, head),
         &snapshot::compare_files(base, head),
-        (&[], &[]),
+        &[],
         Discovery::Tests,
         |_| true,
         crate::adapters::parallel::deadline(),
@@ -68,7 +118,7 @@ pub(crate) fn collect_between(
 fn analyze(
     inputs: (&BTreeMap<String, File>, &BTreeMap<String, File>),
     changes: &BTreeMap<String, snapshot::Change>,
-    (paths, languages): (&[String], &[String]),
+    languages: &[String],
     discovery: Discovery,
     includes: impl Fn(&str) -> bool,
     deadline: Instant,
@@ -79,11 +129,6 @@ fn analyze(
     for language in languages {
         require_syntax_capabilities(language, &[])?;
     }
-    let mut filters = globset::GlobSetBuilder::new();
-    for path in paths {
-        filters.add(globset::Glob::new(path)?);
-    }
-    let filters = filters.build()?;
     let mut head = BTreeMap::new();
     let mut base = BTreeMap::new();
     let mut entity_count = 0;
@@ -139,19 +184,25 @@ fn analyze(
     let old: Vec<_> = base
         .iter()
         .flat_map(|(path, view)| {
-            view.tests
-                .iter()
-                .map(move |test| (path, &view.language, test))
+            let path = Arc::<str>::from(path.as_str());
+            (0..view.tests.len()).map(move |index| PreviousTest {
+                path: Arc::clone(&path),
+                view: Arc::clone(view),
+                index,
+            })
         })
         .collect();
     let mut used = BTreeSet::new();
     let mut matches = BTreeMap::new();
-    let mut ambiguous_matches = BTreeSet::new();
     let mut symbols: BTreeMap<_, VecDeque<_>> = BTreeMap::new();
-    for (index, (path, language, test)) in old.iter().enumerate() {
+    for (index, previous) in old.iter().enumerate() {
         crate::adapters::parallel::check_deadline(deadline)?;
         symbols
-            .entry((path.as_str(), language.as_str(), test.symbol.as_str()))
+            .entry((
+                previous.path.as_ref(),
+                previous.view.language.as_str(),
+                previous.entity().symbol.as_str(),
+            ))
             .or_default()
             .push_back(index);
     }
@@ -165,10 +216,7 @@ fn analyze(
                 let ambiguous = candidates.len() > 1;
                 if let Some(old_index) = candidates.pop_front() {
                     used.insert(old_index);
-                    matches.insert((path.clone(), index), old_index);
-                    if ambiguous {
-                        ambiguous_matches.insert((path.clone(), index));
-                    }
+                    matches.insert((path, index), (old_index, ambiguous));
                 }
             }
         }
@@ -176,14 +224,14 @@ fn analyze(
     // Preserve named entities across file moves before falling back to body-only
     // matching; repeated trivial bodies otherwise exchange identities on reorder.
     let mut named_bodies: BTreeMap<_, VecDeque<_>> = BTreeMap::new();
-    for (index, (_, language, entity)) in old.iter().enumerate() {
+    for (index, previous) in old.iter().enumerate() {
         crate::adapters::parallel::check_deadline(deadline)?;
         if !used.contains(&index) {
             named_bodies
                 .entry((
-                    language.to_string(),
-                    entity.symbol.clone(),
-                    entity.body_digest.clone(),
+                    previous.view.language.as_str(),
+                    previous.entity().symbol.as_str(),
+                    previous.entity().body_digest.as_str(),
                 ))
                 .or_default()
                 .push_back(index);
@@ -193,58 +241,60 @@ fn analyze(
     for (path, view) in &head {
         for (index, entity) in view.tests.iter().enumerate() {
             crate::adapters::parallel::check_deadline(deadline)?;
-            if matches.contains_key(&(path.clone(), index)) {
+            if matches.contains_key(&(path, index)) {
                 continue;
             }
             if let Some(candidates) = named_bodies.get_mut(&(
-                view.language.clone(),
-                entity.symbol.clone(),
-                entity.body_digest.clone(),
+                view.language.as_str(),
+                entity.symbol.as_str(),
+                entity.body_digest.as_str(),
             )) {
                 let ambiguous = candidates.len() > 1;
                 if let Some(previous) = candidates.pop_front() {
                     used.insert(previous);
-                    moved.insert((path.clone(), index), (previous, ambiguous));
+                    moved.insert((path, index), (previous, ambiguous));
                 }
             }
         }
     }
     let mut bodies: BTreeMap<_, VecDeque<_>> = BTreeMap::new();
-    for (index, (_, language, entity)) in old.iter().enumerate() {
+    for (index, previous) in old.iter().enumerate() {
         crate::adapters::parallel::check_deadline(deadline)?;
         if !used.contains(&index) {
             bodies
-                .entry((language.to_string(), entity.body_digest.clone()))
+                .entry((
+                    previous.view.language.as_str(),
+                    previous.entity().body_digest.as_str(),
+                ))
                 .or_default()
                 .push_back(index);
         }
     }
     let mut result = Vec::new();
-    for (path, view) in head {
+    for (path, view) in &head {
         crate::adapters::parallel::check_deadline(deadline)?;
         let mut tests = Vec::new();
         for (index, entity) in view.tests.iter().enumerate() {
             crate::adapters::parallel::check_deadline(deadline)?;
-            let direct = matches.get(&(path.clone(), index)).copied();
-            let named = moved.get(&(path.clone(), index)).copied();
-            let mut ambiguous = named.is_some_and(|(_, ambiguous)| ambiguous)
-                || ambiguous_matches.contains(&(path.clone(), index));
-            let matched = direct.or(named.map(|(index, _)| index)).or_else(|| {
-                let candidates =
-                    bodies.get_mut(&(view.language.clone(), entity.body_digest.clone()))?;
-                ambiguous = candidates.len() > 1;
-                candidates.pop_front()
-            });
-            let previous = matched.map(|old_index| {
-                used.insert(old_index);
-                old[old_index].2.clone()
-            });
+            let direct = matches.get(&(path, index)).copied();
+            let matched = direct
+                .or_else(|| moved.get(&(path, index)).copied())
+                .or_else(|| {
+                    let candidates =
+                        bodies.get_mut(&(view.language.as_str(), entity.body_digest.as_str()))?;
+                    let ambiguous = candidates.len() > 1;
+                    candidates
+                        .pop_front()
+                        .map(|candidate| (candidate, ambiguous))
+                });
+            let ambiguous = matched.is_some_and(|(_, ambiguous)| ambiguous);
+            let previous = matched.map(|(old_index, _)| old[old_index].clone());
             let kind = match &previous {
                 None => "added",
                 Some(_) if direct.is_none() => "renamed",
                 Some(old)
-                    if old.body_digest != entity.body_digest
-                        || old.annotations != entity.annotations =>
+                    if old.entity().body_digest != entity.body_digest
+                        || old.entity().annotations != entity.annotations =>
                 {
                     "modified"
                 }
@@ -253,20 +303,19 @@ fn analyze(
             tests.push(TestChange {
                 entity: entity.clone(),
                 previous,
-                previous_path: matched.map(|index| old[index].0.clone()),
                 kind,
                 ambiguous,
             });
         }
-        if includes(&path) && (filters.is_empty() || filters.is_match(&path)) {
-            let previous = changes[&path]
+        if includes(path) {
+            let previous = changes[path]
                 .old_path
                 .as_ref()
                 .and_then(|path| base.get(path))
                 .cloned();
             result.push(FileView {
-                path,
-                view,
+                path: path.clone(),
+                view: Arc::clone(view),
                 previous,
                 tests,
             });

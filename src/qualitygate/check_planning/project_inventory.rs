@@ -2,11 +2,18 @@
 
 use crate::check_planning::parallel;
 use crate::config::Config;
-use crate::config::CustomRule;
-use crate::config::catalog::Entry;
-use crate::config::catalog::project_rules_directory;
+use crate::config::rule_schema::ValidatedRule;
+use crate::rule_catalog::catalog_entry::Entry;
 use anyhow::{Context, Result, bail};
 use std::{collections::BTreeMap, path::Path};
+
+pub const PROJECT_RULES_DIR: &str = "qualitygate/rules";
+
+/// Project rules stay under the selected policy snapshot and require an
+/// explicit normalized directory in `custom_rules`.
+pub fn project_rules_directory(config: &Config) -> Option<&str> {
+    config.custom_rules.as_deref()
+}
 
 pub(crate) const MAX_DEFINITIONS: usize = 256;
 
@@ -81,6 +88,19 @@ pub(crate) fn parse<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     jobs: usize,
 ) -> Result<BTreeMap<String, Entry>> {
+    parse_with(config, files, jobs, |origin, rule| {
+        Entry::project(origin, rule.into_definition())
+    })
+}
+
+/// Finish on the parsing worker so callers that only need the wire declaration
+/// release any compiled state before the next file.
+pub(crate) fn parse_with<'a, T: Send>(
+    config: &Config,
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    jobs: usize,
+    finish: impl Fn(String, ValidatedRule<'static>) -> T + Sync,
+) -> Result<BTreeMap<String, T>> {
     let Some(directory) = project_rules_directory(config) else {
         return Ok(BTreeMap::new());
     };
@@ -102,17 +122,9 @@ pub(crate) fn parse<'a>(
     }
     selected.sort_by_key(|(path, _)| *path);
     let parsed = parallel::map(&selected, jobs, parallel::deadline(), |(path, bytes)| {
-        let rule: CustomRule = crate::config::rule_schema::parse(bytes)
+        let rule = crate::config::rule_schema::parse_validated(bytes)
             .with_context(|| format!("Invalid custom rule: {path}"))?;
-        Ok((
-            rule.id.clone(),
-            Entry {
-                origin: (*path).into(),
-                package: "custom".into(),
-                builtin: None,
-                custom: Some(rule),
-            },
-        ))
+        Ok((rule.definition().id.clone(), finish((*path).into(), rule)))
     })?;
     let mut entries = BTreeMap::new();
     for (id, entry) in parsed {

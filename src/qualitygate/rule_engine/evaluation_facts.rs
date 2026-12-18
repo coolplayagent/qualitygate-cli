@@ -1,5 +1,8 @@
 //! Borrowed facts for one rule, acquired and bound by the application.
 
+use crate::{config::RuleSetting, domain::CheckResult, snapshot::Snapshot};
+use anyhow::{Result, bail};
+
 /// Identifies the local policy when a scoped edit can affect graph evaluation.
 pub struct LocalGraphPolicy {
     pub path: String,
@@ -79,6 +82,30 @@ impl<P> Default for RuleFacts<'_, P> {
             provenance: None,
             git_trailers: None,
         }
+    }
+}
+
+impl<P> RuleFacts<'_, P> {
+    /// Both rule families require the same snapshot and rule identity before
+    /// they can use externally supplied provenance or Git evidence.
+    pub(crate) fn bind_evidence(
+        &self,
+        snapshot: &Snapshot,
+        setting: &RuleSetting,
+        result: &mut CheckResult,
+    ) -> Result<()> {
+        if let Some(provenance) = self.provenance {
+            provenance.ensure_binding(snapshot, &result.id)?;
+        } else if setting.provenance.is_some() {
+            bail!("Configured provenance evidence is unavailable");
+        }
+        if let Some(git) = self.git_trailers {
+            git.ensure_binding(snapshot)?;
+            result
+                .metadata
+                .insert("git_trailers".into(), git.evidence().clone());
+        }
+        Ok(())
     }
 }
 

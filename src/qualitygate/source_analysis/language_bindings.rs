@@ -256,12 +256,12 @@ impl Go {
         Ok(Self { exits, unsafe_uses })
     }
 
-    pub fn matches(&self, id: &str, node: Node<'_>) -> bool {
-        match id {
-            "go-os-exit" => self.exits.contains(&node.id()),
-            "go-unsafe-package" => self.unsafe_uses.contains(&node.id()),
-            _ => false,
-        }
+    pub fn calls_exit(&self, node: Node<'_>) -> bool {
+        self.exits.contains(&node.id())
+    }
+
+    pub fn uses_unsafe(&self, node: Node<'_>) -> bool {
+        self.unsafe_uses.contains(&node.id())
     }
 }
 

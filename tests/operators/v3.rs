@@ -628,3 +628,238 @@ fn anchored_and_set_operations_are_strict_about_shapes_and_scalar_types() {
         );
     }
 }
+
+#[test]
+fn v2_conversion_agrees_with_the_original_wire_decoder_on_the_common_language() {
+    use qualitygate::rule_catalog::{operator as v2, operator_v3 as v3};
+    let row = |op: &str| {
+        json!({"op":op,"input":{"op":"entities"},"predicate":{
+        "op":"matches","pattern":"^.*/[0-9]+$","value":{"op":"field","name":"path"}}})
+    };
+    let filter = row("filter");
+    for wire in [
+        json!({"op":"or","args":[row("any"),row("all")]}),
+        json!({"op":"not","arg":{"op":"bool","value":false}}),
+        json!({"op":"and","args":[{"op":"compare","relation":"ge","left":{"op":"count","input":filter},"right":{"op":"number","value":i64::MIN}},
+            {"op":"in","value":{"op":"number","value":i64::MAX},"set":[{"type":"number","value":i64::MAX}]}]}),
+        json!({"op":"in","value":{"op":"string","value":"路径"},"set":[{"type":"string","value":"路径"}]}),
+        json!({"op":"in","value":{"op":"bool","value":false},"set":[{"type":"bool","value":true}]}),
+    ] {
+        let typed: v3::Expr = serde_json::from_value(wire.clone()).unwrap();
+        let converted = typed.legacy().unwrap();
+        let decoded: v2::Expr = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&converted).unwrap(), wire);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
+        let checked = converted.validate().unwrap();
+        let original = decoded.validate().unwrap();
+        assert_eq!(checked.requires_path, original.requires_path);
+        assert!(checked.patterns.keys().eq(original.patterns.keys()));
+    }
+}
+
+#[test]
+fn v2_conversion_enforces_depth_width_size_and_byte_budgets_before_copying() {
+    use qualitygate::rule_catalog::{operator as v2, operator_v3::Expr};
+    let yes = Expr::Bool { value: true };
+    let mut nested = yes.clone();
+    for _ in 0..v2::MAX_DEPTH {
+        nested = Expr::Not {
+            arg: Box::new(nested),
+        };
+    }
+    assert!(nested.legacy().unwrap().validate().is_ok());
+    let group = |n| Expr::Or {
+        args: vec![yes.clone(); n],
+    };
+    let nodes = |last| Expr::And {
+        args: vec![group(64), group(64), group(64), group(last)],
+    };
+    assert!(nodes(59).legacy().unwrap().validate().is_ok());
+    let text = |n| Expr::String {
+        value: "文".repeat(n),
+    };
+    let member = |n| Expr::In {
+        value: Box::new(yes.clone()),
+        set: vec![v2::Scalar::Bool(true); n],
+    };
+    let pattern = |n| Expr::Matches {
+        value: Box::new(text(1)),
+        pattern: "x".repeat(n),
+    };
+    assert!(member(64).legacy().unwrap().validate().is_ok());
+    assert!(text(1365).legacy().is_ok());
+    assert!(pattern(1024).legacy().is_ok());
+    for (expr, reason) in [
+        (
+            Expr::Not {
+                arg: Box::new(nested),
+            },
+            "depth",
+        ),
+        (nodes(60), "256 nodes"),
+        (group(65), "1..64"),
+        (text(1366), "4096"),
+        (member(65), "1..64"),
+        (
+            Expr::In {
+                value: Box::new(text(1)),
+                set: vec![v2::Scalar::String("a".repeat(4097))],
+            },
+            "4096",
+        ),
+        (pattern(1025), "1024"),
+    ] {
+        let error = expr.legacy().expect_err("unbounded V2 conversion");
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+// Every version runs the complete language it publishes against the same two files.
+// A new operator must be represented in an executable example before this test passes.
+fn all_operators(version: u32) -> Value {
+    let path = json!({"op":"field","name":"path"});
+    let selected = json!({"op":"filter","input":{"op":"entities"},"predicate":
+        {"op":"matches","value":path,"pattern":"^src/"}});
+    let mut clauses = vec![
+        json!({"op":"all","input":selected,"predicate":{"op":"in","value":path,
+            "set":[{"type":"string","value":"src/a.rs"}]}}),
+        json!({"op":"or","args":[{"op":"not","arg":{"op":"bool","value":true}},
+            {"op":"any","input":{"op":"entities"},"predicate":{
+                "op":"compare","left":path,"relation":"eq","right":{"op":"string","value":"src/a.rs"}}}]}),
+        json!({"op":"compare","left":{"op":"count","input":selected},"relation":"eq","right":{"op":"number","value":1}}),
+    ];
+    if version >= 3 {
+        let bound = json!({"op":"field","of":{"op":"var","name":"item"},"name":"path"});
+        let prefix = json!({"op":"replace_prefix","value":bound,"from":"src/","to":"tests/"});
+        let suffix = json!({"op":"replace_suffix","value":prefix,"from":".rs","to":".md"});
+        let mapped = json!({"op":"map","input":{"op":"entities"},"as":"item","body":suffix});
+        let docs =
+            json!({"op":"map","input":{"op":"source","name":"tests"},"as":"item","body":path});
+        let expected = json!({"op":"distinct","input":mapped});
+        clauses.push(json!({"op":"subset","left":expected,"right":docs}));
+        clauses.push(json!({"op":"contains","input":docs,"value":{"op":"concat","args":[
+            {"op":"string","value":"tests/"},{"op":"replace","value":{"op":"string","value":"a.rs"},"from":"rs","to":"md"}]}}));
+        clauses.push(
+            json!({"op":"compare","relation":"eq","right":{"op":"number","value":0},
+            "left":{"op":"count","input":{"op":"difference","left":expected,"right":docs}}}),
+        );
+    }
+    if version == 4 {
+        clauses.push(
+            json!({"op":"compare","relation":"lt","left":{"op":"number","value":1},
+            "right":{"op":"decimal","value":{"coefficient":"1000000001","scale":9}}}),
+        );
+    }
+    json!({"op":"and","args":clauses})
+}
+
+fn check_operator_set(version: u32, expression: &Value) {
+    use qualitygate::rule_catalog::{operator as v2, operator_v3 as v3};
+    use std::collections::BTreeSet;
+
+    let schema = qualitygate::config::rule_schema::document_version(version).unwrap();
+    let expected: BTreeSet<String> =
+        serde_json::from_value(schema["$defs"]["expression"]["properties"]["op"]["enum"].clone())
+            .unwrap();
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![expression];
+    while let Some(node) = stack.pop() {
+        if let Some(op) = node["op"].as_str() {
+            seen.insert(op.to_owned());
+            if version == 3 {
+                let typed: v3::Expr = serde_json::from_value(node.clone()).unwrap();
+                let old = serde_json::from_value::<v2::Expr>(node.clone());
+                let converted = v2::Expr::try_from(&typed);
+                match (old, converted) {
+                    (Ok(decoded), Ok(converted)) => {
+                        assert_eq!(json!(decoded), json!(converted));
+                    }
+                    (Err(_), Err(error)) => {
+                        let path = error.instance_path.strip_prefix("/expression").unwrap();
+                        assert!(node.pointer(path).is_some(), "{path} in {node}");
+                    }
+                    mismatch => panic!("V2 wire compatibility mismatch for {op}: {mismatch:?}"),
+                }
+            }
+        }
+        match node {
+            Value::Object(map) => stack.extend(map.values()),
+            Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, expected);
+}
+
+#[tokio::test]
+async fn every_published_operator_runs_in_both_editable_and_validated_rules() {
+    use qualitygate::{
+        config::rule_schema, domain::Verdict, rule_evaluation::custom_rules, snapshot,
+    };
+    let repo = fixture();
+    for path in ["src/a.rs", "tests/a.md"] {
+        let file = repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "sample\n").unwrap();
+    }
+    let snapshot = snapshot::capture(
+        repo.path(),
+        &snapshot::Selection::Worktree {
+            base: "HEAD".into(),
+        },
+    )
+    .await
+    .unwrap();
+    for version in 2..=4 {
+        let expression = all_operators(version);
+        check_operator_set(version, &expression);
+        let mut declaration = rule(expression);
+        declaration["schema_version"] = json!(version);
+        declaration["when"]["change"] = json!("all");
+        declaration["applies_to"]["paths"] = json!(["src/a.rs"]);
+        if version == 2 {
+            declaration.as_object_mut().unwrap().remove("sources");
+        } else {
+            declaration["sources"]["tests"]["applies_to"]["paths"] = json!(["tests/a.md"]);
+        }
+        if version == 4 {
+            declaration["assertion"] = declaration
+                .as_object_mut()
+                .unwrap()
+                .remove("expression")
+                .unwrap();
+        }
+        let checked =
+            rule_schema::parse_validated(&serde_json::to_vec(&declaration).unwrap()).unwrap();
+        let direct = custom_rules::evaluate(checked.definition(), &Default::default(), &snapshot);
+        let prepared = custom_rules::evaluate_validated(
+            &checked,
+            &Default::default(),
+            &snapshot,
+            &Default::default(),
+        );
+        assert_eq!(
+            direct.verdict,
+            Some(Verdict::Pass),
+            "V{version}: {direct:?}"
+        );
+        assert_eq!(json!(direct), json!(prepared));
+    }
+}
+
+#[test]
+fn raw_source_and_variable_names_cannot_expand_rejection_messages() {
+    for op in ["source", "var"] {
+        let expr = json!({"op":op, "name":"a".repeat(65536)});
+        let (v3, v4) = evaluate_paths(&expr, &[], &[]);
+        for error in [v3.unwrap_err(), v4.unwrap_err()] {
+            let message = error.to_string();
+            assert!(
+                message.len() < 128,
+                "unexpected diagnostic size {}",
+                message.len()
+            );
+            assert!(message.contains("64"), "{message}");
+        }
+    }
+}

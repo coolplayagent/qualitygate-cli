@@ -11,6 +11,7 @@ pub const LANGUAGE_PACK_VERSION: &str = "1.25.2";
 pub const LINUX_RUST_PARSER_DIGEST: &str =
     "sha256:43b4551eedd58c54397f9571cacdefdac2ec077eaceb00a43977563c605d03f6";
 pub const MAX_RECORDS: usize = 50_000;
+pub const MAX_SOURCE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_FACT_BYTES: usize = 32 * 1024 * 1024;
 
 /// Whether acquisition retains every serialized score accepted by a source.
@@ -100,6 +101,14 @@ pub struct Location {
     pub symbol: String,
 }
 
+impl Location {
+    pub fn spans_at_least(&self, lines: u32) -> bool {
+        self.start_line > 0
+            && self.end_line >= self.start_line
+            && self.end_line - self.start_line + 1 >= lines as usize
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 pub struct MetricDefinition {
@@ -130,6 +139,16 @@ pub struct ClonePairFact {
     pub measurement: String,
     pub left_nodes: i64,
     pub right_nodes: i64,
+}
+
+impl ClonePairFact {
+    pub fn meets_line_minimum(&self, lines: u32) -> bool {
+        self.left.spans_at_least(lines) && self.right.spans_at_least(lines)
+    }
+
+    pub fn meets_node_minimum(&self, nodes: u32) -> bool {
+        self.left_nodes >= i64::from(nodes) && self.right_nodes >= i64::from(nodes)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,12 +291,7 @@ impl OutputSpec {
                 "Native adapters cannot consume generic execution context"
             );
         }
-        ensure!(self.minimum_lines > 0, "minimum_lines must be positive");
-        self.similarity_floor.validate()?;
-        ensure!(
-            self.similarity_floor >= zero() && self.similarity_floor <= Decimal::from_i64(1),
-            "Similarity floor must be a ratio"
-        );
+        validate_acquisition_bounds(self.minimum_lines, &self.similarity_floor)?;
         if let Some(id) = &self.coverage_producer {
             validate_text(id)?;
         }
@@ -301,14 +315,7 @@ impl OutputSpec {
             }
             ToolFormat::ToolFacts => {}
         }
-        ensure!(self.metrics.len() <= 64, "Too many metric definitions");
-        let mut names = BTreeSet::new();
-        for metric in &self.metrics {
-            validate_text(&metric.metric)?;
-            validate_text(&metric.unit)?;
-            validate_text(&metric.measurement)?;
-            ensure!(names.insert(&metric.metric), "Duplicate metric definition");
-        }
+        validate_metric_definitions(&self.metrics)?;
         if self.adapter == ToolFormat::ToolFacts && self.schema == FactSchema::FunctionMetric {
             ensure!(
                 !self.metrics.is_empty(),
@@ -376,6 +383,30 @@ pub struct CoverageEvidence {
     pub inputs: BTreeMap<String, String>,
 }
 
+/// These bounds belong to the envelope, including metric reports with no records.
+pub fn validate_acquisition_bounds(minimum_lines: u32, floor: &Decimal) -> Result<()> {
+    ensure!(minimum_lines > 0, "minimum_lines must be positive");
+    floor.validate()?;
+    ensure!(
+        (zero()..=Decimal::from_i64(1)).contains(floor),
+        "Similarity floor must be a ratio"
+    );
+    Ok(())
+}
+
+/// Every producer and captured collection names at most one definition per metric.
+pub fn validate_metric_definitions(metrics: &[MetricDefinition]) -> Result<()> {
+    ensure!(metrics.len() <= 64, "Too many metric definitions");
+    let mut names = BTreeSet::new();
+    for metric in metrics {
+        validate_text(&metric.metric)?;
+        validate_text(&metric.unit)?;
+        validate_text(&metric.measurement)?;
+        ensure!(names.insert(&metric.metric), "Duplicate metric definition");
+    }
+    Ok(())
+}
+
 pub fn validate_text(text: &str) -> Result<()> {
     ensure!(
         !text.trim().is_empty() && text.len() <= 4096 && !text.chars().any(char::is_control),
@@ -398,10 +429,7 @@ pub fn validate_path(path: &str) -> Result<()> {
 pub fn validate_location(location: &Location) -> Result<()> {
     validate_path(&location.file)?;
     validate_text(&location.symbol)?;
-    ensure!(
-        location.start_line > 0 && location.end_line >= location.start_line,
-        "Invalid fact source range"
-    );
+    ensure!(location.spans_at_least(1), "Invalid fact source range");
     Ok(())
 }
 

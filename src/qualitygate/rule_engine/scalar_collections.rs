@@ -1,9 +1,10 @@
-//! Shared scalar semantics and fallible indexing for V3 and V4. The caller
-//! supplies the clock and source location adapter. Only the numeric type varies.
+//! Scalar semantics, bounded collection work and expression evidence for V3 and V4.
+//! Each evaluator supplies its clock, numeric type and source locations.
 use crate::domain::operator::{MAX_ENTITIES, MAX_FACT_BYTES, MAX_SCAN_BYTES, MAX_STEPS, Relation};
+use crate::rule_catalog::expression_node::{Replacement, SetOperation};
 use anyhow::{Result, bail, ensure};
 use serde::Serialize;
-use std::{cmp::Ordering, fmt::Display, sync::Arc};
+use std::{cmp::Ordering, collections::BTreeMap, fmt::Display, sync::Arc};
 
 /// Input facts and literals outlive the evaluation. Only computed text
 /// needs shared ownership when a variable or collection retains a copy.
@@ -36,6 +37,18 @@ pub enum Atom<'a, N> {
     Text(Text<'a>),
     Entity(usize),
 }
+
+impl<'a, N> Atom<'a, N> {
+    /// Only path fields and direct replacements can be previewed in reports.
+    /// Never preview source text, names or arbitrary string expressions.
+    pub fn path(self) -> Result<Self> {
+        match self {
+            Self::Text(Text::Input(value)) => Ok(Self::Text(Text::Path(value))),
+            _ => bail!("Expected a path string"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Item<'a, N> {
     pub atom: Atom<'a, N>,
@@ -58,6 +71,14 @@ enum ScalarIndex {
     Presorted(Vec<usize>),
     Ordered(Vec<usize>),
 }
+
+/// An index and its cursor must never outlive or be applied to other values.
+pub(crate) struct Membership<Items> {
+    items: Items,
+    index: Option<ScalarIndex>,
+    hint: Option<usize>,
+}
+
 impl<'a, N> Value<'a, N> {
     pub fn item(self) -> Result<Item<'a, N>> {
         match self {
@@ -83,22 +104,34 @@ impl<'a, N> Value<'a, N> {
             _ => bail!("Expected string"),
         }
     }
-    /// Only actual path fields and direct replacements of them can be previewed.
-    /// Do not copy source text, names or arbitrary string expressions into reports.
-    pub fn path(self) -> Result<Self> {
-        let mut item = self.item()?;
-        let Atom::Text(Text::Input(path)) = item.atom else {
-            bail!("Expected a path string")
-        };
-        item.atom = Atom::Text(Text::Path(path));
-        Ok(Self::Item(item))
-    }
     pub fn scalar(atom: Atom<'a, N>, current: Option<&Item<'a, N>>) -> Self {
         Self::Item(Item {
             atom,
             origin: current.and_then(|v| v.origin),
         })
     }
+}
+
+/// The location type preserves version-specific evidence, including V4 related locations.
+#[derive(Debug, Serialize)]
+pub struct Outcome<L> {
+    pub passed: bool,
+    pub operations: usize,
+    pub scanned_bytes: usize,
+    pub materialized_bytes: usize,
+    pub entities: usize,
+    pub sources: BTreeMap<String, usize>,
+    pub false_observations: Vec<Observation<L>>,
+    pub omitted_observations: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_items: Option<MissingItems<L>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Observation<L> {
+    pub expression_path: String,
+    pub current: Option<L>,
+    pub bindings: BTreeMap<String, L>,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,22 +150,16 @@ pub struct MissingItems<L> {
     pub samples: Vec<MissingItem<L>>,
 }
 
-pub enum Replacement {
-    All,
-    Prefix,
-    Suffix,
-}
-pub enum SetOperation {
-    Subset,
-    Difference,
-}
+const MAX_RETAINED_OBSERVATIONS: usize = 64;
 
 pub struct Work<'a, L> {
     expired: &'a dyn Fn() -> bool,
-    pub operations: usize,
-    pub scanned_bytes: usize,
-    pub materialized_bytes: usize,
-    pub missing_items: Option<MissingItems<L>>,
+    operations: usize,
+    scanned_bytes: usize,
+    materialized_bytes: usize,
+    missing_items: Option<MissingItems<L>>,
+    observations: Vec<Observation<L>>,
+    omitted: usize,
 }
 
 impl<'a, L> Work<'a, L> {
@@ -143,15 +170,86 @@ impl<'a, L> Work<'a, L> {
             scanned_bytes: 0,
             materialized_bytes: 0,
             missing_items: None,
+            observations: Vec::new(),
+            omitted: 0,
         }
     }
-    pub fn deadline(&self) -> Result<()> {
+
+    /// Keep paths on the stack and resolve locations only for retained observations.
+    #[inline]
+    pub fn observe<N>(
+        &mut self,
+        value: &Value<'_, N>,
+        pointer: impl Display,
+        current: Option<&Item<'_, N>>,
+        variables: &[(&str, Item<'_, N>)],
+        locate: impl Fn(usize) -> L,
+    ) {
+        let Value::Item(Item {
+            atom: Atom::Bool(false),
+            ..
+        }) = value
+        else {
+            return;
+        };
+        if self.observations.len() >= MAX_RETAINED_OBSERVATIONS {
+            self.omitted += 1;
+            return;
+        }
+        self.record(pointer, current, variables, locate);
+    }
+
+    #[cold]
+    fn record<N>(
+        &mut self,
+        pointer: impl Display,
+        current: Option<&Item<'_, N>>,
+        variables: &[(&str, Item<'_, N>)],
+        locate: impl Fn(usize) -> L,
+    ) {
+        self.observations.push(Observation {
+            expression_path: pointer.to_string(),
+            current: current.and_then(|item| item.origin).map(&locate),
+            bindings: variables
+                .iter()
+                .filter_map(|(name, item)| {
+                    item.origin.map(|index| ((*name).to_owned(), locate(index)))
+                })
+                .collect(),
+        });
+    }
+
+    pub fn finish(
+        self,
+        passed: bool,
+        ranges: BTreeMap<&str, std::ops::Range<usize>>,
+    ) -> Result<Outcome<L>> {
+        let sources: BTreeMap<_, _> = ranges
+            .into_iter()
+            .map(|(name, range)| (name.to_owned(), range.len()))
+            .collect();
+        self.deadline()?;
+        Ok(Outcome {
+            passed,
+            operations: self.operations,
+            scanned_bytes: self.scanned_bytes,
+            materialized_bytes: self.materialized_bytes,
+            entities: sources.values().sum(),
+            sources,
+            false_observations: self.observations,
+            omitted_observations: self.omitted,
+            missing_items: self.missing_items,
+        })
+    }
+
+    fn deadline(&self) -> Result<()> {
         ensure!(
             !(self.expired)(),
             "Expression exceeded its 30-second deadline"
         );
         Ok(())
     }
+    #[inline]
     pub fn step(&mut self, count: usize) -> Result<()> {
         self.deadline()?;
         self.operations = self.operations.saturating_add(count);
@@ -163,6 +261,10 @@ impl<'a, L> Work<'a, L> {
     }
     pub fn scan(&mut self, bytes: usize) -> Result<()> {
         self.deadline()?;
+        self.charge_scan(bytes)
+    }
+
+    fn charge_scan(&mut self, bytes: usize) -> Result<()> {
         self.scanned_bytes = self.scanned_bytes.saturating_add(bytes);
         ensure!(
             self.scanned_bytes <= MAX_SCAN_BYTES,
@@ -202,7 +304,9 @@ impl<'a, L> Work<'a, L> {
             (Atom::Number(a), Atom::Number(b)) => a.cmp(b),
             (Atom::Text(a), Atom::Text(b)) => {
                 let (a, b) = (a.as_str(), b.as_str());
-                self.scan(a.len().saturating_add(b.len()))?;
+                // step checked the deadline for this comparison. Charge both
+                // operands before looking at any bytes, even for equal inputs.
+                self.charge_scan(a.len().saturating_add(b.len()))?;
                 a.cmp(b)
             }
             _ => bail!("Inconsistent scalar comparison"),
@@ -479,9 +583,69 @@ impl<'a, L> Work<'a, L> {
         });
     }
 
+    /// For a modest loop, reuse the projected values without sorting them.
+    /// Sorting can charge long values against one another even when every
+    /// needle is short. Build an index only if repeating just the source
+    /// visits and linear comparisons would exhaust the remaining step budget.
+    pub(crate) fn projected_column<N: Ord + 'a>(
+        &mut self,
+        items: Vec<Item<'a, N>>,
+        queries: usize,
+    ) -> Result<Membership<Vec<Item<'a, N>>>> {
+        let comparisons = items.len().saturating_mul(queries);
+        if comparisons <= MAX_STEPS.saturating_sub(self.operations) / 2 {
+            return Ok(Membership {
+                items,
+                index: None,
+                hint: None,
+            });
+        }
+        self.membership(items, queries)
+    }
+
+    /// Build a search plan for the number of expected queries. Set operations
+    /// borrow their right operand. A loop can instead own one projected column.
+    fn membership<N: Ord + 'a, Items: AsRef<[Item<'a, N>]>>(
+        &mut self,
+        items: Items,
+        queries: usize,
+    ) -> Result<Membership<Items>> {
+        let right = items.as_ref();
+        // Keep direct scans for few lookups. Otherwise share the fallible
+        // ordered index with distinct, including its bounded small-set probe.
+        let scan_limit = 2 * right.len().max(1).ilog2() as usize + 1;
+        let index = (queries > scan_limit)
+            .then(|| self.scalar_index(right))
+            .transpose()?;
+        // Save the sort first. Start at the end (an empty probe window)
+        // so the initial lookup does a normal binary search.
+        let hint = match &index {
+            Some(ScalarIndex::Presorted(_))
+                if queries <= right.len() * NEIGHBOR_LIMIT
+                    && right.len() <= queries * NEIGHBOR_LIMIT =>
+            {
+                Some(right.len())
+            }
+            _ => None,
+        };
+        Ok(Membership { items, index, hint })
+    }
+
+    pub(crate) fn lookup<N: Ord + 'a>(
+        &mut self,
+        membership: &mut Membership<impl AsRef<[Item<'a, N>]>>,
+        value: &Item<'a, N>,
+    ) -> Result<bool> {
+        let items = membership.items.as_ref();
+        match &membership.index {
+            Some(index) => self.indexed_contains(items, index, value, &mut membership.hint),
+            None => self.contains(items, value),
+        }
+    }
+
     /// Subset checks every left occurrence. Difference keeps the first origin
     /// per distinct value. Both evaluate the right operand even for an empty left.
-    pub fn set_operation<N: Ord + Clone>(
+    pub fn set_operation<N: Ord + Clone + 'a>(
         &mut self,
         mut left: Vec<Item<'a, N>>,
         right: &[Item<'a, N>],
@@ -493,31 +657,10 @@ impl<'a, L> Work<'a, L> {
         self.deadline()?;
         let difference = matches!(mode, SetOperation::Difference);
         let mut missing = 0;
-        // Keep direct scans for few lookups. Otherwise share the fallible
-        // ordered index with distinct, including its bounded small-set probe.
-        let scan_limit = 2 * right.len().max(1).ilog2() as usize + 1;
-        let index = (left.len() > scan_limit)
-            .then(|| self.scalar_index(right))
-            .transpose()?;
-        // Save the sort first. Start at the end (an empty probe window)
-        // so the initial lookup does a normal binary search.
-        let mut hint = match &index {
-            Some(ScalarIndex::Presorted(_))
-                if left.len() <= right.len() * NEIGHBOR_LIMIT
-                    && right.len() <= left.len() * NEIGHBOR_LIMIT =>
-            {
-                Some(right.len())
-            }
-            _ => None,
-        };
+        let mut membership = self.membership(right, left.len())?;
         for index_left in 0..left.len() {
             let item = &left[index_left];
-            let found = if let Some(index) = &index {
-                self.indexed_contains(right, index, item, &mut hint)?
-            } else {
-                self.contains(right, item)?
-            };
-            if !found {
+            if !self.lookup(&mut membership, item)? {
                 if difference {
                     // Compact in place. Only unmatched values need ordering
                     // and deduplication, often none in correspondence checks.

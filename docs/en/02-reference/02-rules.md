@@ -507,6 +507,22 @@ source approval. The CLI adds semantic validation for Rust regex/glob syntax,
 confined paths, unique identities, exact source-section hashes, capability
 combinations, and finite budgets.
 
+### Locate errors in a validation report
+
+Run `qualitygate rules validate candidate.yaml --format json` and inspect
+`files[].issues[]`. A completed validation of an invalid declaration returns
+`decision: fail`. Semantic issues use `stage: semantic` and a null `schema_path`.
+The `instance_path` is a JSON Pointer into the candidate. Array indices start at
+zero. For example, `/sources/imports/language/1` identifies the second language
+of a named selector and `/assertion/predicate/pattern` identifies a V4 predicate's
+regex. A document-level issue can have an empty path. Validate the corrected
+candidate again. Validation leaves the active policy unchanged.
+
+Keep `then.min_count` at or below `then.max_count`. Use up to 256 unique,
+normalized repository-relative file names in `then.required_paths`. Put globs in
+`applies_to.paths`. The direct Rust API also checks these constraints and blocks
+evaluation on invalid input.
+
 ## Select the rule protocol
 
 Qualitygate 1.0.0 keeps v1/v2 compatibility and publishes V3 named collections
@@ -550,7 +566,9 @@ run. Existing fixed assertions remain additive, including marker retention and
 dependency checks. Expression collections contain triggered entities selected
 by the rule, and do not expand the adapter's semantic knowledge.
 
-Type/shape validation covers every branch. Fact collection must complete before
+V2–V4 validate every branch and check fields against the source of each binding.
+Commits supply `name` and `text`. Reading `path` from a commit is invalid even
+when the current selection contains no commits. Fact collection must complete before
 evaluation; declared dependency/provenance inputs must retain their binding.
 Complete empty sets have defined semantics: all is true, any false and count
 zero. Explicit counting prevents vacuous success when at least one entity is
@@ -674,6 +692,17 @@ This avoids a separate pass over repeated long strings on the left. All
 comparisons and scans use the same budgets. An exhausted budget still leaves
 the result incomplete.
 
+To check whether every file path occurs in a documentation source, use
+`contains` as the predicate of `all`. Map the documentation rows to `path`
+and look up the current file's `path`. V3 and V4 can read that column once per
+loop when `contains` is the direct predicate of `all`, `any` or `filter`, or
+the direct body of `map`. The column must map unfiltered `entities` or a
+named source to a field on its own row, implicitly or by its bound variable.
+Projections with outer references, filters or calculations run for each row.
+Every lookup still evaluates its value and retains its own bindings and false
+observations. Operation and scan counts reflect the work performed. A missing
+required field or an exhausted budget still prevents a verdict.
+
 ## V4: typed tool-fact assertions
 
 The development runtime advertises `rules.operators.v4` and exports
@@ -689,6 +718,21 @@ one run. Missing/stale evidence blocks consumers. Clone acquisition filters
 must cover the explicitly requested source universe; verified empty collections
 retain normal `all`/`any`/`count` semantics. Neither support nor complete tool
 execution establishes that every design principle is satisfied.
+
+Read `target` and `configuration` only when the corresponding `fact_sources`
+declaration supplies them. A configuration requires a target. Every declared
+collection must pass evidence checks before consumer filtering.
+
+Both tool facts v1 report types require `minimum_lines` of at least 1 and a
+canonical decimal `similarity_floor` in the inclusive range 0 to 1. Omitted
+values default to 1 and 0 respectively. Empty metric reports must also meet
+these bounds. For Rust, the inventory must cover every supported function in
+the declared files. Each function needs exactly one observation for every
+declared metric. With zero similarity floor and zero minimum nodes, clone
+records must cover every unordered pair of functions meeting the minimum line
+count. Dryer identifies an endpoint by file and line range. If that identifies
+two functions, the evidence is incomplete. Missing functions, duplicate metrics
+and out-of-range locations block the rule without a verdict.
 
 See [the V4 reference and example](../../../skills/qualitygate-cli/references/operators-v4.md)
 for fields, exact decimals, selection bounds and resource limits. Use the

@@ -1,8 +1,8 @@
 # 工具事实与可组合断言规格
 
-**文档版本 v0.3 · 2026-11-18**
+**文档版本 v0.4 · 2026-12-17**
 
-本次实现复核基线为 `4d8537e24138c1fc4b2dcbfd3d21682fc0191fad`。
+初次实现复核基线为 `4d8537e24138c1fc4b2dcbfd3d21682fc0191fad`。
 
 状态：**首期已实现**。实现包含工具事实 v1、V4 断言、Rust 函数范围内的
 crapper/dryer 适配与桥接入口。下表登记对应测试；真实工具执行与生产试点分别记录，
@@ -12,6 +12,9 @@ TFA-02 要求生产者在发布前拒绝 `minimum_lines: 0`，即使未选择消
 `generic_pair_inventory_and_record_semantics_cannot_be_silently_weakened` 覆盖声明、归一化及正例 Schema；
 `one_completed_producer_feeds_two_rules_with_independent_threshold_verdicts` 核对保留产物。
 [历史复现记录](../design/rule-engine-and-tool-builders.md#已复现的契约差异)。
+
+本轮补充直接传入 `RuleFacts`、空记录和同一行多个函数的验收条件。TFA-A21 至
+TFA-A23 分别核对字段、记录和快照，沿用现有的 Schema 和完整空集合语义。
 
 本文是 TFA-01 至 TFA-08 的唯一行为规范。对应设计见
 [工具事实与断言设计](../design/tool-facts-and-assertions.md)，
@@ -121,6 +124,9 @@ TFA-02 要求生产者在发布前拒绝 `minimum_lines: 0`，即使未选择消
 5. 数值及其比较严格遵守 TFA-02，不另设工具专有的隐式转换或容差。
 6. V4 实现可复用现有引擎，但 V1–V3 必须继续使用其原有验证及求值语义。
    旧 runtime 对 V4 明确报告不支持，不能降级成 text rule 或空 pass。
+7. 项目规则中的 `target` 和 `configuration` 字段分别要求工具来源声明对应范围。
+   验证器按词法绑定追踪原始来源，即使没有记录或断言的另一分支已为真，也要检查字段。
+   提交实体没有文件路径，V2–V4 项目规则不得读取其 `path`。
 
 ## TFA-05：完整性、范围、空集合与预算
 
@@ -148,6 +154,14 @@ TFA-02 要求生产者在发布前拒绝 `minimum_lines: 0`，即使未选择消
    保留已有 bounded diagnostics 和 incomplete 行为，明确报告实际执行边界。
 8. 快照、policy、工具身份和产物的校验继续由既有能力边界承担。
    新 adapter 不得自行绕过 InputGuard、受限路径或最终证据重验证。
+9. 直接向规则入口提供 `RuleFacts` 时，消费方必须在筛选前复核生产者、快照、
+   范围、摘要格式和未过滤的记录。每项声明的指标与每个函数必须有唯一的对应记录。
+   未按相似度或节点数过滤的克隆库存必须覆盖满足行数下限的所有无序函数对。
+   原生报告若只提供文件与行号，引用的端点必须能唯一确定函数。
+10. 消费方按已捕获的文件独立核对 Rust 函数库存。零记录、函数总数相同或位置在文件内
+    均不能代替逐项核对。复用解析结果仍要检查采集期限并按每份库存计算输入开销。
+    直接入参没有原始报告或完整输出声明，不能认证未列出的文件、crate 根、执行凭据
+    和报告原始字节。这些义务由生产者执行与最终证据复核承担。
 
 ## TFA-06：候选工具的接纳边界
 
@@ -252,6 +266,9 @@ TFA-02 要求生产者在发布前拒绝 `minimum_lines: 0`，即使未选择消
 | TFA-A18 | TFA-03、06 | crapper 使用有效的零覆盖率报告保留 coverage=0；缺失或不完整覆盖率报告产生 incomplete，不能伪造零。 | implemented |
 | TFA-A19 | TFA-03、06 | dryer 以 0.82 采集过滤而消费规则要求 0.80 时被拒绝；完整采集后 0.81 的 pair 应使该规则失败。 | implemented |
 | TFA-A20 | TFA-05、06 | dryer 的最小行数、节点数和实体排除随范围保留；要求未采集的小函数或闭包时报告能力不足，不以空结果通过。 | implemented |
+| TFA-A21 | TFA-04、05 | 有效空集合保留原语义。缺少目标或配置声明的字段读取在空集合和嵌套绑定中均被拒绝。 | implemented |
+| TFA-A22 | TFA-02、05、06 | 采集下限对两类信封均生效，空指标报告也须核对。缺失或重复指标、未过滤配对缺项、同一行有歧义的克隆端点、错误快照或摘要格式不能经筛选后通过。 | implemented |
+| TFA-A23 | TFA-05、06 | 核对捕获的源码，拒绝空报、同名异址、错报方法和解析失败。更换文件内容使缓存失效，缓存命中仍受预算约束。 | implemented |
 
 ### 实现到测试索引
 
@@ -265,6 +282,9 @@ TFA-02 要求生产者在发布前拒绝 `minimum_lines: 0`，即使未选择消
 | A10、A15、A19、A20 | [生产者、目标与采集范围校验](../../src/qualitygate/rule_catalog/tool_source_validation.rs)、[规则事实选择](../../src/qualitygate/rule_engine/custom_rules/expression_v4.rs) |
 | A14 | [只接纳两类事实 Schema 的协议](../../src/qualitygate/tool_evidence/contracts.rs)、[桥接程序拒绝 mutator](../../tests/tool_bridge.rs) |
 | A16 | [双入口构建合同](../../tests/bazel.rs)、[生产入口登记](../../tests/quality/architecture_entries.rs)、[源码可达性](../../tests/quality/architecture_sources.rs)、[桥接可执行文件](../../tests/tool_bridge.rs) |
+| A21 | [词法绑定与空来源](../../tests/rule_api_compatibility.rs)、[命令行语义定位](../../tests/rule_authoring.rs) |
+| A22 | [采集下限](../../src/qualitygate/tool_evidence/contracts.rs)、[消费方逐项校验](../../src/qualitygate/rule_engine/custom_rules/expression_v4_tests.rs)、[原生与通用报告](../../src/qualitygate/tool_evidence/normalization_tests.rs) |
+| A23 | [函数库存与缓存](../../src/qualitygate/tool_evidence/inventory_tests.rs)、[物理行及字节边界](../../src/qualitygate/tool_evidence/collection_validation.rs) |
 
 库与工作流测试使用受控独立输入；真实上游程序运行、生产误报率与收益不由这些测试推定。
 

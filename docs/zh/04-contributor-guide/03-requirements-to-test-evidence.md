@@ -96,7 +96,7 @@ Issue #100 由 `tests/rule_management.rs` 中的
 
 ## Clean contract 维护
 
-[CLEAN-01–07](../../../codespec/requirements/clean-contracts.md) 的可重复证据：
+下列测试覆盖 [CLEAN-01–11](../../../codespec/requirements/clean-contracts.md)。
 
 | 契约 | 测试证据 |
 | --- | --- |
@@ -106,6 +106,21 @@ Issue #100 由 `tests/rule_management.rs` 中的
 | 包清单与具名夹具登记 | `tests/selfcheck.rs`、配置 selfcheck/catalog-asset 测试和同一 checkout 的 corpus 比较；独立 golden 不由实际执行结果生成。 |
 | 根路径解析的阻塞边界 | `check_preflight::repository_root::tests`、`paths::tests::repository_roots_keep_native_resolution_and_errors`、Unix symlink-root 测试和架构回归样例。 |
 | 跨平台夹具前提 | policy/agent-host 夹具使用规范临时根目录并断言 Git 提交的 CRLF 原始字节；CLI 测试检查索引字节。command/probe 测试分别验证 Unix 内容篡改、Windows 拒写后属性变更导致失效。`env::tests` 使用真实环境入口共用的摘要函数验证 4,096/4,097 项和 1 MiB/+1 字节边界。 |
+| CLEAN-08 · 版本及来源约束 | [公共库测试](../../../tests/rule_api_compatibility.rs)区分执行阻塞、实际违规和 V1 文件规则直接调用成功。覆盖保留名、语法与工具来源重名、恒真断言、缺失绑定及既有 `for_source` 接口。 |
+| CLEAN-09 · 采集与测试移动 | `every_selector_shares_entity_and_byte_allowances_with_the_next_source`、`a_declared_project_capability_needs_current_facts_even_for_an_empty_v1_selection` 和 `moved_tests_keep_the_matched_baseline_declaration_when_equal_bodies_reorder` 分别验证共享预算、快照不匹配和测试身份。[算子测试](../../../tests/operators.rs)验证预算耗尽时保留固定断言违规，用 Rust 集合核对 V3/V4 路径运算，并检查首项结果已确定时后续超限仍会阻塞执行。 |
+| CLEAN-10 · V4 生产者范围 | `producers_require_explicit_dependencies_and_exact_scope_and_measurement`、`metric_sources_check_the_contract_and_validate_records_before_filtering` 和 `clone_source_filters_preserve_both_locations_and_refuse_broader_acquisition_claims` 覆盖生产者声明与实际事实的筛选条件。 |
+| CLEAN-11 · Schema 发布与语法分派 | `published_family_resolves_each_pinned_schema_and_rejects_unsupported_versions` 比对文档和摘要。`syntax_dispatch_rejects_unknown_ids_and_wrong_languages_before_scanning`、[语言样例](../../../tests/internal_language_rules.rs)和[自检](../../../tests/selfcheck.rs)验证规则登记及独立预期结果。 |
+| CLEAN-12 · 表达式证据 | [跨版本对照](../../../tests/operators.rs)检查第 64 条观测、根表达式、嵌套路径替换、筛选后实体序号和变量作用域。[预算单测](../../../src/qualitygate/rule_engine/scalar_collections_tests.rs)核对省略计数、位置解析次数和最终超时。[V4 单测](../../../src/qualitygate/rule_engine/operators_v4_tests.rs)验证精确阈值及关联位置。 |
+| CLEAN-13 · 文件清单 | `file_inventory_assertions_cannot_be_skipped_by_a_delta_selection` 核对四个版本的增量误用及行数边界。`file_selection_distinguishes_missing_changed_bytes_from_deletions_and_exclusions` 区分证据缺失、删除和排除。 |
+| CLEAN-14 · 可执行声明 | [公共接口测试](../../../tests/rule_api_compatibility.rs)比较四个版本的完整报告和恢复前后的目录序列化字节。拒绝 ID 错配、缺少定义、同项双定义和非法断言，另设对照保留 V1 直接选择文件的兼容行为。 |
+| CLEAN-15 · V2 复用与当次事实 | [目录测试](../../../src/qualitygate/rule_catalog/execution_catalog.rs)检查编译结果的共享、释放及丢失时的报错。`prepared_v2_uses_fresh_facts_and_a_new_policy_even_for_the_same_id_and_version` 分别更换文件和同名同版本策略。`parallel_v2_selections_bind_patterns_by_rule_id_in_live_and_frozen_catalogs` 并发核对两条结果相反的规则。[V4 采集测试](../../../src/qualitygate/rule_engine/custom_rules/expression_v4_tests.rs)交替传入有效、过期及不完整的证据。 |
+| CLEAN-16 · 共享遍历 | [算子测试](../../../tests/operators.rs)手工核对布尔结果已确定的表达式仍消耗 16 次操作、31 个扫描字节和 26 个物化字节。100,000 步完成，100,001 步中止。集合判断覆盖布尔值和 2⁵³ 附近的相邻整数。恒真分支不能掩盖集合类型混用或对标量读取字段。[纯 V4 测试](../../../src/qualitygate/rule_engine/assertion_v4.rs)在嵌套绑定中途注入超时，并检查重新执行时的两个来源位置。V3 和 V4 适配器测试验证复用时仍扣除准备耗时。 |
+| CLEAN-17 · 目录生命周期 | [目录测试](../../../src/qualitygate/rule_catalog/execution_catalog.rs)检查共享范围与还原上限。[并发和可编辑规则](../../../tests/rule_api_compatibility.rs)更换选择器、快照、计数上下界和必需路径。[V2 转换测试](../../../tests/operators/v3.rs)与旧解码器对照并检查资源边界。[嵌套转换](../../../src/qualitygate/rule_catalog/operator_v3_tests.rs)在拒绝时保留操作数名称与参数下标。 |
+| CLEAN-18 · 表达式覆盖 | [算子测试](../../../tests/operators/v3.rs)逐版本对照 V2–V4 发布的 Schema，核对每个算子均走过两个入口。[来源测试](../../../src/qualitygate/rule_catalog/operator_tests.rs)在首个非法名称或第 17 个来源停止。 |
+| CLEAN-19 · 字段可用性 | [公开接口测试](../../../tests/rule_api_compatibility.rs)覆盖空提交集合、范围声明与嵌套变量。[命令行测试](../../../tests/rule_authoring.rs)检查被拒绝的操作数、模式或语言的指针，保留原策略。 |
+| CLEAN-20 · 生产者覆盖 | [V4 证据测试](../../../src/qualitygate/rule_engine/custom_rules/expression_v4_tests.rs)覆盖空指标报告的采集下限、筛选前的记录、缺项、重复配对、摘要格式、共享生产者和各来源预算。[归一化测试](../../../src/qualitygate/tool_evidence/normalization_tests.rs)拒绝同一行中有歧义的克隆端点。 |
+| CLEAN-21 · 快照库存 | [库存测试](../../../src/qualitygate/tool_evidence/inventory_tests.rs)更换范围、方法、模块前缀和缓存输入。[集合测试](../../../src/qualitygate/tool_evidence/collection_validation.rs)核对物理行、空库存的字节上限与期限。 |
+| CLEAN-22 · 循环成员查询 | [成员查询测试](../../../tests/operators/membership.rs)覆盖 4,096 次查询、外层绑定、观测顺序、长文本和扫描上限。[V3 测试](../../../src/qualitygate/rule_engine/operators_v3_tests.rs)检查后续缺失字段，[V4 测试](../../../src/qualitygate/rule_engine/operators_v4_tests.rs)核对精确小数和更换输入后的结果。 |
 
 覆盖率、Bazel 与最终快照报告补充上述测试，不将启发式审查信号变为语义证明。
 稳定工具链本地检查和 nightly Miri/ASan 结果单独记录。
@@ -210,6 +225,7 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | OPERATOR-SET-01/02 V3 与 V4 有序投影、4,096 个源码文件、补齐、尾部乱序、重复的 4,000 字节长值及原预算边界 | `tests/operators/v3.rs::ordered_file_sets_report_all_missing_counts_and_repair_within_the_same_budget`, `ordered_sets_keep_duplicates_and_recover_from_late_inversions`, `ordered_prefix_includes_odd_tails_without_reordering_equal_origins`, `reversed_sets_still_fit_the_previous_operation_budget`, `ordered_index_charges_comparisons_and_only_allocates_needed_buffers`, `ordered_lookup_keeps_long_repeated_values_within_the_scan_budget`, `nearby_probes_keep_the_predecessor_of_repeated_gaps` |
 | OPERATOR-SET-02 V3/V4 首尾替换、有序差集、缺项预览上限及量纲校验 | `tests/operators/v3.rs::{anchored_paths_and_missing_origins_agree_across_both_operator_versions, anchored_and_set_operations_are_strict_about_shapes_and_scalar_types}`, `set_operations_agree_with_a_linear_oracle_across_index_thresholds`, `empty_and_invalid_inputs_cannot_bypass_evaluation_errors`, `rule_engine::scalar_collections::tests`, `rule_catalog::operator_v4::tests::difference_preserves_measurement_dimensions_for_later_operators` |
 | OPERATOR-02 | `tests/operators/v3.rs` (via `tests/operators.rs`): named source correspondence, unchanged tests, staged/path scope, source/policy changes, schema/generation compatibility, missing facts and exhaustion; `rule_catalog::operator_v3::tests` and `rule_engine::operators_v3::tests`: lexical typing, projection, set operations, UTF-8, provenance and shared budgets; `rule_engine::custom_rules::selection::tests`: shared acquisition limits, reservations before copying and inherited syntax deadlines; `v3_acquisition_exhaustion_keeps_prior_violations_and_never_claims_complete_inputs`: incomplete acquisition retains fixed findings. |
+| TFA-A03 · 精确小数排序 | [十进制测试](../../../src/qualitygate/tool_evidence/decimal_tests.rs)核对符号、零、相同前缀、38 位系数及最多 18 位小数。[V4 测试](../../../src/qualitygate/rule_engine/operators_v4_tests.rs)区分只在第 18 位小数不同的投影测量值。 |
 | TFA-02/03/04/05：V4 类型化事实、精确观测与显式 producer 依赖 | `rule_catalog::operator_v4::tests`、`rule_catalog::tool_source_validation::tests`、`rule_engine::operators_v4::{tests,regression_tests}` 覆盖封闭字段、测量单位、十进制阈值、范围验证、完整空集合及有界词法/集合工作。`rule_engine::custom_rules::expression_v4::tests` 覆盖 clone 两端位置、0.80/0.82 采集边界、缺失或畸形证据以及逐规则 envelope/记录预算。`gate_execution::workflow::fact_workflow_tests` 实际执行一次通用 producer 供两条规则消费，区分 producer pass 与 consumer 违规，保留所需依赖，并拒绝过期/未声明事实。这些工程 fixtures 不构成原生工具效能或生产采用证据。 `fanout_{1,10,100}_consumer*` 分别用一个生产者的 128 条指标验证各消费者的阈值裁决。`project_dependencies_share_only_declared_groups_in_publication_order` 核对共享分配身份与顺序；`architecture_rejects_forbidden_dependencies_in_each_supported_reference_form` 验证普通导入、别名、重导出和直接调用。 |
 | 内置与项目规则 | `tests/issue9_rules.rs` 到 `tests/issue20_rules.rs`、`tests/custom_rules.rs`、`tests/rule_authoring.rs` |
 | OPERATOR-PORTABLE-01：Python/TypeScript 文件对应规则无需语言运行时 | `tests/operators/portable.rs::python_and_typescript_lambdas_need_only_the_cli_and_git`（Unix，通过 `tests/operators.rs`）：子进程 `PATH` 仅保留 Git，验证语言工具不可用、Schema 校验、未修改对应文件、违规、快照变化及来源过期；不执行项目测试，也不证明 Windows 运行时隔离 |

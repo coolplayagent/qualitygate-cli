@@ -367,7 +367,7 @@ async fn aggregate_constraints_observe_final_external_revocation_and_preserve_in
         .unwrap();
         let loaded = policy::Loaded {
             architecture: None,
-            catalog: config::catalog::Catalog::load(&config, []).unwrap(),
+            catalog: std::sync::Arc::new(config::ExecutionCatalog::load(&config, []).unwrap()),
             evidence: policy,
             plan,
             protected_paths: vec![],

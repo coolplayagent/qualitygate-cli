@@ -156,7 +156,7 @@ fn candidates(
                     test.entity.symbol
                 );
             }
-            let inherited = test.previous.as_ref().zip(test.previous_path.as_deref());
+            let inherited = test.previous_identity();
             let unchanged = inherited.filter(|(old, path)| {
                 !(local && test.kind == "renamed")
                     && before[*path].bytes[old.byte_range.clone()]

@@ -6,6 +6,7 @@ use crate::domain::rule_parameters::{
     CompiledPatterns, PatternLanguages, UndeclaredImports, compile_patterns,
 };
 use crate::report_evidence::report::diagnostic;
+use crate::rule_engine::markers;
 use crate::{config::RuleSetting, snapshot::Snapshot};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
@@ -57,7 +58,6 @@ fn collect(
         .get("marker")
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()?;
-    let mut previous_views = BTreeMap::new();
     let mut result = Vec::new();
     for file in crate::adapters::entity_changes::collect_before(
         snapshot,
@@ -72,43 +72,21 @@ fn collect(
         if let Some(marker) = &marker {
             for test in &file.tests {
                 crate::adapters::parallel::check_deadline(deadline)?;
-                if let (Some(previous), Some(path)) = (&test.previous, &test.previous_path) {
-                    if !previous_views.contains_key(path) {
-                        previous_views.insert(
-                            path.clone(),
-                            crate::adapters::syntax::parse_cached(
-                                facts.syntax,
-                                path,
-                                &snapshot.base_files[path].bytes,
-                                deadline,
-                            )?
-                            .context("Previous syntax is unavailable")?,
-                        );
-                    }
-                    let previous_declaration = crate::rule_engine::markers::bound_declaration(
-                        marker,
-                        previous,
-                        &previous_views[path],
-                        path,
-                        true,
-                        git,
-                    )?;
-                    if previous_declaration.is_some()
-                        && (!snapshot.delivery()
-                            || previous_declaration
-                                != crate::rule_engine::markers::bound_declaration(
-                                    marker,
-                                    &test.entity,
-                                    &file.view,
-                                    &file.path,
-                                    false,
-                                    git,
-                                )?)
-                    {
-                        // Retained declarations remain obligations even when the entity
-                        // has no agent participation in the current comparison.
-                        removed_declarations.push(test.entity.clone());
-                    }
+                let previous = markers::previous_declaration(marker, test, git)?;
+                if previous.is_some()
+                    && (!snapshot.delivery()
+                        || previous
+                            != markers::bound_declaration(
+                                marker,
+                                &test.entity,
+                                &file.view,
+                                &file.path,
+                                false,
+                                git,
+                            )?)
+                {
+                    // Existing declarations remain obligations even without new participation.
+                    removed_declarations.push(test.entity.clone());
                 }
             }
         }
@@ -555,7 +533,7 @@ fn markers(
             .chain(change.removed_declarations.iter().map(|test| (test, true)))
         {
             result.check_deadline()?;
-            let declaration = crate::rule_engine::markers::bound_declaration(
+            let declaration = markers::bound_declaration(
                 &marker,
                 test,
                 &change.view,
@@ -571,20 +549,7 @@ fn markers(
                 continue;
             }
             result.matched_entities += 1;
-            let values = declaration
-                .as_deref()
-                .map(crate::source_analysis::declaration_fields::fields)
-                .unwrap_or_default();
-            let missing: Vec<_> = marker
-                .fields
-                .iter()
-                .filter(|field| {
-                    values
-                        .get(*field)
-                        .is_none_or(|value| value.trim().is_empty())
-                })
-                .collect();
-            if declaration.is_none() || !missing.is_empty() {
+            if let Some(missing) = markers::missing_fields(&marker, declaration.as_deref()) {
                 result.push(diagnostic(&result.id, Some(&change.path), if snapshot.delivery() && retained { None } else { Some(test.range.clone()) }, format!("Test {} lacks the required {name} source declaration or fields", test.name), serde_json::json!({"symbol":test.symbol,"marker":name,"missing_fields":missing,"declaration_only":true}), "Record the actual source using the configured binding and required fields", &test.symbol))?;
             }
         }

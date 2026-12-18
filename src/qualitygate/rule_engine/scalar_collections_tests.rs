@@ -8,6 +8,41 @@ fn item(text: &str, index: usize) -> Item<'static, i64> {
 }
 
 #[test]
+fn evidence_resolves_only_retained_origins_and_checks_the_final_deadline() {
+    let mut work = Work::new(&|| false);
+    let file = item("src/订单.rs", 7);
+    let passed = Value::scalar(Atom::Bool(true), Some(&file));
+    let failed = Value::scalar(Atom::Bool(false), Some(&file));
+    let calls = std::cell::Cell::new(0);
+    let locate = |index| {
+        calls.set(calls.get() + 1);
+        index
+    };
+    work.observe(&passed, format_args!("/pass"), Some(&file), &[], locate);
+    assert_eq!(calls.get(), 0);
+    for index in 0..66 {
+        work.observe(&failed, format_args!("/{index}"), Some(&file), &[], locate);
+    }
+    assert_eq!(calls.get(), 64);
+    let result = work
+        .finish(false, BTreeMap::from([("entities", 0..8)]))
+        .unwrap();
+    assert_eq!(result.entities, 8);
+    assert_eq!(result.false_observations[63].current, Some(7));
+    assert_eq!(result.false_observations[63].expression_path, "/63");
+    assert_eq!(result.omitted_observations, 2);
+
+    let expired = Work::<usize>::new(&|| true);
+    assert!(
+        expired
+            .finish(true, BTreeMap::new())
+            .unwrap_err()
+            .to_string()
+            .contains("deadline")
+    );
+}
+
+#[test]
 fn borrowed_and_computed_text_compare_by_content_and_only_paths_have_previews() {
     let source = String::from("src/订单.rs");
     let mut work = Work::<usize>::new(&|| false);
@@ -152,7 +187,7 @@ fn empty_and_invalid_inputs_cannot_bypass_evaluation_errors() {
     assert!(Value::<i64>::Collection(Vec::new()).item().is_err());
     assert!(Value::Item(value.clone()).boolean().is_err());
     assert!(Value::Item(value).collection().is_err());
-    assert!(Value::Item(number.clone()).path().is_err());
+    assert!(number.clone().atom.path().is_err());
     assert!(Value::Item(number).string().is_err());
 }
 
@@ -481,4 +516,43 @@ fn difference_keeps_first_sources_after_interleaved_matches_and_duplicates() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn text_comparisons_charge_both_operands_and_check_each_deadline() {
+    let left = item("é", 0);
+    let right = item("订单", 1);
+    let bytes = "é".len() + "订单".len();
+    let expired = std::cell::Cell::new(false);
+    let clock = || expired.get();
+    let mut work = Work::<usize>::new(&clock);
+    work.operations = MAX_STEPS - 1;
+    work.scanned_bytes = MAX_SCAN_BYTES - bytes;
+    assert!(work.compare(&left, Relation::Ne, &right).unwrap());
+    assert_eq!(work.operations, MAX_STEPS);
+    assert_eq!(work.scanned_bytes, MAX_SCAN_BYTES);
+    assert!(
+        work.compare(&left, Relation::Eq, &left)
+            .unwrap_err()
+            .to_string()
+            .contains("operations")
+    );
+
+    let mut work = Work::<usize>::new(&clock);
+    work.scanned_bytes = MAX_SCAN_BYTES - bytes + 1;
+    assert!(
+        work.compare(&left, Relation::Eq, &right)
+            .unwrap_err()
+            .to_string()
+            .contains("scanned bytes")
+    );
+
+    let mut work = Work::<usize>::new(&clock);
+    assert!(work.compare(&right, Relation::Eq, &right).unwrap());
+    assert_eq!(work.scanned_bytes, 2 * "订单".len());
+    expired.set(true);
+    let error = work.compare(&left, Relation::Eq, &right).unwrap_err();
+    assert!(error.to_string().contains("deadline"));
+    assert_eq!(work.operations, 1);
+    assert_eq!(work.scanned_bytes, 2 * "订单".len());
 }

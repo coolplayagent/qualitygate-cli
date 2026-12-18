@@ -5,6 +5,47 @@ use crate::adapters::syntax::Structure;
 use crate::config::Marker;
 use anyhow::{Result, bail};
 
+/// Inspect the matched baseline even when the test moved between files.
+pub(crate) fn previous_declaration(
+    marker: &Marker,
+    test: &crate::source_analysis::entity_changes::TestChange,
+    git: Option<&crate::adapters::git_trailers::GitFacts>,
+) -> Result<Option<String>> {
+    let Some(previous) = &test.previous else {
+        return Ok(None);
+    };
+    bound_declaration(
+        marker,
+        previous.entity(),
+        &previous.view,
+        &previous.path,
+        true,
+        git,
+    )
+}
+
+/// A missing declaration is a violation even when the field list is empty.
+/// A present declaration satisfies the rule only with all fields populated.
+pub(crate) fn missing_fields<'a>(
+    marker: &'a Marker,
+    declaration: Option<&str>,
+) -> Option<Vec<&'a str>> {
+    let values = declaration
+        .map(crate::source_analysis::declaration_fields::fields)
+        .unwrap_or_default();
+    let missing: Vec<_> = marker
+        .fields
+        .iter()
+        .map(String::as_str)
+        .filter(|field| {
+            values
+                .get(*field)
+                .is_none_or(|value| value.trim().is_empty())
+        })
+        .collect();
+    (declaration.is_none() || !missing.is_empty()).then_some(missing)
+}
+
 pub(crate) fn bound_declaration(
     marker: &Marker,
     entity: &Entity,

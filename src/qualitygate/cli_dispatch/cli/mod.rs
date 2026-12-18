@@ -263,7 +263,7 @@ enum Rules {
         #[arg(long)]
         section: String,
     },
-    /// Validate and publish a candidate to qualitygate/rules/<id>.yaml.
+    /// Validate and save a candidate in qualitygate/rules as a YAML file named after its rule ID.
     Generate {
         #[arg(long)]
         input: String,

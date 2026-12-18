@@ -122,6 +122,10 @@ pub mod snapshot_scope {
 
 #[path = "../../src/qualitygate/rule_catalog"]
 pub mod rule_catalog {
+    #[path = "expression_node.rs"]
+    pub mod expression_node;
+    #[path = "expression_types.rs"]
+    pub mod expression_types;
     #[path = "category.rs"]
     pub mod category;
     #[path = "language.rs"]
@@ -150,6 +154,8 @@ pub mod rule_catalog {
 pub mod rule_engine {
     #[path = "assertion_v4.rs"]
     pub mod assertion_v4;
+    #[path = "expression_walk.rs"]
+    pub mod expression_walk;
     #[path = "operators_v4_facts.rs"]
     pub mod operators_v4_facts;
     #[path = "scalar_collections.rs"]

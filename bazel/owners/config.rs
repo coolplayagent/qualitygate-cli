@@ -174,10 +174,14 @@ pub mod rule_catalog {
     pub mod catalog;
     #[path = "catalog_assets.rs"]
     pub mod catalog_assets;
+    #[path = "catalog_entry.rs"]
+    pub mod catalog_entry;
     #[path = "categories.rs"]
     pub mod categories;
     #[path = "custom_validation.rs"]
     pub mod custom_validation;
+    #[path = "execution_catalog.rs"]
+    pub mod execution_catalog;
     #[path = "parameters.rs"]
     pub mod parameters;
     #[path = "project_rules.rs"]
