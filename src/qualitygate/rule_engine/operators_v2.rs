@@ -84,7 +84,7 @@ impl<'a> Value<'a> {
 
 struct Engine<'a> {
     entities: &'a [Entity<'a>],
-    checked: Validated,
+    checked: &'a Validated,
     started: Instant,
     operations: usize,
     scanned_bytes: usize,
@@ -98,6 +98,24 @@ pub fn evaluate(expression: &Expr, facts: Facts<'_>) -> Result<Outcome> {
 
 fn evaluate_since(expression: &Expr, facts: Facts<'_>, started: Instant) -> Result<Outcome> {
     let checked = expression.validate().map_err(anyhow::Error::msg)?;
+    evaluate_checked(expression, &checked, facts, started)
+}
+
+pub(crate) fn evaluate_program(
+    program: &crate::rule_catalog::custom_validation::V2Program,
+    facts: Facts<'_>,
+    started: Instant,
+) -> Result<Outcome> {
+    let (expression, checked) = program.parts();
+    evaluate_checked(expression, checked, facts, started)
+}
+
+fn evaluate_checked(
+    expression: &Expr,
+    checked: &Validated,
+    facts: Facts<'_>,
+    started: Instant,
+) -> Result<Outcome> {
     // All required inputs are checked before boolean evaluation, even for a constant branch.
     ensure!(facts.complete, "Expression entity facts are incomplete");
     ensure!(

@@ -1,23 +1,11 @@
 //! Explicit file contracts over captured inputs, including unchanged files.
 
-use super::{CustomRule, Result, Snapshot, Subject, diagnostic, syntax};
-use crate::{adapters::diagnostic_budget, domain::CheckResult};
+use super::{Report, Result, Snapshot, Subject, selection};
+use crate::domain::operator::{MAX_ENTITIES, MAX_FACT_BYTES};
+use crate::rule_catalog::custom_validation::{Scope, Selector};
 use anyhow::bail;
 use serde_json::json;
-use std::time::{Duration, Instant};
-
-pub(super) fn selected_subjects(
-    rule: &CustomRule,
-    snapshot: &Snapshot,
-    independent: bool,
-    budget: Option<&mut super::selection::Budget>,
-) -> Result<Vec<Subject>> {
-    let deadline = budget.as_ref().map_or_else(
-        || Instant::now() + Duration::from_secs(30),
-        |budget| budget.deadline(),
-    );
-    collect(rule, snapshot, deadline, independent, budget)
-}
+use std::time::Instant;
 
 fn deadline_check(deadline: Instant) -> Result<()> {
     if Instant::now() >= deadline {
@@ -26,20 +14,15 @@ fn deadline_check(deadline: Instant) -> Result<()> {
     Ok(())
 }
 
-fn collect(
-    rule: &CustomRule,
+pub(super) fn selected_subjects(
+    selector: Selector<'_>,
     snapshot: &Snapshot,
-    deadline: Instant,
-    independent: bool,
-    mut budget: Option<&mut super::selection::Budget>,
+    budget: &mut selection::Budget,
 ) -> Result<Vec<Subject>> {
+    let deadline = budget.deadline();
     deadline_check(deadline)?;
-    let mut filters = globset::GlobSetBuilder::new();
-    for path in &rule.applies_to.paths {
-        filters.add(globset::Glob::new(path)?);
-    }
-    let filters = filters.build()?;
-    let change = rule.when.change.as_deref().unwrap_or("added");
+    let filters = selection::FileFilter::new(selector)?;
+    let change = selector.change();
     let mut bytes = 0usize;
     let mut subjects = Vec::new();
     type Candidate<'a> = (&'a String, Result<Option<&'a crate::snapshot::File>>);
@@ -59,23 +42,15 @@ fn collect(
                 .map(|(path, delta)| (path, delta.current_file(path, &snapshot.files))),
         )
     };
-    let aggregate = rule.then.min_count.is_some()
-        || rule.then.max_count.is_some()
-        || rule.then.max_total_words.is_some();
     let scope = snapshot.scope_index();
     for (path, file) in files {
         deadline_check(deadline)?;
-        if !(if independent {
-            true
-        } else if aggregate {
-            snapshot.feedback_includes(path)
-        } else {
-            scope.includes(path)
-        }) || (!filters.is_empty() && !filters.is_match(path))
-            || (!rule.language.is_empty()
-                && syntax::language(path)
-                    .is_none_or(|language| !rule.language.iter().any(|value| value == language)))
-        {
+        let included = match selector.scope {
+            Scope::Named => true,
+            Scope::FileAggregate => snapshot.feedback_includes(path),
+            Scope::Selected => scope.includes(path),
+        };
+        if !included || !filters.matches(path) {
             continue;
         }
         // Consume the lookup only after path/language filtering. A selected
@@ -84,12 +59,10 @@ fn collect(
         bytes = bytes
             .checked_add(file.bytes.len())
             .ok_or_else(|| anyhow::anyhow!("File rule byte count overflow"))?;
-        if subjects.len() >= 50_000 || bytes > 32 * 1024 * 1024 {
+        if subjects.len() >= MAX_ENTITIES || bytes > MAX_FACT_BYTES {
             bail!("File rule exceeds 50,000 files or 32 MiB of selected text");
         }
-        if let Some(budget) = budget.as_deref_mut() {
-            budget.reserve(path.len(), file.bytes.len(), path.len())?;
-        }
+        budget.reserve(path.len(), file.bytes.len(), path.len())?;
         subjects.push(Subject {
             file: Some(path.clone()),
             range: None,
@@ -104,31 +77,13 @@ fn collect(
     Ok(subjects)
 }
 
-pub(super) fn assert(
-    rule: &CustomRule,
+pub(super) fn measure(
     snapshot: &Snapshot,
     subjects: &[Subject],
-    result: &mut CheckResult,
-    output: &mut diagnostic_budget::Budget,
-) -> Result<()> {
-    measure(
-        rule,
-        snapshot,
-        subjects,
-        result,
-        Instant::now() + Duration::from_secs(30),
-        output,
-    )
-}
-
-fn measure(
-    rule: &CustomRule,
-    snapshot: &Snapshot,
-    subjects: &[Subject],
-    result: &mut CheckResult,
     deadline: Instant,
-    output: &mut diagnostic_budget::Budget,
+    report: &mut Report<'_>,
 ) -> Result<()> {
+    let rule = report.rule;
     deadline_check(deadline)?;
     let mut words = 0usize;
     let mut lines = 0usize;
@@ -140,73 +95,50 @@ fn measure(
         if let Some(maximum) = rule.then.max_lines
             && count > maximum
         {
-            output.push(
-                result,
-                diagnostic(
-                    &rule.id,
-                    subject.file.as_deref(),
-                    None,
-                    format!("File has {count} lines; max_lines is {maximum}"),
-                    json!({"assertion":"max_lines", "count":count,"maximum":maximum}),
-                    &rule.fix,
-                    "max_lines",
-                ),
+            report.violation(
+                subject.file.as_deref(),
+                None,
+                format!("File has {count} lines; max_lines is {maximum}"),
+                json!({"assertion":"max_lines", "count":count,"maximum":maximum}),
+                "max_lines",
             )?;
         }
     }
-    for (assertion, count, limit, fails) in [
+    let files = subjects.len();
+    for (assertion, count, violation) in [
         (
             "min_count",
-            subjects.len(),
-            rule.then.min_count,
-            rule.then
-                .min_count
-                .is_some_and(|minimum| subjects.len() < minimum),
+            files,
+            rule.then.min_count.filter(|minimum| files < *minimum),
         ),
         (
             "max_total_words",
             words,
-            rule.then.max_total_words,
-            rule.then
-                .max_total_words
-                .is_some_and(|maximum| words > maximum),
+            rule.then.max_total_words.filter(|maximum| words > *maximum),
         ),
     ] {
-        if fails {
-            output.push(
-                result,
-                diagnostic(
-                    &rule.id,
-                    None,
-                    None,
-                    format!(
-                        "File inventory {assertion} failed: observed {count}, limit {}",
-                        limit.unwrap()
-                    ),
-                    json!({"assertion":assertion,"count":count,"limit":limit}),
-                    &rule.fix,
-                    assertion,
-                ),
+        if let Some(limit) = violation {
+            report.violation(
+                None,
+                None,
+                format!("File inventory {assertion} failed: observed {count}, limit {limit}"),
+                json!({"assertion":assertion,"count":count,"limit":limit}),
+                assertion,
             )?;
         }
     }
     for path in &rule.then.required_paths {
         if !snapshot.files.contains_key(path) {
-            output.push(
-                result,
-                diagnostic(
-                    &rule.id,
-                    Some(path),
-                    None,
-                    format!("Required file is missing from the selected snapshot: {path}"),
-                    json!({"assertion":"required_paths","path":path}),
-                    &rule.fix,
-                    "required_paths",
-                ),
+            report.violation(
+                Some(path),
+                None,
+                format!("Required file is missing from the selected snapshot: {path}"),
+                json!({"assertion":"required_paths","path":path}),
+                "required_paths",
             )?;
         }
     }
-    result.metadata.insert("file_inventory".into(), json!({
+    report.result.metadata.insert("file_inventory".into(), json!({
         "files":subjects.len(),"lines":lines,"words":words,
         "word_unit":"Unicode whitespace-separated segments",
         "required_paths":rule.then.required_paths,"snapshot_digest":snapshot.identity.content_digest
@@ -218,7 +150,8 @@ fn measure(
 mod tests {
     use super::*;
     use crate::{
-        domain::Severity,
+        config::CustomRule,
+        domain::{CheckResult, Severity},
         snapshot::{File, Identity},
     };
 
@@ -247,15 +180,23 @@ mod tests {
             commits: vec![],
         };
         let expired = Instant::now();
-        assert!(collect(&rule, &snapshot, expired, false, None).is_err());
+        assert!(
+            selected_subjects(
+                Selector::primary(&rule),
+                &snapshot,
+                &mut selection::Budget::until(expired)
+            )
+            .is_err()
+        );
         assert!(
             measure(
-                &rule,
                 &snapshot,
                 &[],
-                &mut CheckResult::pending("inventory", true, Severity::Error),
                 expired,
-                &mut diagnostic_budget::Budget::default()
+                &mut Report::new(
+                    &rule,
+                    &mut CheckResult::pending("inventory", true, Severity::Error)
+                ),
             )
             .is_err()
         );
@@ -269,11 +210,15 @@ mod tests {
             );
         }
         assert!(
-            selected_subjects(&rule, &snapshot, false, None)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("32 MiB")
+            selected_subjects(
+                Selector::primary(&rule),
+                &snapshot,
+                &mut selection::Budget::new()
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("32 MiB")
         );
         snapshot.files.clear();
         for index in 0..50_001 {
@@ -286,11 +231,15 @@ mod tests {
             );
         }
         assert!(
-            selected_subjects(&rule, &snapshot, false, None)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("50,000 files")
+            selected_subjects(
+                Selector::primary(&rule),
+                &snapshot,
+                &mut selection::Budget::new()
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("50,000 files")
         );
     }
 }

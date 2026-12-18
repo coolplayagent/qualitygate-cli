@@ -192,7 +192,7 @@ fn prepare_inner(
         agent_bindings: config::agent_contract::bindings(&config, &catalog)?,
         protected_paths,
         evidence,
-        catalog,
+        catalog: std::sync::Arc::new(config::ExecutionCatalog::from_frozen(catalog)?),
         plan: config::Plan::build(&config, task.as_ref(), &options.profile)?,
     })
 }

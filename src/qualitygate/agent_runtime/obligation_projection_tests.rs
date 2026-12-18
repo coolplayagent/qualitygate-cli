@@ -8,9 +8,12 @@ fn loaded(obligations: Vec<Obligation>) -> policy::Loaded {
         .collect();
     policy::Loaded {
         architecture: None,
-        catalog: config::catalog::Catalog {
-            entries: Default::default(),
-        },
+        catalog: std::sync::Arc::new(
+            config::ExecutionCatalog::from_frozen(config::catalog::Catalog {
+                entries: Default::default(),
+            })
+            .unwrap(),
+        ),
         evidence: test_support::policy(),
         plan: config::Plan {
             exceptions: vec![],

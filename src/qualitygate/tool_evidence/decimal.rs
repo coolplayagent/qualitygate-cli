@@ -119,6 +119,21 @@ impl Decimal {
         Ok(())
     }
 
+    /// Compare unsigned values by their digit count at a common scale, then
+    /// by significant digits. Equal widths let us omit trailing zeros: a
+    /// longer suffix can only make the value larger once it contains a nonzero.
+    fn magnitude_at(&self, scale: u8) -> (usize, &str) {
+        let digits = self
+            .coefficient
+            .trim_start_matches('-')
+            .trim_start_matches('0');
+        if digits.is_empty() {
+            return (0, "");
+        }
+        let width = digits.len() + usize::from(scale - self.scale);
+        (width, digits.trim_end_matches('0'))
+    }
+
     pub fn as_i64(&self) -> Result<i64> {
         self.validate()?;
         if self.scale != 0 {
@@ -139,15 +154,8 @@ impl Ord for Decimal {
                 Ordering::Greater
             };
         }
-        // At most 56 decimal digits after alignment; no numeric multiplication.
         let scale = self.scale.max(other.scale);
-        let mut left = self.coefficient.trim_start_matches('-').to_owned();
-        let mut right = other.coefficient.trim_start_matches('-').to_owned();
-        left.extend(std::iter::repeat_n('0', usize::from(scale - self.scale)));
-        right.extend(std::iter::repeat_n('0', usize::from(scale - other.scale)));
-        let left = left.trim_start_matches('0');
-        let right = right.trim_start_matches('0');
-        let order = left.len().cmp(&right.len()).then_with(|| left.cmp(right));
+        let order = self.magnitude_at(scale).cmp(&other.magnitude_at(scale));
         if left_negative {
             order.reverse()
         } else {

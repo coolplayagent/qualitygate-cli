@@ -51,9 +51,7 @@ pub fn evaluate_with_facts(
         &crate::rule_engine::evaluation_facts::RuleFacts {
             projects,
             provenance,
-            git_trailers: None,
-            syntax: None,
-            tool_facts: None,
+            ..Default::default()
         },
     )
 }
@@ -102,7 +100,7 @@ pub fn evaluate_bound(
     guidance: Option<&crate::domain::rule_guidance::Diagnostic>,
     architecture: Option<&crate::rule_engine::evaluation_facts::ArchitectureFacts>,
 ) -> CheckResult {
-    let (projects, provenance) = (facts.projects, facts.provenance);
+    let projects = facts.projects;
     let mut result = crate::adapters::diagnostic_budget::BuiltinResult::new(CheckResult::pending(
         id,
         setting.required,
@@ -112,18 +110,7 @@ pub fn evaluate_bound(
         if let Some(guidance) = guidance {
             guidance.validate_for(implementation)?;
         }
-        if let Some(facts) = provenance {
-            facts.ensure_binding(snapshot, id)?;
-        }
-        if setting.provenance.is_some() && provenance.is_none() {
-            bail!("Configured provenance evidence is unavailable");
-        }
-        if let Some(git) = facts.git_trailers {
-            git.ensure_binding(snapshot)?;
-            result
-                .metadata
-                .insert("git_trailers".into(), git.evidence().clone());
-        }
+        facts.bind_evidence(snapshot, setting, &mut result)?;
         match implementation {
             "dependency-graph" => {
                 let architecture =

@@ -622,7 +622,7 @@ pub struct Trigger {
     pub change: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assertions {
     #[serde(default)]
@@ -663,7 +663,7 @@ pub struct Marker {
     pub fields: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dependency {
     #[serde(default)]
@@ -683,19 +683,27 @@ pub struct RuleSource {
     pub requires_capabilities: Vec<String>,
 }
 impl CustomRule {
+    /// Compatibility projection for callers requesting a standalone V2 rule.
+    /// Normal validation and evaluation borrow the selector directly.
     pub fn for_source(&self, source: &RuleSource) -> Self {
-        let mut rule = self.clone();
-        rule.schema_version = 2;
-        rule.sources.clear();
-        rule.fact_sources.clear();
-        rule.assertion = None;
-        rule.language = source.language.clone();
-        rule.when = source.when.clone();
-        rule.applies_to = source.applies_to.clone();
-        rule.requires_capabilities = source.requires_capabilities.clone();
-        rule.binding = None;
-        rule.then = Assertions::default();
-        rule.expression = Some(crate::domain::operator_v3::Expr::Bool { value: true });
-        rule
+        Self {
+            schema_version: 2,
+            id: self.id.clone(),
+            version: self.version,
+            source: self.source.clone(),
+            language: source.language.clone(),
+            required: self.required,
+            severity: self.severity,
+            applies_to: source.applies_to.clone(),
+            requires_capabilities: source.requires_capabilities.clone(),
+            binding: None,
+            when: source.when.clone(),
+            then: Assertions::default(),
+            expression: Some(crate::domain::operator_v3::Expr::Bool { value: true }),
+            assertion: None,
+            fact_sources: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            fix: self.fix.clone(),
+        }
     }
 }

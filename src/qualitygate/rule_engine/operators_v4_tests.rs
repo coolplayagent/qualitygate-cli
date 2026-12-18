@@ -9,13 +9,8 @@ use serde_json::{Value, json};
 fn expression(value: Value) -> Expr {
     serde_json::from_value(value).unwrap()
 }
-fn collections() -> BTreeMap<String, Collection> {
-    let dimension = Dimension {
-        schema: crate::rule_catalog::operator_v4::FactSchema::FunctionMetric,
-        unit: "score".into(),
-        measurement: "observed-v1".into(),
-    };
-    let metric = |value: &str| Record {
+fn metric(value: &str) -> Record {
+    Record {
         fields: BTreeMap::from([
             (
                 Field::Value,
@@ -31,6 +26,14 @@ fn collections() -> BTreeMap<String, Collection> {
             end_line: 4,
             symbol: "calculate".into(),
         }],
+    }
+}
+
+fn collections() -> BTreeMap<String, Collection> {
+    let dimension = Dimension {
+        schema: crate::rule_catalog::operator_v4::FactSchema::FunctionMetric,
+        unit: "score".into(),
+        measurement: "observed-v1".into(),
     };
     BTreeMap::from([
         (
@@ -205,5 +208,83 @@ fn typed_difference_keeps_exact_decimals_and_related_producer_locations() {
     assert_eq!(
         samples.samples[0].expected_path.as_deref(),
         Some("tests/lib.rs")
+    );
+}
+
+#[test]
+fn empty_collections_still_require_valid_measurement_identities() {
+    let expression = Expr::Bool { value: true };
+    for identity in ["".to_owned(), "a".repeat(1025), "test\nname".into()] {
+        let mut inputs = collections();
+        let facts = inputs.get_mut("metrics").unwrap();
+        facts.records.clear();
+        let SourceType::Metric(dimension) = &mut facts.source_type else {
+            unreachable!()
+        };
+        dimension.measurement = identity;
+        let reason = evaluate(&expression, &inputs).unwrap_err();
+        assert!(reason.to_string().contains("measurement identity"));
+    }
+}
+
+#[test]
+fn checked_metrics_still_charge_preparation_and_get_a_fresh_deadline_on_reuse() {
+    let inputs = collections();
+    let assertion = metric_assertion("1");
+    let sources = BTreeMap::from([("metrics".into(), inputs["metrics"].source_type.clone())]);
+    let checked = assertion.validate(&sources).unwrap();
+    let run = |elapsed| evaluate_checked(&assertion, &checked, &inputs, elapsed);
+    let expected = evaluate(&assertion, &inputs).unwrap();
+    for spent in [Duration::from_secs(MAX_SECONDS), Duration::MAX] {
+        assert!(run(spent).unwrap_err().to_string().contains("deadline"));
+        assert_eq!(json!(run(Duration::ZERO).unwrap()), json!(expected));
+    }
+}
+
+#[test]
+fn projected_membership_keeps_exact_measurements_and_never_reuses_a_prior_run() {
+    let assertion = expression(json!({
+        "op":"all","input":{"op":"source","name":"observed"},"as":"row",
+        "predicate":{"op":"contains",
+          "input":{"op":"map","input":{"op":"source","name":"metrics"},"as":"known",
+            "body":{"op":"field","name":"value","of":{"op":"var","name":"known"}}},
+          "value":{"op":"field","name":"value","of":{"op":"var","name":"row"}}
+        }
+    }));
+    let scores = || {
+        (0..257)
+            .map(|i| metric(&format!("0.80000000000000{i:03}1")))
+            .collect()
+    };
+    let mut inputs = collections();
+    let mut observed = collections().remove("metrics").unwrap();
+    observed.records = scores();
+    inputs.get_mut("metrics").unwrap().records = scores();
+    inputs.insert("observed".into(), observed);
+    assert!(evaluate(&assertion, &inputs).unwrap().passed);
+
+    let known = &mut inputs.get_mut("metrics").unwrap().records;
+    let removed = known.remove(173);
+    // Differ only in the eighteenth decimal place and move to the end.
+    known.push(metric("0.800000000000001732"));
+    let result = evaluate(&assertion, &inputs).unwrap();
+    assert!(!result.passed);
+    assert_eq!(result.false_observations.len(), 2);
+    let origin = result.false_observations[0].current.as_ref().unwrap();
+    assert_eq!(
+        (origin.source.as_str(), origin.entity_index),
+        ("observed", 173)
+    );
+    assert_eq!(origin.related[0].symbol, "calculate");
+
+    let known = inputs.get_mut("metrics").unwrap();
+    *known.records.last_mut().unwrap() = removed;
+    assert!(evaluate(&assertion, &inputs).unwrap().passed);
+    inputs.get_mut("metrics").unwrap().complete = false;
+    assert!(
+        evaluate(&assertion, &inputs)
+            .unwrap_err()
+            .to_string()
+            .contains("incomplete")
     );
 }

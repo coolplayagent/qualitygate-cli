@@ -72,3 +72,79 @@ fn bounded_v3_contract_rejects_undeclared_sources_and_legacy_extensions() {
     assert!(v3.legacy().is_err());
     assert!(yes.legacy().unwrap().validate().is_ok());
 }
+
+#[test]
+fn v2_conversion_rejects_newer_nodes_at_their_original_operand() {
+    let yes = json!({"op":"bool","value":true});
+    let text = json!({"op":"string","value":"abc"});
+    let input = json!({"op":"entities"});
+    let nested = |operand: Value| {
+        let tree = json!({"op":"or","args":[yes,{"op":"not","arg":operand}]});
+        let expr: Expr = serde_json::from_value(tree).unwrap();
+        operator::Expr::try_from(&expr).unwrap_err()
+    };
+    for operand in [
+        json!({"op":"source","name":"docs"}),
+        json!({"op":"var","name":"x"}),
+        json!({"op":"map","input":input,"as":"x","body":text}),
+        json!({"op":"distinct","input":input}),
+        json!({"op":"contains","input":input,"value":text}),
+        json!({"op":"subset","left":input,"right":input}),
+        json!({"op":"difference","left":input,"right":input}),
+        json!({"op":"concat","args":[text]}),
+        json!({"op":"replace","value":text,"from":"a","to":"A"}),
+        json!({"op":"replace_prefix","value":text,"from":"a","to":"A"}),
+        json!({"op":"replace_suffix","value":text,"from":"c","to":"C"}),
+    ] {
+        let op = operand["op"].as_str().unwrap().to_owned();
+        let error = nested(operand);
+        assert_eq!(error.instance_path, "/expression/args/1/arg/op");
+        assert!(error.message.contains(&format!("`{op}`")), "{error}");
+    }
+    for op in ["all", "any", "filter"] {
+        let error = nested(json!({"op":op,"input":input,"as":"row","predicate":yes}));
+        assert_eq!(error.instance_path, "/expression/args/1/arg/as");
+    }
+    let of = nested(json!({"op":"field","name":"path","of":{"op":"var","name":"row"}}));
+    assert_eq!(of.instance_path, "/expression/args/1/arg/of");
+}
+
+#[test]
+fn v2_conversion_keeps_list_indices_and_quantifier_roles() {
+    let filter = json!({"op":"filter","input":{"op":"entities"},"predicate":{
+        "op":"matches","value":{"op":"field","name":"path"},"pattern":"^src/"}
+    });
+    let member = json!({"op":"in","value":{"op":"field","name":"name"},"set":[
+        {"type":"string","value":"lib.rs"},{"type":"string","value":"main.rs"}]});
+    let mut wire = json!({"op":"and","args":[
+        {"op":"compare","left":{"op":"count","input":filter},"relation":"ge",
+         "right":{"op":"number","value":1}},
+        {"op":"all","input":filter,"predicate":member},
+        {"op":"any","input":filter,"predicate":{"op":"compare","relation":"ne",
+            "left":{"op":"field","name":"text"},"right":{"op":"string","value":""}}}
+    ]});
+    let convert = |input: &Value| {
+        let expr: Expr = serde_json::from_value(input.clone()).unwrap();
+        operator::Expr::try_from(&expr)
+    };
+    let v2 = convert(&wire).unwrap();
+    assert_eq!(serde_json::to_value(&v2).unwrap(), wire);
+    let checked = v2.validate().unwrap();
+    assert!(checked.requires_path);
+    assert_eq!(checked.patterns.len(), 1);
+
+    wire["args"][1]["predicate"]["set"][1]["value"] = json!("a".repeat(4097));
+    let error = convert(&wire).unwrap_err();
+    assert_eq!(
+        error.instance_path,
+        "/expression/args/1/predicate/set/1/value"
+    );
+    assert!(error.message.contains("4096"));
+    wire["args"][0]["left"]["input"]["predicate"]["pattern"] = json!("b".repeat(1025));
+    let error = convert(&wire).unwrap_err();
+    assert_eq!(
+        error.instance_path,
+        "/expression/args/0/left/input/predicate/pattern"
+    );
+    assert!(error.message.contains("1024"));
+}

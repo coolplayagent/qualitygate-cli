@@ -3,8 +3,18 @@ use crate::source_analysis::syntax::review::View;
 use anyhow::Result;
 use tree_sitter::Node;
 
-pub(crate) fn matches(id: &str, node: Node<'_>, view: &View<'_>) -> Result<bool> {
-    if id == "shell-comparison-spaces" {
+#[derive(Clone, Copy)]
+pub(crate) enum Pattern {
+    ComparisonSpaces,
+    AssignmentSpaces,
+    UncapturableTrap,
+    Eval,
+    Alias,
+    ChmodRead,
+}
+
+pub(crate) fn matches(pattern: Pattern, node: Node<'_>, view: &View<'_>) -> Result<bool> {
+    if matches!(pattern, Pattern::ComparisonSpaces) {
         return Ok(node.kind() == "test_command" && missing_test_spaces(node, view));
     }
     if node.kind() != "command" {
@@ -54,11 +64,11 @@ pub(crate) fn matches(id: &str, node: Node<'_>, view: &View<'_>) -> Result<bool>
         offset += 1;
     }
     let args = &args[offset..];
-    match (id, command.as_str()) {
-        ("shell-assignment-spaces", _) => Ok(split_assignment(command_name, args, view)),
-        ("shell-trap-uncapturable", "trap") => uncapturable_trap(args, view),
-        ("shell-eval", "eval") => Ok(true),
-        ("shell-alias", "alias") => {
+    match (pattern, command.as_str()) {
+        (Pattern::AssignmentSpaces, _) => Ok(split_assignment(command_name, args, view)),
+        (Pattern::UncapturableTrap, "trap") => uncapturable_trap(args, view),
+        (Pattern::Eval, "eval") => Ok(true),
+        (Pattern::Alias, "alias") => {
             for arg in args {
                 view.charge()?;
                 if let Some(word) = literal(*arg, view)?
@@ -81,7 +91,7 @@ pub(crate) fn matches(id: &str, node: Node<'_>, view: &View<'_>) -> Result<bool>
             }
             Ok(false)
         }
-        ("shell-chmod-read", "chmod" | "/bin/chmod" | "/usr/bin/chmod") => {
+        (Pattern::ChmodRead, "chmod" | "/bin/chmod" | "/usr/bin/chmod") => {
             let mut options = true;
             for arg in args {
                 let Some(word) = literal(*arg, view)? else {

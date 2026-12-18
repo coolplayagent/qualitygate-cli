@@ -248,6 +248,35 @@ fn syntax_declaration_gaps_block_rules_that_bypass_the_catalog() {
 }
 
 #[test]
+fn a_declared_project_capability_needs_current_facts_even_for_an_empty_v1_selection() {
+    let input = snapshot(&[]);
+    let mut rule = rule(json!({"max_count":1}));
+    rule.requires_capabilities
+        .push("dependency_resolution".into());
+    let mut project: ProjectFacts = serde_json::from_value(json!({
+        "schema_version":1,"ecosystem":"maven","root":".","manifest":"pom.xml",
+        "coordinate":"sample","source_root":"src","test_source_root":"tests",
+        "declared":[],"resolved":[],"producer_check":"resolve",
+        "snapshot_digest":input.identity.content_digest
+    }))
+    .unwrap();
+    let check = |project: &ProjectFacts| {
+        evaluate_with_projects(
+            &rule,
+            &RuleSetting::default(),
+            &input,
+            std::slice::from_ref(project),
+        )
+    };
+    assert_eq!(check(&project).verdict, Some(Verdict::Pass));
+    project.snapshot_digest = crate::snapshot::digest(b"old");
+    let stale = check(&project);
+    assert_eq!(stale.execution.status, ExecutionStatus::Blocked);
+    assert_eq!(stale.verdict, None);
+    assert!(stale.execution.reason.unwrap().contains("another snapshot"));
+}
+
+#[test]
 fn manifest_only_changes_recheck_retained_marked_tests_and_require_bound_python_dependencies() {
     let mut input = snapshot(&[
         (
@@ -256,6 +285,8 @@ fn manifest_only_changes_recheck_retained_marked_tests_and_require_bound_python_
         ),
         ("pyproject.toml", "[project]\nname='sample'\n"),
         ("src/ignored.rs", "fn helper() {}"),
+        ("tests/OtherTest.java", "class OtherTest { broken"),
+        ("unselected/test_broken.py", "def test_broken("),
     ]);
     input.base_files = input.files.clone();
     input.changes.retain(|path, _| path == "pyproject.toml");

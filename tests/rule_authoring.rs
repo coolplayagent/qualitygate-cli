@@ -355,6 +355,8 @@ fn project_rule_language_and_syntax_capabilities_agree_across_cli_entry_points()
         assert_eq!(validation["decision"], "fail");
         let issue = &validation["files"][0]["issues"][0];
         assert_eq!(issue["stage"], "semantic");
+        let language = rule["language"].as_array().unwrap().len() - 1;
+        assert_eq!(issue["instance_path"], format!("/language/{language}"));
         let reason = issue["message"].as_str().unwrap();
         assert!(reason.contains(expected), "{reason}");
         if rule["language"] == json!(["kotlin"]) {
@@ -448,6 +450,13 @@ fn named_project_rule_sources_share_the_syntax_declaration_contract() {
             let result = report(&cli(root, &validate), i32::from(expected.is_some()));
             if let Some(reason) = expected {
                 assert_eq!(result["files"][0]["issues"][0]["stage"], "semantic");
+                let pointer = if version == 2 {
+                    "/language/0"
+                } else {
+                    "/sources/imports/language/0"
+                };
+                assert_eq!(result["files"][0]["issues"][0]["instance_path"], pointer);
+                assert_eq!(versioned.pointer(pointer).unwrap(), language);
                 assert!(
                     result["files"][0]["issues"][0]["message"]
                         .as_str()
@@ -460,6 +469,62 @@ fn named_project_rule_sources_share_the_syntax_declaration_contract() {
             }
         }
     }
+}
+
+#[test]
+fn validate_points_to_invalid_declarations_without_adopting_the_rule() {
+    let repo = fixture();
+    let root = repo.path();
+    let mut rule = candidate(root, "precise", &["rust"]);
+    let validate = ["rules", "validate", "candidate.yaml", "--format", "json"];
+    let reject = |value: &Value, pointer: &str| {
+        save(root, "candidate.yaml", value);
+        let result = report(&cli(root, &validate), 1);
+        assert_eq!(result["complete"], true, "{result}");
+        assert_eq!(result["decision"], "fail");
+        let issue = &result["files"][0]["issues"][0];
+        assert_eq!(issue["stage"], "semantic", "{issue}");
+        assert_eq!(issue["schema_path"], Value::Null);
+        assert_eq!(issue["instance_path"], pointer, "{issue}");
+        assert!(value.pointer(pointer).is_some(), "{value}");
+    };
+
+    rule["then"]["name_pattern"] = json!("[");
+    reject(&rule, "/then/name_pattern");
+    rule.as_object_mut().unwrap().remove("then");
+    for (version, field) in [(2, "expression"), (3, "expression"), (4, "assertion")] {
+        let mut value = rule.clone();
+        value["schema_version"] = json!(version);
+        value[field] = json!({"op":"all","input":{"op":"entities"},"predicate":{
+            "op":"matches","value":{"op":"field","name":"name"},"pattern":"["}});
+        reject(&value, &format!("/{field}/predicate/pattern"));
+        value[field]["predicate"]["pattern"] = json!("^test_");
+        value["applies_to"] = json!({"paths":["src/**","["]});
+        reject(&value, "/applies_to/paths/1");
+        value["applies_to"]["paths"][1] = json!("tests/**");
+        if version >= 3 {
+            value["sources"] = json!({"files":{"when":{"entity":"file"},"requires_capabilities":["files"],
+                "applies_to":{"paths":["["]}}});
+            reject(&value, "/sources/files/applies_to/paths/0");
+            value["sources"]["files"]["applies_to"]["paths"][0] = json!("src/**");
+            value[field]["input"] = json!({"op":"source","name":"missing"});
+            reject(&value, &format!("/{field}/input/name"));
+            value[field]["input"]["name"] = json!("files");
+        }
+        if version == 4 {
+            value["fact_sources"] = json!({"scores":{"schema_version":1,"producer":"scan",
+                "schema":"function_metric","project":"app","metric":"cc",
+                "measurement":"cc-v1","unit":"count","configuration":"debug"}});
+            reject(&value, "/fact_sources/scores/configuration");
+            value["fact_sources"]["scores"]["target"] = json!("lib");
+            value["fact_sources"]["scores"]["minimum_nodes"] = json!(2);
+            reject(&value, "/fact_sources/scores/minimum_nodes");
+            value["fact_sources"]["scores"]["minimum_nodes"] = json!(0);
+        }
+        save(root, "candidate.yaml", &value);
+        assert_eq!(report(&cli(root, &validate), 0)["decision"], "pass");
+    }
+    assert!(!root.join("qualitygate/rules/precise.yaml").exists());
 }
 
 #[test]

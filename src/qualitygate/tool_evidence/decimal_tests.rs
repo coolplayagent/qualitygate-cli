@@ -26,6 +26,38 @@ fn exact_order_handles_scale_sign_and_full_precision_without_overflow() {
 }
 
 #[test]
+fn aligned_magnitudes_preserve_sign_and_shared_prefixes() {
+    let ascending = [
+        "-99999999999999999999999999999999999999",
+        "-100.000000000000000001",
+        "-100",
+        "-99.999999999999999999",
+        "-10",
+        "-0.11",
+        "-0.100000000000000001",
+        "-0.1",
+        "-1e-18",
+        "0",
+        "1e-18",
+        "0.1",
+        "0.100000000000000001",
+        "0.11",
+        "10",
+        "99.999999999999999999",
+        "100",
+        "100.000000000000000001",
+        "99999999999999999999999999999999999999",
+    ]
+    .map(|input| Decimal::parse(input).unwrap());
+
+    for (i, left) in ascending.iter().enumerate() {
+        for (j, right) in ascending.iter().enumerate() {
+            assert_eq!(left.cmp(right), i.cmp(&j), "{left:?} vs {right:?}");
+        }
+    }
+}
+
+#[test]
 fn malformed_overprecise_and_noncanonical_numbers_are_rejected() {
     for token in [
         "",

@@ -38,7 +38,7 @@ struct PreparedPolicy {
     architecture: Option<crate::architecture_model::inventory::Compiled>,
     version: PolicyVersion,
     config: config::Config,
-    catalog: config::catalog::Catalog,
+    catalog: Arc<config::ExecutionCatalog>,
 }
 struct Prepared {
     inputs: Arc<ProtectedInputs>,
@@ -84,7 +84,7 @@ fn prepare(options: &ValidateOptions, evaluator: &str) -> Result<Prepared> {
             architecture,
             version,
             config,
-            catalog,
+            catalog: Arc::new(config::ExecutionCatalog::from_frozen(catalog)?),
         }))
     };
     let baseline = load(&options.baseline)?;

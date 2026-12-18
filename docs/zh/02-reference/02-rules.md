@@ -389,6 +389,20 @@ project-rule JSON Schema 是 CLI、Skill、生成、校验及不可变策略加�
 不代表来源获批。CLI 还会执行 Rust regex/glob、受限路径、唯一身份、精确来源章节 hash、capability
 组合和有限预算等语义校验。
 
+### 从校验报告定位错误
+
+运行 `qualitygate rules validate candidate.yaml --format json`，查看
+`files[].issues[]`。校验完整且声明非法时，命令返回 `decision: fail`。
+`stage: semantic` 表示规则含义有误，`schema_path` 为 `null`。
+`instance_path` 使用 JSON Pointer 指向候选中的字段，数组从 0 开始编号。
+例如，`/sources/imports/language/1` 指向具名来源的第二种语言，
+`/assertion/predicate/pattern` 指向 V4 谓词的正则。文档级错误可以使用空路径。
+修正后再次校验，校验本身不会把规则加入策略。
+
+`then.min_count` 不能大于 `then.max_count`。`then.required_paths` 最多列出 256 个
+互不重复、已规范化的仓库相对路径。这里要求字面文件名，通配筛选写在 `applies_to.paths`。
+直接构造 Rust 规则时也会检查这些约束，非法输入会阻塞求值。
+
 ## 选择规则协议
 
 Qualitygate 1.0.0 保留 v1/v2 兼容性，并正式发布 V3 命名集合与词法 lambda。
@@ -426,7 +440,9 @@ qualitygate schema project-rule-family
 原有固定断言继续叠加生效，包括声明保留和依赖检查。表达式集合仅包含规则选中的触发实体，
 不增加 adapter 本身不具备的语义知识。
 
-类型/形状校验检查全部分支。事实采集必须先完整完成，声明的依赖/来源事实需保持绑定。
+V2 至 V4 在校验时检查全部分支以及变量所绑定来源的字段。提交记录可读 `name` 和 `text`，
+没有 `path`。即使当前没有提交，读取 `commit` 的 `path` 也会被拒绝。
+事实采集必须先完整完成，声明的依赖/来源事实需保持绑定。
 完整空集合有明确语义：all 为 true、any 为 false、count 为零；要求至少一个实体时显式增加计数。
 解析失败、事实缺失和预算耗尽保持未完成。即使算子未完成，之前固定断言发现的违规仍保留。
 
@@ -519,6 +535,13 @@ V3 与 V4 新增三个操作。使用前请在运行时能力中确认
 集合操作数仍完整求值。空左集合可跳过建索引，仍需核对超时。
 更大的输入仍可能耗尽预算，此时结果保持未完成。
 
+例如，逐个检查文件路径是否出现在文档路径中，可用 `all` 的谓词 `contains`，
+用 `map` 从文档来源直接读取 `path`，查找值取当前文件的 `path`。V3 与 V4 都能在一次循环中
+只读取一次这列值。条件是 `contains` 直接作为 `all`、`any`、`filter` 的谓词或 `map` 的主体，
+列来自未过滤的 `entities` 或命名来源，字段取自映射的当前行或该行的显式变量。
+若列依赖外层变量、筛选或计算，就逐行重新求值。每次查询仍计算查找值，保留各行的绑定和假值观测。
+操作数和扫描字节数反映实际工作量。缺少必需字段或超出预算仍会阻止裁决。
+
 ## V4：类型化工具事实断言
 
 开发版 runtime 提供 `rules.operators.v4` 能力及 `schema operator-rule-v4` 导出。
@@ -529,6 +552,17 @@ V4 使用 `assertion` 和 `fact_sources`，保留 V1–V3 既有操作语义。
 Producer pass 表示完整采集；消费规则可依据同一集合判定阈值 fail，多条规则可在一次运行内复用。
 缺失、过期和未完成事实阻断消费者。克隆采集筛选必须覆盖 source 声明的集合范围；
 完整空集合保持正常的 all/any/count 语义。工具支持与执行完成均不证明所有设计原则已满足。
+
+只有在对应的 `fact_sources` 声明中给出 `target` 或 `configuration`，才能读取相应字段。
+声明 `configuration` 时还必须给出 `target`。表达式和筛选条件都不能跳过证据核对。
+
+工具事实 v1 的两类报告都要求 `minimum_lines` 至少为 1，`similarity_floor` 必须是
+0 到 1 之间的规范十进制值，含两个端点。省略时分别取 1 和 0。传入空指标报告也要满足这两个条件。
+在 Rust 范围内，声明文件中的每个受支持函数都必须出现在清单中。
+指标记录须对每个函数、每个已声明指标恰好给出一次观测。克隆采集的相似度下限和最小节点数
+都为零时，满足最小行数的函数之间必须包含全部无序对。Dryer 只报告文件和行号，
+若某个端点同时匹配两个函数，结果为证据不完整。以上核对发生在消费规则筛选记录之前。
+因此，缺失函数、重复指标或越界位置都不能形成通过或违规裁决。
 
 [V4 参考与示例](../../../skills/qualitygate-cli/references/operators-v4.md)说明字段、
 精确十进制、筛选边界和工作预算。须使用匹配的 runtime；文档不会升级已安装的旧包。

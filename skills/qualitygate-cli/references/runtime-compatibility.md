@@ -111,6 +111,7 @@ still needs a build that advertises it.
 | Test inventories, anchored replacements and set difference | v1.10.0 | Check for `reports.test-inventory.v1`, `rules.operators.anchored-replace.v1` and `rules.operators.difference.v1` respectively. |
 | Syntax checks for `py-tempfile-mktemp`, `ts-no-new-function` and `ts-no-implied-eval` | v1.11.0 | Use `rules describe <id> --format json` to confirm version 2 and the `language-syntax` implementation. Frozen v1 definitions retain text matching. |
 | Python function-level `global` declarations | v1.12.0 | Use `rules describe py-no-global-in-function --format json` to confirm version 1 and the `language-syntax` implementation. Enable the rule explicitly in `lang-python`. |
+| Static field checks and Rust inventory validation | v1.13.0 | Run `rules validate` on project rules. V2–V4 reject `path` on commits. V4 requires source declarations for `target` and `configuration` and checks reported functions against captured Rust files. Existing schema versions stay valid. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

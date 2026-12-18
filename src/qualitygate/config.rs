@@ -32,6 +32,7 @@ pub use crate::quality_ledger::entries as ledger;
 pub use crate::report_evidence::decision_schema;
 pub use crate::rule_catalog::catalog;
 pub use crate::rule_catalog::categories;
+pub use crate::rule_catalog::execution_catalog::ExecutionCatalog;
 pub use crate::rule_catalog::parameters;
 pub use crate::rule_catalog::project_rules;
 pub use crate::rule_catalog::rule_authoring;

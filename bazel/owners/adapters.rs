@@ -170,6 +170,7 @@ pub mod rule_catalog {
     pub use qualitygate_config::rule_catalog::rule_schema;
     pub use qualitygate_config::rule_catalog::tool_source_validation;
     pub use qualitygate_domain::rule_catalog::category;
+    pub use qualitygate_domain::rule_catalog::expression_node;
     pub use qualitygate_domain::rule_catalog::language;
     pub use qualitygate_domain::rule_catalog::normative;
     pub use qualitygate_domain::rule_catalog::operator;
@@ -225,7 +226,7 @@ pub mod rule_engine {
     #[path = "operators_v4.rs"]
     pub mod operators_v4;
     pub use qualitygate_domain::rule_engine::{
-        assertion_v4, operators_v4_facts, scalar_collections,
+        assertion_v4, expression_walk, operators_v4_facts, scalar_collections,
     };
 }
 
@@ -271,6 +272,8 @@ pub mod source_analysis {
     pub mod language_bindings;
     #[path = "language_shell.rs"]
     pub mod language_shell;
+    #[path = "rust_functions.rs"]
+    pub(crate) mod rust_functions;
     #[path = "syntax/mod.rs"]
     pub mod syntax;
     #[path = "typescript_calls.rs"]
@@ -292,6 +295,8 @@ pub mod xml_parsing {
 
 #[path = "../../src/qualitygate/tool_evidence"]
 pub mod tool_evidence {
+    #[path = "collection_validation.rs"]
+    pub(crate) mod collection_validation;
     #[path = "crapper.rs"]
     pub(crate) mod crapper;
     #[path = "dryer.rs"]

@@ -7,6 +7,355 @@ use std::path::Path;
 
 const SOURCE: &str = "# Tests\nAdd at least one named test for the changed behavior.\n";
 
+fn evaluate_paths(
+    expression: &Value,
+    files: &[&str],
+    docs: &[&str],
+) -> (
+    anyhow::Result<qualitygate::rule_evaluation::operators_v3::Outcome>,
+    anyhow::Result<qualitygate::rule_evaluation::operators_v4::Outcome>,
+) {
+    use qualitygate::{
+        rule_catalog::operator_v4::SourceType,
+        rule_evaluation::{operators_v2 as v2, operators_v3 as v3, operators_v4 as v4},
+    };
+    use std::collections::BTreeMap;
+    let mut named = BTreeMap::new();
+    let mut typed = BTreeMap::new();
+    for (name, paths) in [("entities", files), ("docs", docs)] {
+        let entities = paths
+            .iter()
+            .map(|path| v2::Entity {
+                name: path,
+                text: "",
+                path: Some(path),
+                range: None,
+            })
+            .collect();
+        named.insert(
+            name.to_owned(),
+            v3::Collection {
+                entities,
+                complete: true,
+            },
+        );
+        let records = paths
+            .iter()
+            .map(|path| v4::Record::syntax(path, "", Some(path), None))
+            .collect();
+        typed.insert(
+            name.to_owned(),
+            v4::Collection {
+                records,
+                complete: true,
+                source_type: SourceType::Syntax,
+            },
+        );
+    }
+    (
+        v3::evaluate(&serde_json::from_value(expression.clone()).unwrap(), &named),
+        v4::evaluate(&serde_json::from_value(expression.clone()).unwrap(), &typed),
+    )
+}
+
+#[test]
+fn v3_and_v4_path_sets_agree_with_independent_membership_and_budget_limits() {
+    use std::collections::BTreeSet;
+    let project = |input: Value| {
+        json!({
+            "op":"map", "input":input, "as":"file",
+            "body":{"op":"field","of":{"op":"var","name":"file"},"name":"path"}
+        })
+    };
+    let left = project(json!({"op":"entities"}));
+    let right = project(json!({"op":"source","name":"docs"}));
+    let subset = json!({"op":"subset","left":left,"right":right});
+    let difference = json!({"op":"difference","left":left,"right":right});
+    let cases: &[&[&str]] = &[
+        &[],
+        &["a.rs"],
+        &["a.rs", "a.rs", "模块.rs", "b.rs"],
+        &["b.rs", "模块.rs", "a.rs"],
+        &[
+            "z.rs",
+            "é.rs",
+            "z.rs",
+            "e\u{301}.rs",
+            "a.rs",
+            "c.rs",
+            "c.rs",
+            "b.rs",
+        ],
+    ];
+    for &files in cases {
+        for &docs in cases {
+            let file_set: BTreeSet<_> = files.iter().collect();
+            let doc_set: BTreeSet<_> = docs.iter().collect();
+            let missing = file_set.difference(&doc_set).count();
+            let count = json!({
+                "op":"compare","relation":"eq","left":{"op":"count","input":difference},
+                "right":{"op":"number","value":missing}
+            });
+            for (expression, expected) in [(&subset, missing == 0), (&count, true)] {
+                let (v3, v4) = evaluate_paths(expression, files, docs);
+                let (v3, v4) = (v3.unwrap(), v4.unwrap());
+                assert_eq!(v3.passed, expected, "{files:?} vs {docs:?}");
+                assert_eq!(v4.passed, expected, "{files:?} vs {docs:?}");
+                assert_eq!(v3.sources, v4.sources);
+                assert_eq!(v3.operations, v4.operations);
+                assert_eq!(v3.scanned_bytes, v4.scanned_bytes);
+                assert_eq!(
+                    v3.missing_items.as_ref().map(|items| items.total),
+                    v4.missing_items.as_ref().map(|items| items.total)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn v3_and_v4_limit_false_observations_after_counting_the_root() {
+    let expression = json!({
+        "op":"all","input":{"op":"entities"},"as":"item",
+        "predicate":{"op":"bool","value":false}
+    });
+    for count in [0, 62, 63, 64, 65] {
+        let (v3, v4) = evaluate_paths(&expression, &vec!["src/例.rs"; count], &[]);
+        let v3 = v3.unwrap();
+        let v4 = v4.unwrap();
+        assert_eq!(v3.operations, v4.operations);
+        let observations = count + usize::from(count > 0);
+        for (root, outcome) in [("/expression", json!(v3)), ("/assertion", json!(v4))] {
+            assert_eq!(outcome["passed"], count == 0);
+            let retained = outcome["false_observations"].as_array().unwrap();
+            assert_eq!(retained.len(), observations.min(64));
+            assert_eq!(
+                outcome["omitted_observations"],
+                observations.saturating_sub(64)
+            );
+            for (index, observation) in retained.iter().enumerate() {
+                if index == count {
+                    assert_eq!(
+                        observation,
+                        &json!({
+                            "expression_path":root,"current":null,"bindings":{}
+                        })
+                    );
+                } else {
+                    assert_eq!(observation["expression_path"], format!("{root}/predicate"));
+                    let current = &observation["current"];
+                    assert_eq!(current["entity_index"], index);
+                    assert_eq!(current["source"], "entities");
+                    assert_eq!(current["file"], "src/例.rs");
+                    assert_eq!(observation["bindings"], json!({"item":current}));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn filtered_paths_keep_original_indices_and_lexical_bindings_in_both_versions() {
+    let selected = json!({
+        "op":"filter","input":{"op":"entities"},"as":"candidate",
+        "predicate":{"op":"matches","value":{"op":"field","name":"path"},"pattern":"^src/"}
+    });
+    let doc_path = json!({
+        "op":"replace_suffix","from":".rs","to":".md",
+        "value":{"op":"replace_prefix","from":"src/","to":"docs/",
+            "value":{"op":"field","of":{"op":"var","name":"file"},"name":"path"}}
+    });
+    let expression = json!({
+        "op":"all","input":selected,"as":"file","predicate":{
+            "op":"any","input":{"op":"source","name":"docs"},"as":"doc","predicate":{
+                "op":"compare","relation":"eq","left":doc_path,"right":{"op":"field","name":"path"}
+            }
+        }
+    });
+    let files = ["src/例.rs", "ignore.rs", "src/missing.rs"];
+    let (v3, v4) = evaluate_paths(&expression, &files, &["docs/例.md", "docs/other.md"]);
+    let v3 = v3.unwrap();
+    let v4 = v4.unwrap();
+    assert!(!v3.passed && !v4.passed);
+    assert_eq!(v3.operations, v4.operations);
+    assert_eq!(v3.scanned_bytes, v4.scanned_bytes);
+    for (root, observations) in [
+        ("/expression", json!(v3.false_observations)),
+        ("/assertion", json!(v4.false_observations)),
+    ] {
+        // One rejected filter item, three failed pairs, one failed any and the root.
+        let rows = observations.as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(
+            rows[0]["expression_path"],
+            format!("{root}/input/predicate")
+        );
+        assert_eq!(rows[0]["bindings"], json!({"candidate":rows[0]["current"]}));
+        assert_eq!(rows[0]["current"]["entity_index"], 1);
+        for (row, (file, doc)) in rows[1..4].iter().zip([(0, 1), (2, 0), (2, 1)]) {
+            assert_eq!(
+                row["expression_path"],
+                format!("{root}/predicate/predicate")
+            );
+            let bindings = &row["bindings"];
+            assert_eq!(bindings.as_object().unwrap().len(), 2);
+            assert_eq!(bindings["file"]["source"], "entities");
+            assert_eq!(bindings["file"]["entity_index"], file);
+            assert_eq!(bindings["doc"]["source"], "docs");
+            assert_eq!(bindings["doc"]["entity_index"], doc);
+            assert_eq!(bindings["doc"], row["current"]);
+        }
+        assert_eq!(rows[4]["expression_path"], format!("{root}/predicate"));
+        assert_eq!(rows[4]["current"]["entity_index"], 2);
+        assert_eq!(rows[4]["bindings"], json!({"file":rows[4]["current"]}));
+        assert_eq!(
+            rows[5],
+            json!({"expression_path":root,"bindings":{},"current":null})
+        );
+    }
+
+    // The first source also matches despite an extra document that is not a match.
+    let (v3, v4) = evaluate_paths(&expression, &files, &["docs/例.md", "docs/missing.md"]);
+    assert!(v3.unwrap().passed && v4.unwrap().passed);
+}
+
+#[test]
+fn decisive_boolean_operands_cannot_hide_exhausted_v3_or_v4_loops() {
+    let expression = json!({"op":"or","args":[
+        {"op":"bool","value":true},
+        {"op":"all","input":{"op":"entities"},"predicate":{
+            "op":"any","input":{"op":"entities"},"predicate":{"op":"bool","value":false}
+        }}
+    ]});
+    for count in [4, 240] {
+        let (v3, v4) = evaluate_paths(&expression, &vec!["a.rs"; count], &[]);
+        if count == 4 {
+            assert!(v3.unwrap().passed && v4.unwrap().passed);
+        } else {
+            for error in [v3.unwrap_err(), v4.unwrap_err()] {
+                assert!(error.to_string().contains("100000 operations"), "{error:#}");
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_walk_charges_each_string_and_operand_in_a_decided_branch() {
+    let program = json!({"op":"or","args":[
+        {"op":"bool","value":true},
+        {"op":"in","value":{"op":"concat","args":[
+            {"op":"string","value":"甲"},{"op":"string","value":"!"}
+        ]},"set":[{"type":"string","value":"甲!"},{"type":"string","value":"no"}]},
+        {"op":"not","arg":{"op":"matches","pattern":"^ab$","value":{
+            "op":"replace","value":{"op":"string","value":"a界"},"from":"界","to":"b"
+        }}},
+        {"op":"compare","left":{"op":"number","value":i64::MIN},"relation":"lt",
+            "right":{"op":"number","value":i64::MAX}}
+    ]});
+    let (v3, v4) = evaluate_paths(&program, &[], &[]);
+    for (root, outcome) in [
+        ("/expression", json!(v3.unwrap())),
+        ("/assertion", json!(v4.unwrap())),
+    ] {
+        // 13 expression nodes plus both membership probes and the integer comparison.
+        assert_eq!(outcome["operations"], 16);
+        // Concat scans 4 bytes, membership compares 8 and 6, replace scans 7 + 4,
+        // and the regex sees the two output bytes.
+        assert_eq!(outcome["scanned_bytes"], 31);
+        // Literals, concat and membership cost 12 + 6. Replacement costs 4 + 2 + 2.
+        assert_eq!(outcome["materialized_bytes"], 26);
+        assert_eq!(outcome["passed"], true);
+        assert_eq!(
+            outcome["false_observations"],
+            json!([{
+                "expression_path":format!("{root}/args/2"), "current":null, "bindings":{}
+            }])
+        );
+    }
+}
+
+#[test]
+fn v3_and_v4_membership_preserves_booleans_and_adjacent_large_integers() {
+    // Converting this odd integer to f64 would make it equal to its lower neighbor.
+    let odd = (1_i64 << 53) + 1;
+    let neighbors = [json!(odd - 1), json!(odd + 1)];
+    for (kind, value, set, passed, observation) in [
+        (
+            "bool",
+            json!(false),
+            vec![json!(false), json!(true)],
+            true,
+            Some("/value"),
+        ),
+        ("bool", json!(true), vec![json!(false)], false, Some("")),
+        ("bool", json!(true), vec![json!(true)], true, None),
+        ("number", json!(odd), neighbors.to_vec(), false, Some("")),
+        ("number", json!(odd - 1), vec![json!(odd)], false, Some("")),
+        ("number", json!(odd + 1), neighbors.to_vec(), true, None),
+    ] {
+        let choices: Vec<_> = set
+            .into_iter()
+            .map(|item| json!({"type":kind,"value":item}))
+            .collect();
+        let expression = json!({"op":"in","value":{"op":kind,"value":value},"set":choices});
+        let (v3, v4) = evaluate_paths(&expression, &[], &[]);
+        for (root, outcome) in [
+            ("/expression", json!(v3.unwrap())),
+            ("/assertion", json!(v4.unwrap())),
+        ] {
+            assert_eq!(outcome["passed"], passed, "{expression}");
+            // The in node, its operand and one comparison per candidate, even after a match.
+            assert_eq!(outcome["operations"], 2 + choices.len());
+            assert_eq!(outcome["scanned_bytes"], 0);
+            assert_eq!(outcome["materialized_bytes"], 0);
+            let observed = outcome["false_observations"].as_array().unwrap();
+            assert_eq!(observed.len(), usize::from(observation.is_some()));
+            if let Some(suffix) = observation {
+                assert_eq!(observed[0]["expression_path"], format!("{root}{suffix}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn v3_and_v4_check_scalar_types_even_after_a_decisive_boolean() {
+    let mixed = json!({"op":"in","value":{"op":"bool","value":true},"set":[
+        {"type":"bool","value":true},{"type":"number","value":1}
+    ]});
+    let field = json!({"op":"matches","pattern":"^src/","value":{
+        "op":"field","name":"path","of":{"op":"string","value":"src/lib.rs"}
+    }});
+    for (invalid, expected) in [
+        (mixed, "type mismatch"),
+        (field, "Fields require an entity"),
+    ] {
+        let program = json!({"op":"or","args":[{"op":"bool","value":true},invalid]});
+        let (v3, v4) = evaluate_paths(&program, &[], &[]);
+        for error in [v3.unwrap_err(), v4.unwrap_err()] {
+            assert!(error.to_string().contains(expected), "{error:#}");
+        }
+    }
+}
+
+#[test]
+fn both_versions_accept_exactly_the_operation_limit_and_block_one_step_later() {
+    // Two negations, all and entities, then one source visit, iteration and
+    // constant predicate per entity. 4 + 3 * 33,332 is exactly 100,000.
+    let files = vec!["a"; 33_332];
+    let at_limit = json!({"op":"not","arg":{"op":"not","arg":{
+        "op":"all","input":{"op":"entities"},"predicate":{"op":"bool","value":true}
+    }}});
+    let (v3, v4) = evaluate_paths(&at_limit, &files, &[]);
+    let (v3, v4) = (v3.unwrap(), v4.unwrap());
+    assert!(v3.passed && v4.passed);
+    assert_eq!((v3.operations, v4.operations), (100_000, 100_000));
+    let over_limit = json!({"op":"not","arg":at_limit});
+    let (v3, v4) = evaluate_paths(&over_limit, &files, &[]);
+    for error in [v3.unwrap_err(), v4.unwrap_err()] {
+        assert_eq!(error.to_string(), "Expression exceeded 100000 operations");
+    }
+}
+
 #[test]
 fn full_depth_paths_retain_argument_indices_even_in_decided_boolean_branches() {
     use qualitygate::{
@@ -496,6 +845,9 @@ async fn unused_declared_project_facts_still_require_a_supported_snapshot_bindin
         );
     }
 }
+
+#[path = "operators/membership.rs"]
+mod membership;
 
 #[path = "operators/v3.rs"]
 mod v3;

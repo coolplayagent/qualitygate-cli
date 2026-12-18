@@ -146,6 +146,10 @@ glob 参数，不允许正则覆盖。
 
 ### `language-syntax`
 
+[语法规则入口](../../../src/qualitygate/builtin_rules/language_syntax.rs)在扫描前解析一次公开 ID，
+确定语言，并选定调用目标或一组语法节点及其匹配算法。匹配算法决定需要哪些绑定证据。
+即使没有选中文件，未知 ID 和错误的语言配置也会阻塞执行。诊断和指纹仍使用公开 ID。
+
 `builtin_rules::language_syntax` 基于不可变快照检查 36 条 Java/Python/Go/Shell/TypeScript 规则。
 `syntax::review` 负责有界解析和变更 token 遍历；`language_bindings` 负责文件内 Go 导入、Java 接收者及
 TypeScript 作用域；`language_shell` 解码静态命令操作数，不执行展开。
@@ -381,6 +385,60 @@ digest，以及位于被检查快照内的 manifest。
 
 ## 自定义规则实现
 
+[Schema 发布](../../../src/qualitygate/rule_catalog/rule_schema.rs)使用同一份版本表生成文档、
+校验器、原始字节摘要和组合 Schema 引用。[规则校验](../../../src/qualitygate/rule_catalog/custom_validation.rs)
+与求值共用断言版本判断。V1 要求固定断言，V2 和 V3 要求 `expression`，V4 要求 `assertion`。
+缺少断言、版本字段冲突、缺少必要的标记绑定、来源重名或占用保留名 `entities` 都会阻塞直接求值，
+不产生裁决。完整求值后断言为假才形成相应的违规。表达式中途停止时，报告保留此前的固定断言诊断。
+
+对同一规则多次求值时，用 `config::rule_schema::parse_validated` 从规则字节获取只读的
+`ValidatedRule`，然后把它和每次的快照、设置、事实传给
+`rule_evaluation::custom_rules::evaluate_validated`。需要编辑时，`parse` 仍执行完整声明校验并
+返回可修改的 `CustomRule`。`into_definition` 也能取得可编辑声明，修改后需重新加载才能用于校验后的入口。
+直接调用的 V1 文件选择器兼容空能力列表，仍可读取传入的快照。目录规则和具名来源
+必须显式声明能力。声明 `dependency_resolution` 后，即使没有命中实体也需要与当前快照绑定的项目事实。
+
+批量执行时用 `config::ExecutionCatalog::load` 加载快照中的规则文件，调用 `entry(id)` 取得条目和
+可选的已校验项目规则。内置规则只有条目。[执行目录](../../../src/qualitygate/rule_catalog/execution_catalog.rs)
+把同一份声明用于求值和报告。查询或编辑规则时可用 `config::catalog::Catalog::load`，
+它在每条声明校验完成后释放临时编译结果。
+每个目录键必须对应唯一且同名的定义。工作区按选定策略快照构建目录，签名策略和成对回放从冻结声明
+重新校验 Schema 和语义。归档、规则摘要和报告保留原目录格式。恢复冻结声明时，先限制表达式深度和
+节点数，再向 JSON Schema 投影。这样，调用方直接构造的超深模型也会在递归序列化前被拒绝。
+
+目录按本次加载保存四个版本的固定正则、主选择器与具名选择器的路径匹配器。V2 通过
+[有界类型转换](../../../src/qualitygate/rule_catalog/operator_v3.rs)生成自己的树，逐个检查长度和宽度，
+无需将表达式转成 JSON 再解析。V3 和 V4 直接借用原树，保存编译好的正则和所需字段。
+同 ID、同版本的新目录独立编译。每次执行重新绑定事实，核对快照，创建新的预算、诊断和裁决。
+
+`max_lines`、`max_total_words` 和 `required_paths` 必须声明在 `change: all` 的文件清单上。
+直接求值时，对已选中的增量文件设置行数上限会阻塞。V1 文件增量若因删除或路径排除没有留下文件，
+则没有逐文件行数需要校验。总字数和必需路径始终要求完整清单。
+
+具名来源只借用自身的筛选条件。同一规则的所有来源共享采集预算。父规则的反馈路径、标记绑定和
+聚合断言只作用于主选择。测试跨文件移动后，内置规则和自定义规则沿匹配到的原测试查找声明，
+复用已经解析的旧文件。V4 在配置和运行两个阶段核对生产者范围、指标定义和克隆阈值，
+运行时还要检查完整性及快照身份。被过滤的记录也消耗输入预算。
+
+[库存与记录校验](../../../src/qualitygate/tool_evidence/collection_validation.rs)由报告归一化和
+V4 消费共用。生产者声明与两类信封共用[采集下限检查](../../../src/qualitygate/tool_evidence/contracts.rs)，
+在区分指标和克隆对之前验证最小行数和相似度下限。即使记录为空也执行。
+同一条规则重复引用某个生产者时，只复核一次该次调用中的只读清单。每个来源
+仍分别计入输入和投影开销，核对范围与阈值。指标按函数和测量定义核对唯一性与覆盖，克隆对
+按两个端点核对顺序、相似度、行数与节点数。Dryer 的某个端点匹配同一行的多个函数时无法确定符号，
+必须报告证据不完整。
+
+采集和消费共用 [Rust 函数提取](../../../src/qualitygate/source_analysis/rust_functions.rs)。
+它保留函数、内联模块和简单方法所属类型，排除闭包、块内局部函数和 `tests` 模块中的函数。
+[快照复核](../../../src/qualitygate/tool_evidence/inventory.rs)按文件比较函数数量、名称、限定名及首尾行，
+清单为空时也要检查源码。单次调用的语法缓存按路径和内容摘要复用提取结果。命中仍扣除原文件字节、
+访问节点和函数数量。超过 4 MiB 的单个文件跳过缓存，仍受每份库存 32 MiB、500,000 个具名节点、
+50,000 个函数和采集截止时间限制。
+
+直接传入 `RuleFacts` 时，库可以核对已列文件、文件内一致的模块前缀以及摘要格式。
+完整的文件范围、crate 根与名称、原始报告字节和执行凭据由生产者采集流程核实。
+独立调用低层算子只拿到字段和集合，无法核实快照或生产者。
+
 自定义协议 v1 是解释执行的数据，不是可执行插件代码。它从 commit、file、test-method、comment 或
 import subject 中选择对象，再应用封闭集合内的 name/text、count、marker、dependency、required-path、
 line 与 word assertion。实体变化复用内置 AST multiset matching。配置 `change: all` 的 file 规则
@@ -413,6 +471,31 @@ V3 与 V4 用连续的事实索引范围表示各个来源集合，词法变量�
 字符串字面量和字段值借用输入，拼接和替换结果由多个引用共享。比较时只看文本内容。
 只有路径字段及其直接替换结果可进入路径预览。诊断保留来源及该来源内的实体序号。
 借用输入仍按原规则计入扫描与物化字节预算。
+
+V3 和 V4 从各自的公开表达式枚举借用[同一组节点和子项](../../../src/qualitygate/rule_catalog/expression_node.rs)。
+[静态检查](../../../src/qualitygate/rule_catalog/expression_types.rs)跟踪词法绑定的原始来源，即使没有匹配实体
+也会检查字段和量纲。出错时才按子项构造 `instance_path`。
+[求值遍历](../../../src/qualitygate/rule_engine/expression_walk.rs)按相同子项顺序执行，管理绑定和预算。
+V3 保留有符号整数和语法实体，V4 保留精确小数、量纲检查及克隆双方的位置。
+适配器扣除准备耗时，把判断是否到期的函数交给遍历器。每次比较前检查期限和操作预算。
+文本比较按两个操作数的字节数分别计费，两者相同时也不例外。
+
+V4 的单次比较、排序和成员查询使用同一套[十进制排序](../../../src/qualitygate/tool_evidence/decimal.rs)。
+先比较符号，再按统一小数位数后的长度和有效数字比较绝对值。省略的末尾只能是零，
+因此无需分配补零字符串，仍能保留原有精度。
+
+当循环至少有两行且直接用 `contains` 做查询时，`independent_column` 只识别从原始来源
+直接读取自身字段的 `map`。这类字段是文本或数字，读取它们不会产生布尔观测。
+`LoopBody` 仅在本次循环中持有投影。空循环不读取投影。逐行求值仍走相同的变量绑定和观测逻辑。
+设查询次数为 q，列长为 n。若 2 × q × n 不超过剩余操作预算，就直接扫描这列，避免为少量查询
+排序长文本。否则由 `Membership` 按集合运算相同的策略选择扫描或索引。
+投影占用的空间、建索引和查找的实际开销均计入原预算。
+
+两个版本共用[表达式证据的留存逻辑](../../../src/qualitygate/rule_engine/scalar_collections.rs)。
+每层递归只保存父路径和本层的操作数名称或参数下标。保留样本时才生成完整路径。
+按求值顺序保留前 64 条假值观测，其余只累加到 `omitted_observations`。例如，`all` 的
+64 个谓词都为假时，根表达式是第 65 条，最终裁决仍为假。V3 路径从 `/expression` 开始，
+V4 从 `/assertion` 开始，V4 位置还能带有关联位置。生成结果前会再次检查截止时间。
 
 ## 外部 lint 与报告实现
 

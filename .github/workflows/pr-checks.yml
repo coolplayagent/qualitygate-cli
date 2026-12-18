@@ -442,6 +442,8 @@ jobs:
         report_evidence::report::
         report_evidence::verification::
         rule_catalog::category::
+        rule_catalog::expression_node::
+        rule_catalog::expression_types::
         rule_catalog::language::
         rule_catalog::normative::
         rule_catalog::operator::
@@ -449,6 +451,7 @@ jobs:
         rule_catalog::operator_v4::
         rule_catalog::operator_v4_types::
         rule_engine::assertion_v4::
+        rule_engine::expression_walk::
         rule_engine::operators_v4_facts::
         rule_engine::scalar_collections::
         rule_catalog::rule_guidance::

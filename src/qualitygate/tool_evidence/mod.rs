@@ -1,5 +1,6 @@
 //! Versioned tool observations, bounded normalization and exact comparisons.
 
+pub(crate) mod collection_validation;
 pub mod contracts;
 pub(crate) mod crapper;
 pub mod decimal;

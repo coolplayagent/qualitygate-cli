@@ -380,3 +380,57 @@ fn difference_keeps_exact_membership_with_bounded_missing_origins_and_current_bi
             .contains("operations")
     );
 }
+
+#[test]
+fn empty_checked_collections_cannot_reset_a_spent_preparation_budget() {
+    let expr = Expr::Bool { value: true };
+    let inputs = facts(&[], &[]);
+    let checked = expr
+        .validate(&std::collections::BTreeSet::from(["tests".into()]))
+        .unwrap();
+    let run = |elapsed| evaluate_checked(&expr, &checked, &inputs, elapsed);
+    for spent in [Duration::from_secs(MAX_SECONDS), Duration::MAX] {
+        assert!(run(spent).unwrap_err().to_string().contains("deadline"));
+    }
+    let outcome = run(Duration::ZERO).unwrap();
+    assert!(outcome.passed);
+    assert_eq!((outcome.entities, outcome.operations), (0, 1));
+}
+
+#[test]
+fn projected_membership_still_reads_all_columns_and_each_lookup_value() {
+    let expr = json!({"op":"any","input":{"op":"entities"},"predicate":{
+        "op":"contains","input":paths("tests"),"value":{"op":"field","name":"path"}
+    }});
+    let mut inputs = facts(&["found", "other"], &["found", "extra"]);
+    assert!(execute(expr.clone(), &inputs).unwrap().passed);
+
+    // Finding the first row cannot hide a missing field in the projection.
+    inputs.get_mut("tests").unwrap().entities[1].path = None;
+    assert!(
+        execute(expr.clone(), &inputs)
+            .unwrap_err()
+            .to_string()
+            .contains("path fact")
+    );
+
+    // An empty, complete projection still requires every caller's value.
+    inputs.get_mut("tests").unwrap().entities.clear();
+    inputs.get_mut("entities").unwrap().entities[1].path = None;
+    assert!(
+        execute(expr.clone(), &inputs)
+            .unwrap_err()
+            .to_string()
+            .contains("path fact")
+    );
+
+    // Unused and empty collections are still subject to admission checks.
+    inputs.get_mut("entities").unwrap().entities.clear();
+    inputs.get_mut("tests").unwrap().complete = false;
+    assert!(
+        execute(expr, &inputs)
+            .unwrap_err()
+            .to_string()
+            .contains("incomplete")
+    );
+}

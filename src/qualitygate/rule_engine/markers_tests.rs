@@ -10,6 +10,68 @@ fn comment_marker() -> Marker {
 }
 
 #[test]
+fn required_declaration_distinguishes_absence_from_an_empty_field_list() {
+    let mut marker = comment_marker();
+    assert_eq!(missing_fields(&marker, None), Some(vec![]));
+    assert_eq!(missing_fields(&marker, Some("# AI-GENERATED")), None);
+
+    marker.fields = vec!["author".into(), "model".into()];
+    assert_eq!(missing_fields(&marker, None), Some(vec!["author", "model"]));
+    for declaration in [r#"note="author=fake" model=m"#, "author=a author=b model=m"] {
+        assert_eq!(
+            missing_fields(&marker, Some(declaration)),
+            Some(vec!["author"])
+        );
+    }
+    assert_eq!(
+        missing_fields(&marker, Some("model=m author=reviewer")),
+        None
+    );
+}
+
+#[test]
+fn moved_tests_keep_the_matched_baseline_declaration_when_equal_bodies_reorder() {
+    let files = |path: &str, contents: &str| {
+        std::collections::BTreeMap::from([(
+            path.to_owned(),
+            crate::snapshot::File {
+                bytes: contents.as_bytes().to_vec(),
+                executable: false,
+            },
+        )])
+    };
+    let base = files(
+        "test_old.py",
+        "# AI-GENERATED: author=first\ndef test_a(): pass\n\n# AI-GENERATED: author=second\ndef test_b(): pass\n",
+    );
+    let head = files(
+        "test_moved.py",
+        "def test_b(): pass\n\ndef test_a(): pass\n",
+    );
+    let changes = crate::source_analysis::entity_changes::collect_between(&base, &head).unwrap();
+    let [file] = changes.as_slice() else {
+        panic!("expected one moved file")
+    };
+    let [second, first] = file.tests.as_slice() else {
+        panic!("expected two moved tests")
+    };
+    for (test, author) in [(second, "second"), (first, "first")] {
+        assert_eq!(test.kind, "renamed");
+        let (previous, path) = test.previous_identity().unwrap();
+        assert_eq!(path, "test_old.py");
+        assert_eq!(previous.symbol, test.entity.symbol);
+        assert_eq!(
+            previous_declaration(&comment_marker(), test, None).unwrap(),
+            Some(format!("# AI-GENERATED: author={author}"))
+        );
+    }
+    assert!(std::sync::Arc::ptr_eq(
+        &first.previous.as_ref().unwrap().view,
+        &second.previous.as_ref().unwrap().view,
+    ));
+}
+
+#[test]
 fn indexed_comment_binding_preserves_adjacency_and_marker_boundaries() {
     for (path, source, expected) in [
         (

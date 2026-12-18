@@ -1,5 +1,6 @@
 //! One bounded conversion boundary shared by the gate and the offline bridge.
 
+use super::collection_validation::CheckedInventory;
 use super::{contracts::*, decimal::Decimal};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -51,7 +52,11 @@ pub fn normalize(raw: &[u8], context: &NormalizeContext) -> Result<ToolFacts> {
         crate::content_digest::sha256(raw) == context.artifact_digest,
         "Raw report digest mismatch"
     );
-    validate_inventory(context, deadline)?;
+    let inventory = CheckedInventory::new(&context.inventory, deadline)?;
+    ensure!(
+        set(&context.inventory.files) == set(&context.spec.paths),
+        "Source inventory differs from declared scope"
+    );
     if let Some(receipt) = &context.execution {
         validate_invocation(&context.spec, &receipt.argv)?;
         let native_findings = context.spec.adapter == ToolFormat::Crapper
@@ -108,7 +113,7 @@ pub fn normalize(raw: &[u8], context: &NormalizeContext) -> Result<ToolFacts> {
             .then(|| context.spec.clone_measurement()),
         records,
     };
-    validate_records(&facts, context)?;
+    inventory.validate_records(&facts)?;
     if context.spec.adapter == ToolFormat::Crapper
         && let Some(receipt) = &context.execution
         && let Some(at) = receipt.argv.iter().position(|value| value == "--threshold")
@@ -187,53 +192,6 @@ fn set(values: &[String]) -> BTreeSet<&String> {
     values.iter().collect()
 }
 
-fn validate_inventory(context: &NormalizeContext, deadline: Instant) -> Result<()> {
-    let inventory = &context.inventory;
-    ensure!(
-        inventory.files.len() <= MAX_RECORDS && inventory.entities.len() <= MAX_RECORDS,
-        "Inventory exceeds bound"
-    );
-    ensure!(
-        set(&inventory.files).len() == inventory.files.len()
-            && set(&inventory.files) == set(&context.spec.paths),
-        "Source inventory differs from declared scope"
-    );
-    let mut names = BTreeSet::new();
-    let mut locations = BTreeSet::new();
-    let files = set(&inventory.files);
-    let mut text_bytes = 0usize;
-    for entry in &inventory.entities {
-        ensure!(
-            Instant::now() < deadline,
-            "Inventory validation deadline exceeded"
-        );
-        text_bytes = text_bytes
-            .checked_add(
-                entry.namespace.len()
-                    + entry.name.len()
-                    + entry.location.file.len()
-                    + entry.location.symbol.len(),
-            )
-            .context("Inventory byte count overflow")?;
-        ensure!(
-            text_bytes <= MAX_FACT_BYTES,
-            "Inventory text exceeds fact budget"
-        );
-        validate_text(&entry.namespace)?;
-        validate_text(&entry.name)?;
-        validate_location(&entry.location)?;
-        ensure!(
-            files.contains(&entry.location.file),
-            "Entity belongs to an uncaptured file"
-        );
-        ensure!(
-            names.insert((&entry.namespace, &entry.name)) && locations.insert(&entry.location),
-            "Ambiguous function identity or location"
-        );
-    }
-    Ok(())
-}
-
 fn import_json(raw: &[u8], context: &NormalizeContext) -> Result<Vec<FactRecord>> {
     let data: ToolFacts =
         serde_json::from_slice(raw).context("Invalid closed tool-facts protocol")?;
@@ -277,117 +235,6 @@ fn import_json(raw: &[u8], context: &NormalizeContext) -> Result<Vec<FactRecord>
     // Its envelope cannot hash itself. The retained raw bytes are bound by the
     // application and replace the untrusted producer's artifact_digest claim.
     Ok(data.records)
-}
-
-fn validate_records(facts: &ToolFacts, context: &NormalizeContext) -> Result<()> {
-    ensure!(
-        facts.records.len() <= MAX_RECORDS,
-        "Normalized record count exceeds bound"
-    );
-    let locations: BTreeSet<_> = context
-        .inventory
-        .entities
-        .iter()
-        .map(|e| &e.location)
-        .collect();
-    let definitions: BTreeSet<_> = facts.metric_definitions.iter().cloned().collect();
-    let mut ids = BTreeSet::new();
-    let mut observations = BTreeSet::new();
-    let mut pairs = BTreeSet::new();
-    for record in &facts.records {
-        let id = match record {
-            FactRecord::Metric(metric) => {
-                ensure!(
-                    facts.schema == FactSchema::FunctionMetric
-                        && locations.contains(&metric.location),
-                    "Metric location/schema is outside independent inventory"
-                );
-                metric.value.validate()?;
-                let definition = MetricDefinition {
-                    metric: metric.metric.clone(),
-                    unit: metric.unit.clone(),
-                    measurement: metric.measurement.clone(),
-                };
-                ensure!(
-                    definitions.contains(&definition),
-                    "Unknown metric measurement or unit"
-                );
-                if metric.unit == "count" {
-                    ensure!(
-                        metric.value.as_i64()? >= 0,
-                        "Count must be a nonnegative i64"
-                    );
-                }
-                ensure!(
-                    observations.insert((&metric.location, &metric.metric)),
-                    "Duplicate metric observation"
-                );
-                &metric.id
-            }
-            FactRecord::ClonePair(pair) => {
-                ensure!(
-                    facts.schema == FactSchema::ClonePair
-                        && locations.contains(&pair.left)
-                        && locations.contains(&pair.right),
-                    "Clone location/schema is outside independent inventory"
-                );
-                ensure!(
-                    pair.left < pair.right && pairs.insert((&pair.left, &pair.right)),
-                    "Clone pair is self-referential, repeated or noncanonical"
-                );
-                pair.similarity.validate()?;
-                ensure!(
-                    pair.similarity >= facts.similarity_floor
-                        && pair.similarity <= Decimal::from_i64(1),
-                    "Clone similarity outside acquired range"
-                );
-                ensure!(
-                    pair.unit == "ratio" && pair.measurement == context.spec.clone_measurement(),
-                    "Unknown clone measurement or unit"
-                );
-                ensure!(
-                    pair.left_nodes >= i64::from(facts.minimum_nodes)
-                        && pair.right_nodes >= i64::from(facts.minimum_nodes),
-                    "Clone node count outside acquired scope"
-                );
-                ensure!(
-                    pair.left.end_line - pair.left.start_line + 1 >= facts.minimum_lines as usize
-                        && pair.right.end_line - pair.right.start_line + 1
-                            >= facts.minimum_lines as usize,
-                    "Clone size outside acquired scope"
-                );
-                &pair.id
-            }
-        };
-        validate_text(id)?;
-        ensure!(ids.insert(id), "Duplicate fact identity");
-    }
-    if facts.schema == FactSchema::FunctionMetric {
-        let expected = locations
-            .len()
-            .checked_mul(definitions.len())
-            .context("Metric inventory overflow")?;
-        ensure!(
-            observations.len() == expected,
-            "Metric report does not cover every entity and declared metric"
-        );
-    } else if facts.minimum_nodes == 0 && facts.similarity_floor == Decimal::from_i64(0) {
-        let count = locations
-            .iter()
-            .filter(|location| {
-                location.end_line - location.start_line + 1 >= facts.minimum_lines as usize
-            })
-            .count();
-        let expected = count
-            .checked_mul(count.saturating_sub(1))
-            .context("Clone inventory overflow")?
-            / 2;
-        ensure!(
-            pairs.len() == expected,
-            "Unfiltered clone facts omit independently expected pairs"
-        );
-    }
-    Ok(())
 }
 
 /// Native integration intentionally accepts exact file arguments only. Selection

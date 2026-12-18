@@ -193,6 +193,13 @@ globs are the only parameters; regex overrides are rejected.
 
 ### `language-syntax`
 
+[Syntax dispatch](../../../src/qualitygate/builtin_rules/language_syntax.rs) resolves the
+public rule ID once, before reading changed files. Each entry selects a language
+and either a call target or a set of syntax nodes with a typed matcher. The
+matcher determines the binding evidence it needs. Unknown IDs and mismatched
+languages block even when there are no selected files. The public ID still
+identifies the diagnostic and its fingerprint.
+
 `builtin_rules::language_syntax` evaluates 36 Java/Python/Go/Shell/TypeScript
 reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
 and changed-token traversal; `language_bindings` owns file-local Go imports, Java receivers and
@@ -556,6 +563,86 @@ manifest inside the checked snapshot.
 
 ## Custom-rule implementation
 
+[Schema publication](../../../src/qualitygate/rule_catalog/rule_schema.rs) uses
+one inventory for documents, validators, raw-byte digests and family references.
+[Rule validation](../../../src/qualitygate/rule_catalog/custom_validation.rs) and
+evaluation resolve the same assertion body. V1 requires fixed assertions, V2
+and V3 require `expression`, and V4 requires `assertion`. A missing or conflicting
+body, missing required marker binding, duplicate source or reserved `entities`
+name blocks direct evaluation without a verdict. A completed false assertion
+produces a violation. If expression evaluation stops early, the report retains
+earlier fixed findings and has no verdict.
+
+For repeated evaluation, pass the rule bytes to `config::rule_schema::parse_validated`.
+Supply the resulting read-only `ValidatedRule` to `rule_evaluation::custom_rules::evaluate_validated`
+with the settings, snapshot and facts for each run. For authoring, `parse` still
+validates the declaration and returns an editable `CustomRule`. Calling
+`into_definition` also returns an editable declaration. Load the edited rule
+again to obtain a new validated handle. A direct V1 file selector with an empty capability list retains
+access to the supplied snapshot. Catalog declarations and named selectors
+require an explicit capability. Declaring `dependency_resolution` requires
+project evidence bound to the current snapshot even when no subject matches.
+
+For a batch, load snapshot files with `config::ExecutionCatalog::load`.
+The `entry(id)` method returns the entry and, for project rules, the validated rule.
+The [execution catalog](../../../src/qualitygate/rule_catalog/execution_catalog.rs)
+uses the same declaration for evaluation and reporting. For queries and editing,
+`config::catalog::Catalog::load` releases temporary programs after validating
+each declaration. Each catalog key
+identifies exactly one matching definition. Worktree checks load the selected
+policy snapshot. Signed policies and paired replay repeat schema and semantic
+checks on frozen declarations. Archives, digests and reports retain the original
+catalog representation. Restoration checks expression depth and node limits
+before projecting a caller-built model into JSON for schema validation.
+
+Each load owns the fixed regexes and path matchers for primary and named
+selectors across all four versions. [Bounded V2 conversion](../../../src/qualitygate/rule_catalog/operator_v3.rs)
+checks lengths and widths as it builds a typed tree without a JSON round trip.
+V3 and V4 borrow their original trees and retain checked patterns and field
+requirements. Loading the same ID and revision again prepares an independent
+program. Each evaluation binds the current facts and snapshot, starts fresh
+budgets and creates its own diagnostics and verdict.
+
+Declare `max_lines`, `max_total_words` and `required_paths` on a file inventory
+with `change: all`. The direct evaluator blocks a line limit on a delta that
+selects files. A V1 file delta with no surviving files has no per-file limit
+to apply. Word totals and required paths still require a complete inventory.
+
+A named source borrows only its own selector. All sources in a rule share
+acquisition limits. The parent feedback path, marker binding and aggregate
+assertions apply to the primary selection. Built-in and custom marker checks
+follow the matched baseline test across file moves, reusing its parsed file.
+V4 checks producer scope, metric definitions and clone bounds against both
+the declared output and the captured facts. Runtime validation also checks
+completeness and snapshot identity. Filtered records consume input budget.
+
+[Collection validation](../../../src/qualitygate/tool_evidence/collection_validation.rs)
+is shared by normalization and V4 evaluation. The producer declaration and
+both envelopes use the same [acquisition bounds](../../../src/qualitygate/tool_evidence/contracts.rs).
+Check the minimum line count and similarity floor before dispatching by schema,
+even for an empty inventory. A single evaluation verifies each
+immutable producer inventory once. Each consumer source pays its own input and
+projection charges and checks its own scope and thresholds. Metrics need one
+observation per function and measurement. Clone pairs require canonical endpoints,
+valid scores, line counts and node counts. A Dryer endpoint matching two functions
+on the same line yields incomplete evidence.
+
+Acquisition and evaluation use the same [Rust function extractor](../../../src/qualitygate/source_analysis/rust_functions.rs).
+It retains inline modules and simple impl owners and excludes closures,
+block-local functions and functions in `tests` modules. The [snapshot check](../../../src/qualitygate/tool_evidence/inventory.rs)
+compares function counts, names, local qualifiers and inclusive ranges for
+every declared file, even for an empty inventory. The invocation's syntax
+cache keys complete function lists by path and content digest. Hits still
+charge source bytes, visited nodes and function counts. Files above 4 MiB
+bypass retention. Each inventory remains bounded by 32 MiB, 500,000 named
+nodes, 50,000 functions and the acquisition deadline.
+
+For caller-supplied `RuleFacts`, the library checks the listed files,
+consistent module prefixes within each file and digest syntax. The producer
+workflow verifies the full file scope, crate root and name, report bytes and
+execution receipt. Low-level operators take field collections alone and cannot
+verify the snapshot or producer.
+
 Custom protocol v1 is interpreted data, not executable plugin code. It selects
 commit, file, test-method, comment, or import subjects and applies a closed set
 of name/text, count, marker, dependency, required-path, line, and word
@@ -599,6 +686,44 @@ and replacement produce shared strings. Comparisons use the text in either
 case. Only path fields and their direct replacements qualify for path previews.
 Reported locations keep the original source and source-relative entity index.
 Borrowed values still count against the same byte budgets.
+
+V3 and V4 read [borrowed nodes](../../../src/qualitygate/rule_catalog/expression_node.rs)
+from their public enums. The [type checker](../../../src/qualitygate/rule_catalog/expression_types.rs)
+tracks the source of each lexical binding, checks fields and dimensions even
+for empty selections and builds an `instance_path` on failure.
+The [shared walk](../../../src/qualitygate/rule_engine/expression_walk.rs) uses
+the same child roles for evaluation, binding lifetimes and budget charges.
+V3 keeps signed integers and syntax entities. V4 keeps exact decimals, dimension
+checks and both locations of a clone pair. Each adapter accounts for preparation
+time and passes a deadline predicate to the walker. Each comparison checks the
+deadline and its operation budget before comparing. Text comparisons charge the
+byte lengths of both operands, even when the values are identical.
+
+V4 uses the same [decimal ordering](../../../src/qualitygate/tool_evidence/decimal.rs)
+for a single comparison, sorting and membership. After comparing signs, it
+compares the digit counts at a common scale, then the significant digits.
+An omitted suffix contains only zeros. This avoids allocating padded strings
+and keeps the full precision of both operands.
+
+For a loop with at least two rows and a direct `contains` body or predicate,
+`independent_column` recognizes only a `map` reading a field on its own
+unfiltered source row. These fields are text or numbers and cannot emit
+boolean observations. `LoopBody` holds the projection for that loop alone.
+Empty loops skip it. Each lookup uses the normal binding and observation
+path. For q queries on n values, scan the column directly when 2 × q × n
+fits the remaining operation budget. This avoids sorting long strings for
+a few queries. Otherwise `Membership` picks a scan or index using the set
+operation strategy. Projection storage, indexing and lookups all consume
+the existing budgets.
+
+Both versions share [expression evidence handling](../../../src/qualitygate/rule_engine/scalar_collections.rs).
+Each recursive frame stores its parent and the current operand or argument index.
+Only retained samples need the full pointer.
+They retain the first 64 false observations in evaluation order and count later
+ones in `omitted_observations`. When all 64 predicates of an `all` expression
+are false, the root is observation 65 and the result is still false. Paths start
+at `/expression` in V3 and `/assertion` in V4. V4 also reports related locations.
+Both evaluators check the deadline again before returning the outcome.
 
 ## External lint/report implementation
 

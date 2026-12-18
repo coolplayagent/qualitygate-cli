@@ -283,7 +283,7 @@ fn replay(
                         test.entity.symbol
                     );
                 }
-                let inherited = test.previous.as_ref().zip(test.previous_path.as_deref());
+                let inherited = test.previous_identity();
                 let mut participation = inherited
                     .and_then(|(entity, path)| prior_origins.get(&key(path, entity)))
                     .cloned()

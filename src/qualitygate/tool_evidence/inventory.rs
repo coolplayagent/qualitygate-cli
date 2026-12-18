@@ -1,15 +1,20 @@
-//! Independently inventories the supported Rust function shape in captured bytes.
+//! Bind file-local functions to producer namespaces. Consumers can check the
+//! declared functions and ranges without inferring a producer's crate layout.
 
 use super::contracts::{
-    Inventory, InventoryEntry, Location, MAX_RECORDS, validate_path, validate_text,
+    Inventory, InventoryEntry, Location, MAX_FACT_BYTES, MAX_RECORDS, MAX_SOURCE_BYTES,
+    validate_path, validate_text,
 };
-use anyhow::{Context, Result, bail, ensure};
+use crate::source_analysis::{
+    rust_functions::{self, Functions},
+    syntax,
+};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ops::ControlFlow,
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tree_sitter::{Node, ParseOptions, Parser};
 
 pub fn expected_inventory(
     spec: &super::contracts::OutputSpec,
@@ -46,102 +51,149 @@ pub fn rust_inventory(
         sources.len() <= MAX_RECORDS,
         "Source file inventory exceeds bound"
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+    let mut scan = Scan::new(Instant::now() + Duration::from_secs(30))?;
     let mut entities = Vec::new();
     let mut identity = BTreeSet::new();
-    let mut work = 0usize;
-    let mut total_bytes = 0usize;
+    let mut text_bytes = 0usize;
     for (file, bytes) in sources {
         validate_path(file)?;
-        ensure!(
-            file.ends_with(".rs"),
-            "Native tool inventory supports Rust source files only"
-        );
-        total_bytes = total_bytes
-            .checked_add(bytes.len())
-            .context("Source byte count overflow")?;
-        ensure!(
-            total_bytes <= 32 * 1024 * 1024,
-            "Source inventory exceeds 32 MiB"
-        );
-        std::str::from_utf8(bytes).context("Source inventory is not UTF-8")?;
-        let mut progress = |_: &tree_sitter::ParseState| {
-            if Instant::now() >= deadline {
-                ControlFlow::Break(())
+        let functions = scan.file(file, bytes, None)?;
+        let module = file_modules(file, crate_root, crate_name)?.join("::");
+        for function in &functions.entries {
+            let (qualifier, name) = function.parts();
+            let symbol = format!("{module}::{}", function.symbol);
+            validate_text(&symbol)?;
+            let namespace = if qualifier.is_empty() {
+                module.clone()
             } else {
-                ControlFlow::Continue(())
-            }
-        };
-        let tree = parser
-            .parse_with_options(
-                &mut |offset, _| &bytes[offset..],
-                None,
-                Some(ParseOptions::new().progress_callback(&mut progress)),
-            )
-            .context("Tool inventory parsing exceeded deadline")?;
-        ensure!(
-            !tree.root_node().has_error(),
-            "Incomplete Rust syntax in tool scope: {file}"
-        );
-        let modules = file_modules(file, crate_root, crate_name)?;
-        let mut pending = vec![tree.root_node()];
-        while let Some(node) = pending.pop() {
-            work += 1;
+                format!("{module}::{qualifier}")
+            };
+            text_bytes =
+                text_bytes.saturating_add(namespace.len() + name.len() + file.len() + symbol.len());
             ensure!(
-                work <= 500_000 && Instant::now() < deadline,
-                "Tool inventory work budget exceeded"
+                text_bytes <= MAX_FACT_BYTES,
+                "Inventory text exceeds fact budget"
             );
-            if node.kind() == "function_item" && node.child_by_field_name("body").is_some() {
-                let mods = ancestor_modules(node, bytes)?;
-                if !mods.iter().any(|name| name == "tests")
-                    && node.parent().is_none_or(|p| p.kind() != "block")
-                {
-                    let name_node = node
-                        .child_by_field_name("name")
-                        .context("Rust function has no name")?;
-                    let name = text(name_node, bytes)?.to_string();
-                    let mut namespace = modules.clone();
-                    namespace.extend(mods);
-                    if let Some(owner) = impl_owner(node, bytes)? {
-                        namespace.push(owner);
-                    }
-                    let namespace = namespace.join("::");
-                    ensure!(
-                        identity.insert((namespace.clone(), name.clone())),
-                        "Ambiguous upstream namespace/function identity: {namespace}::{name}"
-                    );
-                    ensure!(
-                        entities.len() < MAX_RECORDS,
-                        "Function inventory exceeds bound"
-                    );
-                    entities.push(InventoryEntry {
-                        namespace: namespace.clone(),
-                        name: name.clone(),
-                        location: Location {
-                            file: file.clone(),
-                            start_line: node.start_position().row + 1,
-                            end_line: node.end_position().row
-                                + usize::from(node.end_position().column != 0),
-                            symbol: format!("{namespace}::{name}"),
-                        },
-                    });
-                }
-            }
-            let mut cursor = node.walk();
-            pending.extend(node.named_children(&mut cursor));
+            ensure!(
+                identity.insert((namespace.clone(), name.to_owned())),
+                "Ambiguous upstream namespace/function identity: {symbol}"
+            );
+            entities.push(InventoryEntry {
+                namespace,
+                name: name.to_owned(),
+                location: Location {
+                    file: file.clone(),
+                    start_line: function.start_line,
+                    end_line: function.end_line,
+                    symbol,
+                },
+            });
         }
     }
-    entities.sort_by(|a, b| a.location.cmp(&b.location));
+    scan.check_deadline()?;
     Ok(Inventory {
         files: sources.keys().cloned().collect(),
         entities,
     })
 }
 
-fn text<'a>(node: Node<'_>, bytes: &'a [u8]) -> Result<&'a str> {
-    Ok(std::str::from_utf8(&bytes[node.byte_range()])?)
+/// Each acquisition charges the original source bytes, node visits and functions
+/// even when the syntax cache already holds the file's complete function list.
+pub(crate) struct Scan {
+    parser: tree_sitter::Parser,
+    deadline: Instant,
+    bytes: usize,
+    remaining: usize,
+    functions: usize,
+}
+
+impl Scan {
+    pub(crate) fn new(deadline: Instant) -> Result<Self> {
+        Ok(Self {
+            parser: rust_functions::parser()?,
+            deadline,
+            bytes: 0,
+            remaining: 500_000,
+            functions: 0,
+        })
+    }
+
+    pub(crate) fn check_deadline(&self) -> Result<()> {
+        ensure!(
+            Instant::now() < self.deadline,
+            "Inventory validation deadline exceeded"
+        );
+        Ok(())
+    }
+
+    fn file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        cache: Option<&syntax::Cache>,
+    ) -> Result<Arc<Functions>> {
+        self.check_deadline()?;
+        ensure!(
+            path.ends_with(".rs"),
+            "Native tool inventory supports Rust source files only"
+        );
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        ensure!(
+            self.bytes <= MAX_SOURCE_BYTES,
+            "Source inventory exceeds 32 MiB"
+        );
+        let functions = syntax::cached_rust_functions(cache, path, bytes, self.deadline, || {
+            rust_functions::collect(&mut self.parser, path, bytes, self.remaining, self.deadline)
+        })?;
+        self.remaining = self
+            .remaining
+            .checked_sub(functions.visited)
+            .context("Tool inventory work budget exceeded")?;
+        self.functions = self.functions.saturating_add(functions.entries.len());
+        ensure!(
+            self.functions <= MAX_RECORDS,
+            "Function inventory exceeds bound"
+        );
+        Ok(functions)
+    }
+
+    /// Both lists are ordered by inclusive range then symbol. The crate and
+    /// file module prefix is constant for a file and absent from local syntax.
+    pub(crate) fn verify(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        cache: Option<&syntax::Cache>,
+        claims: &[&InventoryEntry],
+    ) -> Result<()> {
+        let functions = self.file(path, bytes, cache)?;
+        ensure!(
+            functions.entries.len() == claims.len(),
+            "Rust function inventory differs from snapshot at {path}"
+        );
+        let mut prefix = None;
+        for (item, claim) in functions.entries.iter().zip(claims) {
+            let location = &claim.location;
+            ensure!(
+                location.start_line == item.start_line && location.end_line == item.end_line,
+                "Rust function inventory differs from snapshot lines at {path}:{}",
+                item.start_line
+            );
+            let base = location
+                .symbol
+                .strip_suffix(&item.symbol)
+                .and_then(|prefix| prefix.strip_suffix("::"))
+                .filter(|base| !base.is_empty())
+                .context("Tool symbol differs from Rust function inventory")?;
+            ensure!(
+                claim.name == item.parts().1
+                    && location.symbol == format!("{}::{}", claim.namespace, claim.name)
+                    && *prefix.get_or_insert(base) == base,
+                "Inconsistent function identity in Rust inventory: {path}"
+            );
+        }
+        self.check_deadline()
+    }
 }
 
 fn file_modules(file: &str, root: &str, name: &str) -> Result<Vec<String>> {
@@ -170,43 +222,6 @@ fn file_modules(file: &str, root: &str, name: &str) -> Result<Vec<String>> {
         parts.insert(0, name.to_string());
     }
     Ok(parts)
-}
-
-fn ancestor_modules(node: Node<'_>, bytes: &[u8]) -> Result<Vec<String>> {
-    let mut result = Vec::new();
-    let mut parent = node.parent();
-    while let Some(node) = parent {
-        if node.kind() == "mod_item" {
-            result.push(
-                text(
-                    node.child_by_field_name("name").context("Unnamed module")?,
-                    bytes,
-                )?
-                .to_string(),
-            );
-        }
-        parent = node.parent();
-    }
-    result.reverse();
-    Ok(result)
-}
-
-fn impl_owner(node: Node<'_>, bytes: &[u8]) -> Result<Option<String>> {
-    let Some(parent) = node
-        .parent()
-        .and_then(|p| p.parent())
-        .filter(|p| p.kind() == "impl_item")
-    else {
-        return Ok(None);
-    };
-    let owner = parent
-        .child_by_field_name("type")
-        .context("Impl has no self type")?;
-    // Only names whose upstream representation is unambiguous are accepted.
-    if owner.kind() != "type_identifier" {
-        bail!("Native tool inventory requires an unambiguous simple impl self type");
-    }
-    Ok(Some(text(owner, bytes)?.to_string()))
 }
 
 #[cfg(test)]

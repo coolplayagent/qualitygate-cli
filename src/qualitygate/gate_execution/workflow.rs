@@ -415,7 +415,7 @@ async fn run_prepared(
                     let mut result = rule_dispatch::execute(
                         id,
                         rule,
-                        &catalog.entries[id],
+                        &catalog,
                         &rule_context,
                         proof.as_ref().map(|proof| &proof.facts),
                         git_facts.as_ref(),

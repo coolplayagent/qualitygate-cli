@@ -97,6 +97,31 @@ fn source_selectors_require_explicit_scope_metric_contract_and_supported_version
 }
 
 #[test]
+fn clone_selector_errors_identify_the_rejected_field() {
+    let source = json!({"producer":"scan","schema":"clone_pair","schema_version":1,
+        "project":"app","unit":"ratio","measurement":"clone-v1","minimum_lines":1,
+        "similarity_floor":{"coefficient":"1","scale":0}});
+    serde_json::from_value::<FactSource>(source.clone())
+        .unwrap()
+        .validate()
+        .unwrap();
+    for (field, invalid) in [
+        ("metric", json!("cc")),
+        ("unit", json!("count")),
+        ("minimum_lines", json!(0)),
+        ("similarity_floor", json!({"coefficient":"-1","scale":1})),
+        ("similarity_floor", json!({"coefficient":"11","scale":1})),
+    ] {
+        let mut value = source.clone();
+        value[field] = invalid;
+        let selector: FactSource = serde_json::from_value(value).unwrap();
+        let error = selector.validate_fields().unwrap_err();
+        assert_eq!(error.instance_path, format!("/{field}"));
+        assert_eq!(selector.validate().unwrap_err(), error.message);
+    }
+}
+
+#[test]
 fn computed_counts_and_fact_schemas_cannot_borrow_measured_units() {
     let mut types = types();
     let metric_dimension = Dimension {

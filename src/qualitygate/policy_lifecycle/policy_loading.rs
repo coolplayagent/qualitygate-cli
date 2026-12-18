@@ -1,7 +1,7 @@
 use crate::{
     architecture_model::inventory::Compiled,
     check_planning::{check_request::CheckOptions, snapshot_inputs},
-    config::{self, Plan, Source, catalog::Catalog},
+    config::{self, ExecutionCatalog, Plan, Source},
     domain::{PolicyEvidence, PolicyInputError},
     snapshot::{self, File, Snapshot},
     snapshot_scope::exclusions,
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 pub(crate) struct Loaded {
     pub architecture: Option<Compiled>,
-    pub catalog: Catalog,
+    pub catalog: Arc<ExecutionCatalog>,
     pub evidence: PolicyEvidence,
     pub plan: Plan,
     pub protected_paths: Vec<String>,
@@ -63,7 +63,7 @@ async fn load_inner(
             }
         })?;
         let config = config::parse(&file.bytes)?;
-        let catalog = Catalog::load(
+        let catalog = ExecutionCatalog::load(
             &config,
             selected
                 .iter()
@@ -180,7 +180,7 @@ async fn load_inner(
                 constraint_bindings: config::constraint_inventory::bindings(&config, &catalog)?,
                 agent_bindings: config::agent_contract::bindings(&config, &catalog)?,
                 protected_paths,
-                catalog,
+                catalog: Arc::new(catalog),
                 evidence: policy,
                 plan,
             },

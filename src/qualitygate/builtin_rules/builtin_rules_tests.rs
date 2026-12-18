@@ -43,6 +43,37 @@ fn setting(value: serde_json::Value) -> RuleSetting {
 }
 
 #[test]
+fn syntax_dispatch_rejects_unknown_ids_and_wrong_languages_before_scanning() {
+    use serde_json::json;
+
+    let mut empty = snapshot("empty.go", "", "", &[]);
+    empty.files.clear();
+    empty.changes.clear();
+    for (id, language, reason) in [
+        ("go-unknown", "go", "Unsupported language syntax rule"),
+        ("go-os-exit", "python", "requires languages"),
+        ("ts-no-eval", "python", "requires languages"),
+    ] {
+        let result = evaluate_as(
+            id,
+            "language-syntax",
+            &setting(json!({"languages":[language]})),
+            &empty,
+        );
+        assert_eq!(result.execution.status, ExecutionStatus::Blocked, "{id}");
+        assert!(result.execution.reason.unwrap().contains(reason));
+        assert!(result.verdict.is_none());
+    }
+    let valid = evaluate_as(
+        "go-os-exit",
+        "language-syntax",
+        &setting(json!({"languages":["go"]})),
+        &empty,
+    );
+    assert_eq!(valid.verdict, Some(Verdict::Pass));
+}
+
+#[test]
 fn line_endings_only_default_to_lf_for_new_files_and_require_recorded_inputs() {
     let path = "src/lib.rs";
     let before = snapshot(path, "old\r\n", "new\n", &[1]);

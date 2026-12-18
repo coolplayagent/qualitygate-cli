@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::CustomRule;
 use serde_json::json;
 
 #[test]

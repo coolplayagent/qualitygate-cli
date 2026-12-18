@@ -1,24 +1,26 @@
 //! Config-time producer binding for closed V4 tool-fact source declarations.
 use crate::config::{CommandCheck, CustomRule, RuleSetting};
 use crate::rule_catalog::operator_v4::{FactSchema, SourceType};
-use crate::tool_evidence::contracts::Scope;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
 pub fn source_types(rule: &CustomRule) -> Result<BTreeMap<String, SourceType>> {
+    crate::rule_catalog::operator::validate_source_names(
+        rule.sources.keys().chain(rule.fact_sources.keys()),
+    )
+    .map_err(anyhow::Error::msg)?;
     let mut sources: BTreeMap<_, _> = rule
         .sources
         .keys()
         .map(|name| (name.clone(), SourceType::Syntax))
         .collect();
     for (name, source) in &rule.fact_sources {
-        source.validate().map_err(anyhow::Error::msg)?;
-        ensure!(
-            sources.insert(name.clone(), source.source_type()).is_none(),
-            "Repeated source name: {name}"
-        );
+        source.validate_fields().map_err(|mut error| {
+            error.instance_path = format!("/fact_sources/{name}{}", error.instance_path);
+            error
+        })?;
+        sources.insert(name.clone(), source.source_type());
     }
-    ensure!(sources.len() <= 16, "Expression exceeds 16 sources");
     Ok(sources)
 }
 
@@ -42,13 +44,8 @@ pub fn validate_producers(
             .tool_facts
             .as_ref()
             .context("Tool source producer has no declared fact output")?;
-        let scope = Scope {
-            project: source.project.clone(),
-            target: source.target.clone(),
-            configuration: source.configuration.clone(),
-        };
         ensure!(
-            output.schema == source.schema && output.scope == scope,
+            source.matches_scope(output.schema, &output.scope),
             "Tool source output schema or scope differs from its producer"
         );
         if source.schema == FactSchema::FunctionMetric {
@@ -56,9 +53,7 @@ pub fn validate_producers(
                 output
                     .metric_definitions()
                     .iter()
-                    .any(|metric| Some(&metric.metric) == source.metric.as_ref()
-                        && metric.unit == source.unit
-                        && metric.measurement == source.measurement),
+                    .any(|metric| source.matches_metric(metric)),
                 "Tool source metric contract is not declared by its producer"
             );
         } else {
@@ -67,13 +62,11 @@ pub fn validate_producers(
                 "Clone measurement contract differs from its producer"
             );
             ensure!(
-                source.minimum_lines >= output.minimum_lines
-                    && source.minimum_nodes >= output.minimum_nodes
-                    && crate::tool_evidence::contracts::clone_floor_covers(
-                        &source.measurement,
-                        &output.similarity_floor,
-                        &source.similarity_floor,
-                    )?,
+                source.clone_bounds_covered_by(
+                    output.minimum_lines,
+                    output.minimum_nodes,
+                    &output.similarity_floor,
+                )?,
                 "Clone source requests a broader universe than acquired by producer, including serialized-score boundaries"
             );
         }
