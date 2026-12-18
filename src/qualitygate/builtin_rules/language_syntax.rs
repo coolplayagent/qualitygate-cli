@@ -167,6 +167,9 @@ pub(crate) fn evaluate(
         "{} requires languages: [{expected}]",
         result.id
     );
+    if let Some(guidance) = guidance {
+        result.prepare_literal(guidance)?;
+    }
     let paths: Vec<String> = setting
         .parameters
         .get("paths")

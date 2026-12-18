@@ -20,6 +20,100 @@ fn result() -> CheckResult {
 }
 
 #[test]
+fn literal_guidance_matches_compact_json_at_the_byte_boundary() {
+    let text = rule_guidance::Diagnostic {
+        message: "Check \"界\"\0\\".into(),
+        fix: "Repair\n\t💡".into(),
+    };
+    let mut first = finding(&text.fix);
+    first.message.clone_from(&text.message);
+    let mut next = first.clone();
+    next.file = Some("目录/\"changed\".rs".into());
+    next.range = Some(crate::domain::Range {
+        start_line: 10,
+        end_line: 120,
+    });
+    next.severity = Some(Severity::Warning);
+    next.evidence = serde_json::json!({"nested":[1, null, "a\nb"]});
+    next.recheck.argv = vec!["check".into(), "--path".into(), "a\\b".into()];
+    // Either field can change its escaped size while keeping its UTF-8 length.
+    let mut other_message = next.clone();
+    other_message.message = "x".repeat(text.message.len());
+    let mut other_fix = next.clone();
+    other_fix.fix = "\\".repeat(text.fix.len());
+    for row in [next, other_message, other_fix] {
+        let expected = serde_json::to_vec(&[&first, &row]).unwrap();
+        for limit in [expected.len(), expected.len() - 1] {
+            let mut output = BuiltinResult::new(result());
+            output.prepare_literal(&text).unwrap();
+            output.budget.get_mut().unwrap().max_bytes = limit;
+            output.push(first.clone()).unwrap();
+            let mut batch = Vec::new();
+            let reserved = output.push_buffered(&mut batch, row.clone());
+            output.diagnostics.extend(batch);
+            let actual = serde_json::to_vec(&output.diagnostics).unwrap();
+            let budget = output.budget.get_mut().unwrap();
+            assert_eq!(budget.bytes, actual.len());
+            if limit == expected.len() {
+                reserved.unwrap();
+                assert_eq!(budget.count, 2);
+                assert_eq!(actual, expected);
+                assert!(!output.finish().metadata.contains_key("diagnostic_output"));
+            } else {
+                assert!(
+                    reserved
+                        .unwrap_err()
+                        .to_string()
+                        .contains("serialized JSON bytes")
+                );
+                assert_eq!(budget.count, 1);
+                assert_eq!(actual, serde_json::to_vec(&[&first]).unwrap());
+                let summary = &output.finish().metadata["diagnostic_output"];
+                assert_eq!(summary["complete"], false);
+                assert_eq!(summary["retained"], 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_literal_reservations_share_one_budget() {
+    let mut output = BuiltinResult::new(result());
+    let mut text = rule_guidance::Diagnostic {
+        message: "x".repeat(rule_guidance::MAX_TEXT_BYTES + 1),
+        fix: "\\".repeat(rule_guidance::MAX_TEXT_BYTES),
+    };
+    assert!(output.prepare_literal(&text).is_err());
+    text.message.pop();
+    output.prepare_literal(&text).unwrap();
+    let mut row = finding(&text.fix);
+    row.message = text.message;
+    let expected = serde_json::to_vec(&[&row, &row, &row]).unwrap();
+    output.budget.get_mut().unwrap().max_bytes = expected.len();
+    let retained = std::thread::scope(|scope| {
+        let workers = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut batch = Vec::new();
+                    let reserved = output.push_buffered(&mut batch, row.clone());
+                    assert_eq!(batch.len(), usize::from(reserved.is_ok()));
+                    batch
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    output.diagnostics.extend(retained);
+    let result = output.finish();
+    assert_eq!(serde_json::to_vec(&result.diagnostics).unwrap(), expected);
+    assert_eq!(result.metadata["diagnostic_output"]["retained"], 3);
+    assert_eq!(result.metadata["diagnostic_output"]["complete"], false);
+}
+
+#[test]
 fn builtin_workers_reject_expired_deadlines_before_retaining_findings() {
     let mut output = BuiltinResult::new(result());
     output.expire_deadline();

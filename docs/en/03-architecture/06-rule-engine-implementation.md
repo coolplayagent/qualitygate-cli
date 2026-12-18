@@ -402,6 +402,13 @@ two exceptional scopes and three review messages for frozen definitions without
 rewriting their serialized bytes. Check and selfcheck consume the same effective
 metadata. Text changes do not change the finding fingerprint.
 
+For each `language-syntax` evaluation, the engine measures the escaped JSON
+payload of the configured message and fix once. Each worker charges those
+bytes for every matching pair and serializes the rest of each finding to
+measure its actual size. If either string differs, the worker measures the
+entire finding. All workers reserve space from the same budget before storing
+findings, including the quotes and array separators in the byte count.
+
 `source-pattern` is for inexpensive, auditable signals such as a direct API
 call, suspicious option, or forbidden marker. It intentionally does not claim
 AST, type, control-flow, or taint semantics.

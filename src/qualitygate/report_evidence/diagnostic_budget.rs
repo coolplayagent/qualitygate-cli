@@ -1,6 +1,6 @@
 //! Bound retained diagnostic JSON before appending records or repeating replay argv.
 use crate::domain::{
-    CheckResult, Diagnostic, ExecutionStatus, MAX_DIAGNOSTIC_BYTES, MAX_DIAGNOSTICS,
+    CheckResult, Diagnostic, ExecutionStatus, MAX_DIAGNOSTIC_BYTES, MAX_DIAGNOSTICS, rule_guidance,
 };
 use anyhow::{Result, ensure};
 use std::io::{self, Write};
@@ -31,12 +31,16 @@ impl Default for Budget {
 }
 impl Budget {
     fn charge(&mut self, diagnostic: &Diagnostic) -> Result<()> {
-        let result = self.charge_inner(diagnostic);
+        self.charge_with_text(diagnostic, 0)
+    }
+
+    fn charge_with_text(&mut self, diagnostic: &Diagnostic, text_bytes: usize) -> Result<()> {
+        let result = self.charge_inner(diagnostic, text_bytes);
         self.exhausted |= result.is_err();
         result
     }
 
-    fn charge_inner(&mut self, diagnostic: &Diagnostic) -> Result<()> {
+    fn charge_inner(&mut self, diagnostic: &Diagnostic, text_bytes: usize) -> Result<()> {
         ensure!(
             self.count < self.max_count,
             "Diagnostic output exceeds {} records",
@@ -44,7 +48,10 @@ impl Budget {
         );
         let separator = usize::from(self.count != 0);
         let mut meter = Meter {
-            bytes: self.bytes.saturating_add(separator),
+            bytes: self
+                .bytes
+                .saturating_add(separator)
+                .saturating_add(text_bytes),
             limit: self.max_bytes,
         };
         serde_json::to_writer(&mut meter, diagnostic)?;
@@ -111,7 +118,48 @@ impl ReportBudget {
 pub(crate) struct BuiltinResult {
     result: CheckResult,
     budget: Mutex<Budget>,
+    literal: Option<LiteralSize>,
     deadline: Instant,
+}
+
+/// One bounded pair of literal strings per evaluation, shared across workers.
+struct LiteralSize {
+    text: rule_guidance::Diagnostic,
+    payload_bytes: usize,
+}
+
+impl LiteralSize {
+    fn measure(text: &rule_guidance::Diagnostic) -> Result<Self> {
+        text.validate()?;
+        let mut meter = Meter {
+            bytes: 0,
+            limit: MAX_DIAGNOSTIC_BYTES,
+        };
+        serde_json::to_writer(&mut meter, &text.message)?;
+        serde_json::to_writer(&mut meter, &text.fix)?;
+        Ok(Self {
+            text: text.clone(),
+            // The row serializer still writes four quotes for the two empty strings.
+            payload_bytes: meter.bytes - 4,
+        })
+    }
+
+    fn matches(&self, diagnostic: &Diagnostic) -> bool {
+        self.text.message == diagnostic.message && self.text.fix == diagnostic.fix
+    }
+
+    fn charge(&self, budget: &mut Budget, diagnostic: Diagnostic) -> Result<Diagnostic> {
+        // Keep the normal serializer authoritative for every other field.
+        let mut row = Diagnostic {
+            message: String::new(),
+            fix: String::new(),
+            ..diagnostic
+        };
+        budget.charge_with_text(&row, self.payload_bytes)?;
+        row.message = diagnostic.message;
+        row.fix = diagnostic.fix;
+        Ok(row)
+    }
 }
 
 impl BuiltinResult {
@@ -119,6 +167,7 @@ impl BuiltinResult {
         Self {
             result,
             budget: Mutex::new(Budget::default()),
+            literal: None,
             deadline: crate::adapters::parallel::deadline(),
         }
     }
@@ -136,19 +185,32 @@ impl BuiltinResult {
         self.deadline = Instant::now();
     }
 
-    fn reserve(&self, diagnostic: &Diagnostic) -> Result<()> {
+    pub(crate) fn prepare_literal(&mut self, text: &rule_guidance::Diagnostic) -> Result<()> {
+        self.literal = Some(LiteralSize::measure(text)?);
+        Ok(())
+    }
+
+    fn reserve(&self, diagnostic: Diagnostic) -> Result<Diagnostic> {
         self.check_deadline()?;
-        self.budget
+        let literal = self
+            .literal
+            .as_ref()
+            .filter(|text| text.matches(&diagnostic));
+        let mut budget = self
+            .budget
             .lock()
-            .map_err(|_| anyhow::anyhow!("Diagnostic budget state unavailable"))?
-            .charge(diagnostic)
-            .map_err(|error| {
-                anyhow::anyhow!("Built-in diagnostics exceed 10000 records or 8 MiB: {error}")
-            })
+            .map_err(|_| anyhow::anyhow!("Diagnostic budget state unavailable"))?;
+        match literal {
+            Some(text) => text.charge(&mut budget, diagnostic),
+            None => budget.charge(&diagnostic).map(|()| diagnostic),
+        }
+        .map_err(|error| {
+            anyhow::anyhow!("Built-in diagnostics exceed 10000 records or 8 MiB: {error}")
+        })
     }
 
     pub(crate) fn push(&mut self, diagnostic: Diagnostic) -> Result<()> {
-        self.reserve(&diagnostic)?;
+        let diagnostic = self.reserve(diagnostic)?;
         self.result.diagnostics.push(diagnostic);
         Ok(())
     }
@@ -158,8 +220,7 @@ impl BuiltinResult {
         output: &mut Vec<Diagnostic>,
         diagnostic: Diagnostic,
     ) -> Result<()> {
-        self.reserve(&diagnostic)?;
-        output.push(diagnostic);
+        output.push(self.reserve(diagnostic)?);
         Ok(())
     }
 
