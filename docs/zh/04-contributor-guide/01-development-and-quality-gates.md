@@ -62,6 +62,7 @@ Windows 的 a–d 作业还执行 PowerShell 和 Git Bash 原生预检。所有�
 减少链接和反复计算可执行文件摘要的开销。调试断言与溢出检查仍显式启用。
 测试构建对反复校验规则用到的三个 YAML 依赖（`saphyr-parser`、`serde_norway` 和
 `unsafe-libyaml-norway`）使用 2 级优化。
+Tree-sitter 运行库也使用 2 级优化。插桩测试遍历大型语法树时仍遵守 CLI 的单文件时限和节点上限。
 仓库自检使用单个参数 `--profile=test`，避免旧版 CLI 将自检误判为 Cargo 测试命令。
 需要完整调试信息时可设置 `CARGO_PROFILE_TEST_DEBUG=2`，
 与 CI 中的 Miri 和 ASan 一致。本地 dev 和 release 配置保持不变。

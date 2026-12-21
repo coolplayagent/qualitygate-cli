@@ -178,6 +178,12 @@ range; only nodes intersecting diff-added lines are reported. Header directives
 are checked in both added and modified headers. Invalid UTF-8, parse errors,
 missing files and budget exhaustion propagate as incomplete execution.
 
+The native index maps Tree-sitter symbol IDs to traversal actions once per
+grammar. C and C++ use separate tables because the same ID can mean different
+things in the two grammars. The walk counts each visited node, including the
+outer node of a skipped literal or comment. Only the grammar tables are global.
+Positions, selected lines and findings stay bound to the current inputs.
+
 The rules inspect goto statements, direct calls, cast call nodes, delete/this,
 NULL expressions, explicit smart-pointer construction and using-directives.
 For a parenthesized C++ callee, the parser can emit a cast. The matcher

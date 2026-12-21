@@ -91,6 +91,11 @@ opt-level = 2
 [profile.test.package.unsafe-libyaml-norway]
 opt-level = 2
 
+# Exercise the same bounded parser under instrumentation without paying
+# for an unoptimized Tree-sitter runtime on every syntax node.
+[profile.test.package.tree-sitter]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 strip = "debuginfo"

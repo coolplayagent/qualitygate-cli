@@ -74,7 +74,9 @@ The [test profile](https://doc.rust-lang.org/cargo/reference/profiles.html)
 omits debug information to reduce linking and repeated executable hashing.
 Debug assertions and overflow checks stay enabled. Test builds optimize the
 three YAML dependencies used for repeated rule validation (`saphyr-parser`,
-`serde_norway` and `unsafe-libyaml-norway`) at level 2. The repository selfcheck
+`serde_norway` and `unsafe-libyaml-norway`) at level 2. The Tree-sitter runtime
+also uses level 2 so instrumented tests exercise large syntax trees under the
+same per-file deadline and visit limit as the CLI. The repository selfcheck
 uses `--profile=test` as one argument so older CLIs can distinguish the
 selfcheck from a Cargo test run. For full debugger information set
 `CARGO_PROFILE_TEST_DEBUG=2`, as Miri and ASan do in CI. Local dev and release

@@ -4,7 +4,7 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     ops::{ControlFlow, Range},
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
     time::Instant,
 };
 use tree_sitter::{Language, Node, ParseOptions, Parser, Tree};
@@ -196,8 +196,43 @@ impl Parsed {
     }
 }
 
+#[derive(Clone, Copy)]
+enum NativeStep {
+    Descend,
+    SkipChildren,
+    Record(NativeKind),
+}
+
+/// Public symbol IDs include aliases and are specific to the loaded grammar.
+/// Resolve their names once, keeping all source and selection data per tree.
+fn native_steps(tree: &Tree) -> Result<&'static [NativeStep]> {
+    static TABLES: LazyLock<[(Language, Vec<NativeStep>); 2]> = LazyLock::new(|| {
+        [tree_sitter_c::LANGUAGE, tree_sitter_cpp::LANGUAGE].map(|grammar| {
+            let language = Language::new(grammar);
+            let steps = (0..language.node_kind_count())
+                .map(|id| match language.node_kind_for_id(id as u16) {
+                    Some("comment" | "string_literal" | "raw_string_literal" | "char_literal") => {
+                        NativeStep::SkipChildren
+                    }
+                    kind => kind
+                        .and_then(NativeKind::of)
+                        .map_or(NativeStep::Descend, NativeStep::Record),
+                })
+                .collect();
+            (language, steps)
+        })
+    });
+    let grammar = tree.language();
+    TABLES
+        .iter()
+        .find(|(language, _)| language == &*grammar)
+        .map(|(_, steps)| steps.as_slice())
+        .context("Unknown native syntax grammar")
+}
+
 fn native_positions(tree: &Tree, deadline: Instant) -> Result<NativePositions> {
     let mut positions = NativePositions::default();
+    let steps = native_steps(tree)?;
     let mut cursor = tree.walk();
     loop {
         ensure!(
@@ -208,17 +243,15 @@ fn native_positions(tree: &Tree, deadline: Instant) -> Result<NativePositions> {
             positions.visited < MAX_WORK,
             "Native syntax exceeds {MAX_WORK} nodes"
         );
-        let kind = cursor.node().kind();
+        let step = *steps
+            .get(usize::from(cursor.node().kind_id()))
+            .context("Unknown native syntax symbol")?;
         positions.visited += 1;
-        if let Some(group) = NativeKind::of(kind) {
+        if let NativeStep::Record(group) = step {
             positions.indices[group as usize].push(cursor.descendant_index());
         }
         // Count the outer literal but skip its contents and documentation.
-        if !matches!(
-            kind,
-            "comment" | "string_literal" | "raw_string_literal" | "char_literal"
-        ) && cursor.goto_first_child()
-        {
+        if !matches!(step, NativeStep::SkipChildren) && cursor.goto_first_child() {
             continue;
         }
         loop {

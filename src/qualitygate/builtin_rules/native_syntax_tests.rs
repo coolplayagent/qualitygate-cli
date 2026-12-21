@@ -174,6 +174,21 @@ fn numeric_macros_require_a_single_literal_expression() {
 }
 
 #[test]
+fn native_index_rejects_a_foreign_grammar_before_classifying_symbols() {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let bytes = b"class Example {}";
+    let parsed = syntax::review_tree(None, "input.c", "c", bytes, deadline, || {
+        review::parse(bytes, "java", "input.java", deadline)
+    })
+    .unwrap();
+    assert!(
+        parsed
+            .native_positions(deadline)
+            .is_err_and(|error| error.to_string().contains("Unknown native syntax grammar"))
+    );
+}
+
+#[test]
 fn cached_native_positions_match_full_walks_after_literals_and_nested_calls() {
     use crate::adapters::syntax::{Cache, review_tree};
     let cache = Cache::default();
