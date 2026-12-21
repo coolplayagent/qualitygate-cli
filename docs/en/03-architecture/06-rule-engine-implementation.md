@@ -67,7 +67,7 @@ or promise type/data-flow facts that tree-sitter alone cannot provide.
 | Added-file bytes | `artifact-hygiene` | Final filename suffix, bounded content prefix, and full captured size. |
 | Added-file text | `file-pattern`, `shell-shebang`, `shell-commented-code` | Whole newly added files or Shell-specific line groups. `file-pattern` uses bounded parallel batches. |
 | Added-line text | `source-pattern` | Reviewed regex signals only on diff-added source lines. |
-| Changed syntax | `language-syntax`, `native-syntax` | Java, Python, Go, Shell, TypeScript/JavaScript and C/C++ syntax with changed-token evidence. |
+| Changed syntax | `language-syntax`, `native-syntax` | Java, Python, Go, Shell, TypeScript/JavaScript, C/C++ syntax and YAML scalar events with changed-token evidence. |
 | Parsed entities | `test-naming`, `test-naming-strict`, `parameterized-tests`, `comment-language`, `ai-code-traceability`, `import-boundary` | Tree-sitter entities and their base/head identities. |
 | Project semantics | `test-annotation-dependency`, `used-undeclared`, `module-boundary` | Snapshot-bound Maven/project facts and compiled usage. |
 | Project DSL | custom-rule protocol v1 | A finite, schema-validated set of entity, text, marker, file-inventory, and dependency assertions. |
@@ -195,27 +195,76 @@ globs are the only parameters; regex overrides are rejected.
 
 [Syntax dispatch](../../../src/qualitygate/builtin_rules/language_syntax.rs) resolves the
 public rule ID once, before reading changed files. Each entry selects a language
-and either a call target or a set of syntax nodes with a typed matcher. The
+and a call target, a typed syntax matcher or a YAML scalar event filter. The
 matcher determines the binding evidence it needs. Unknown IDs and mismatched
 languages block even when there are no selected files. The public ID still
 identifies the diagnostic and its fingerprint.
 
-`builtin_rules::language_syntax` evaluates 36 Java/Python/Go/Shell/TypeScript
-reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
-and changed-token traversal; `language_bindings` owns file-local Go imports, Java receivers and
-TypeScript scopes; `language_shell` decodes static command operands without
-executing expansions. Literals and comments do not trigger findings; nested
-executable interpolations do. Evidence records language, node kind and lexical
-resolution limits. Fixed-language validation rejects regex overrides.
+`builtin_rules::language_syntax` evaluates 58 Java, Python, Go, Shell, TypeScript,
+C, C++ and YAML reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
+and changed-token traversal. `language_bindings` owns file-local Go imports,
+Java receivers and TypeScript scopes. `language_shell` decodes static command
+operands without executing expansions. Comments and literal examples are skipped.
+Executable interpolations, format operands, single-quoted Shell arguments
+and trap actions retain their own syntax. Evidence records language, node
+kind and lexical resolution limits. Fixed-language validation rejects regex overrides.
 Each selected file is limited to 4 MiB, 200,000 work steps and two seconds;
 shared built-in time/output limits still apply. Parse errors, invalid UTF-8 and
 budget exhaustion remain incomplete, never successful empty results.
 
-The 143 built-in definitions use 21 implementation IDs. Of those definitions,
-67 use `source-pattern`, 36 use `language-syntax`, 10 use `native-syntax`,
+The 165 built-in definitions use 21 implementation IDs. Of those definitions,
+67 use `source-pattern`, 58 use `language-syntax`, 10 use `native-syntax`,
 four use `file-pattern` and four use `file-syntax`. Since v1.9.0, nineteen
 changed-code and four added-file rules have moved to syntax.
 The catalog still requires explicit policy selection.
+
+The TypeScript export index pairs declarations and export names within the same
+module. Syntax tokens distinguish type-only exports across comments. For tar
+extraction, the [member check](../../../src/qualitygate/source_analysis/archive_review.rs)
+indexes preceding statements per block. It follows a named `getmembers()` result
+until reassignment. An exit branch must reject the suspect path. A comprehension
+must retain the checked member. A bypass or reversed test still prompts review.
+
+The [C/C++ context selector](../../../src/qualitygate/builtin_rules/native_context.rs)
+groups 11 review signals in one lexical pass per changed file. It keeps the
+source spelling of receivers, visible declarations, simple branch guards
+and paired call sites. At most four workers process disjoint file ranges.
+Each invocation can retain complete observations under the shared 32 MiB,
+4,096-entry cache limit. Path, grammar, exact content and changed lines form
+the cache key. Field filters, severity, wording and verdicts are reapplied
+for every check. An incomplete scan cannot populate the observation cache.
+
+The layout comparison separately reads the bound previous and current
+declarations and tests the ordered field prefix. A changed typedef, bit width
+or field order is evidence for review. ABI equivalence requires target build
+information. Macro replacements use a bounded statement parse without expansion.
+The GoogleTest pass tracks explicit globals and static fixture members.
+The reader’s `SetUp` and the writer’s `TearDown` apply to their own suites.
+Local shadowing expires with its block. A conditional reset can be skipped.
+The length check invalidates guards on operand writes and on container
+operations such as clearing or erasing elements. The right side of an
+assignment sees the old bounds. Expired branches for the same key are
+discarded once to avoid repeated scans on subsequent subtractions.
+The [format reader](../../../src/qualitygate/source_analysis/native_format.rs)
+handles at most 16,384 percent signs per literal format. A larger one makes
+the shared review incomplete. Unsupported dialects, dynamic formats and
+unknown argument types provide no conversion evidence.
+
+For failed C/C++ parses, the first erroneous subtree supplies a path,
+one-based line and one-based byte column. This parser location may follow
+the actual mistake. Error messages omit source excerpts and execution stays
+incomplete.
+
+Python archive checks lazily index visible assignments and validations by
+block and name. A stored single-quoted command is exempt if the first use
+in the same function is an entire command operand of `eval` or `trap`
+before reassignment. Shell trap actions use a second syntax tree only for
+static action strings. YAML uses a stream of parser events, a depth limit of 64 and
+the same byte and time limits. It never resolves aliases. `lang-yaml` is a
+review package and leaves the project source-language allowlist unchanged.
+Bundled rule definitions are parsed and checked against the standards registry
+by at most eight workers. Discovery order determines the first reported error.
+Selfcheck indexes the independent golden verdicts once for all rules and suites.
 
 `py-no-global-in-function` selects `global_statement` nodes with a token
 on a changed line. It uses `python_calls::scope` to find the nearest lexical
@@ -370,14 +419,14 @@ and error selection in file order. The shared output budget is
 charged before buffering each diagnostic. Only successful batches are combined,
 in file order. Any failure keeps the check incomplete.
 
-C and C++ checks count the full walk outside comments and literal contents.
-They retain preorder positions in seven groups, including a shared group
+The original ten C and C++ `native-syntax` checks index the full walk outside
+comments and literal contents on first use. Seven groups include a shared group
 for calls and casts. After verifying the positions in the immutable tree,
 the adapter records node kinds, source ranges and selection work for ten
 syntax targets. The records can outlive the tree. Reuse requires the same
 path, grammar, content and set of changed lines. Even an empty selection
-requires a complete parse. Allocated capacities for positions and selected
-sites both count against the retention budget. Each rule pays for the full
+requires a complete parse. The cache reserves space for the position index before retaining a tree.
+Selected site capacities also count against the retention budget. Each rule pays for the full
 walk and its own changed-token work. Exhausting that allowance blocks the
 affected target independently of the others. Selection charges a node before
 skipping descendants whose range misses every edit. Object macro records

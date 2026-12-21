@@ -1,0 +1,19 @@
+id: cpp-shared-test-state
+version: 1
+description: Mutable state carried between C++ test cases
+spec: "Isolate mutable test state and reset it before each case that reads it."
+implementation: language-syntax
+language: [cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认测试用例之间不会遗留可变状态。
+  fix: "Make the state local to the test or reset it in setup before it is read."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [cpp]
+standard_refs:
+  - {source_id: internal-cpp-dt-coding, controls: [test-isolation]}
+lifecycle_inputs: [cpp-shared-test-state-review]

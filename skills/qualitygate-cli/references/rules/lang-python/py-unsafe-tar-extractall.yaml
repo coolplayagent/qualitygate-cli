@@ -1,0 +1,19 @@
+id: py-unsafe-tar-extractall
+version: 1
+description: Python tar extraction without a visible member check
+spec: "Use the data filter for tar extraction or validate the archive members before extracting them."
+implementation: language-syntax
+language: [python]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认解压前是否已校验成员路径和链接目标。
+  fix: "Use filter=\"data\" on supported runtimes or validate the selected members before extraction."
+defaults:
+  enabled: false
+  required: true
+  severity: warning
+  parameters:
+    languages: [python]
+standard_refs:
+  - {source_id: internal-python-coding, controls: [external-data]}
+lifecycle_inputs: [py-unsafe-tar-extractall-review]

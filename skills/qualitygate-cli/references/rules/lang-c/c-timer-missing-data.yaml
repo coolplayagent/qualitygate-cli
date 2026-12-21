@@ -1,0 +1,19 @@
+id: c-timer-missing-data
+version: 1
+description: Timer handler set without visible event data
+spec: "Set callback data as well as the handler before registering an event that needs both."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认定时器注册前已设置回调所需的 data 字段。
+  fix: "Assign the event's data before registration or verify that the handler needs no context."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [function-usage]}
+lifecycle_inputs: [c-timer-missing-data-review]

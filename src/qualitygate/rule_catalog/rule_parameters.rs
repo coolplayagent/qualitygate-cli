@@ -210,21 +210,41 @@ fn artifact_array<'a>(key: &str, value: &'a Value, limit: usize) -> Result<&'a [
     Ok(items)
 }
 
+/// Syntax reviews include private C-family and YAML adapters, independently
+/// of the languages supported by the project-rule syntax capabilities.
+pub const REVIEW_LANGUAGES: [&str; 8] = [
+    "java",
+    "go",
+    "python",
+    "typescript",
+    "shell",
+    "cpp",
+    "c",
+    "yaml",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatternLanguages {
     Syntax,
+    Review,
     Text,
     Imports,
 }
 
 impl PatternLanguages {
     pub fn supports(self, language: &str) -> bool {
+        if self == Self::Review {
+            return REVIEW_LANGUAGES.contains(&language);
+        }
         crate::rule_catalog::language::named(language).is_some_and(|descriptor| {
             self != Self::Imports || descriptor.syntax_capabilities.contains(&"imports")
         }) || (self == Self::Text && matches!(language, "c" | "cpp"))
     }
 
     pub fn names(self) -> Vec<&'static str> {
+        if self == Self::Review {
+            return REVIEW_LANGUAGES.to_vec();
+        }
         let mut languages: Vec<_> = crate::rule_catalog::language::LANGUAGES
             .iter()
             .map(|language| language.name)
@@ -237,7 +257,9 @@ impl PatternLanguages {
     }
 
     pub fn for_implementation(implementation: &str) -> Self {
-        if matches!(
+        if implementation == "language-syntax" {
+            Self::Review
+        } else if matches!(
             implementation,
             "file-pattern" | "source-pattern" | "native-syntax"
         ) {
@@ -246,6 +268,32 @@ impl PatternLanguages {
             Self::Syntax
         }
     }
+}
+
+/// Preserve exact, case-sensitive identifiers. No glob, regex or qualified
+/// name can accidentally widen a project's field or record selection.
+pub fn review_identifiers<'a>(key: &str, value: &'a Value) -> Result<BTreeSet<&'a str>> {
+    let names = value
+        .as_array()
+        .with_context(|| format!("{key} must be an array"))?;
+    ensure!(
+        (1..=128).contains(&names.len()),
+        "{key} requires 1..128 identifiers"
+    );
+    let mut result = BTreeSet::new();
+    for name in names {
+        let name = name.as_str().context("Expected an identifier")?;
+        ensure!(
+            name.len() <= 128
+                && name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+                && name
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
+                && result.insert(name),
+            "{key} requires distinct C identifiers of 1..128 bytes"
+        );
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -495,6 +543,40 @@ mod tests {
         }
     }
     use super::*;
+
+    #[test]
+    fn syntax_review_names_are_bounded_distinct_and_separate_from_project_adapters() {
+        let languages = PatternLanguages::for_implementation("language-syntax");
+        assert_eq!(languages.names(), REVIEW_LANGUAGES);
+        for language in ["c", "cpp", "yaml"] {
+            assert!(languages.supports(language));
+            assert!(!PatternLanguages::Syntax.supports(language));
+        }
+        assert!(!PatternLanguages::Text.supports("yaml"));
+        assert!(!languages.supports("unknown"));
+        let valid = json!(["Name", "name", "_field2", "V".repeat(128)]);
+        assert_eq!(
+            review_identifiers("shared_structs", &valid).unwrap().len(),
+            4
+        );
+        for bad in [
+            json!(null),
+            json!([]),
+            json!([7]),
+            json!([""]),
+            json!(["2b"]),
+            json!(["名称"]),
+            json!(["a-b"]),
+            json!(["a", "a"]),
+            json!(["b".repeat(129)]),
+            json!(vec!["entry"; 129]),
+        ] {
+            assert!(
+                review_identifiers("protocol_fields", &bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn pattern_contract_preserves_limits_and_separates_text_from_syntax_languages() {

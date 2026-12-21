@@ -1,0 +1,19 @@
+id: c-inconsistent-byte-order
+version: 1
+description: Converted and raw uses of the same network field
+spec: "Keep the byte order of a wire field consistent across its local uses."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认同一字段的原始值与字节序转换值用途一致。
+  fix: "Convert at the boundary and pass the converted value to host-order consumers."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [integers]}
+lifecycle_inputs: [c-inconsistent-byte-order-review]

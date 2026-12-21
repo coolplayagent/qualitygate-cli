@@ -55,7 +55,7 @@ L2  项目、编译器与原生工具语义
 | 新增文件字节 | `artifact-hygiene` | 文件名最终后缀、有界内容前缀和捕获的完整文件大小。 |
 | 新增文件文本 | `file-pattern`、`shell-shebang`、`shell-commented-code` | 整个新增文件或 Shell 特定行组；`file-pattern` 使用有界并行。 |
 | 新增行文本 | `source-pattern` | 只在 diff 新增源码行匹配经审核的正则信号。 |
-| 变更语法 | `language-syntax`、`native-syntax` | 按变更 token 检查 Java、Python、Go、Shell、TypeScript/JavaScript 及 C/C++ 语法。 |
+| 变更语法 | `language-syntax`、`native-syntax` | 按变更 token 检查 Java、Python、Go、Shell、TypeScript/JavaScript、C/C++ 语法和 YAML 标量事件。 |
 | 语法实体 | `test-naming`、`test-naming-strict`、`parameterized-tests`、`comment-language`、`ai-code-traceability`、`import-boundary` | tree-sitter 实体及其 base/head 身份。 |
 | 项目语义 | `test-annotation-dependency`、`used-undeclared`、`module-boundary` | 绑定快照的 Maven/项目事实与编译使用证据。 |
 | 项目 DSL | 自定义规则协议 v1 | 有限且经 Schema 校验的实体、文本、marker、文件清单与依赖断言。 |
@@ -147,19 +147,50 @@ glob 参数，不允许正则覆盖。
 ### `language-syntax`
 
 [语法规则入口](../../../src/qualitygate/builtin_rules/language_syntax.rs)在扫描前解析一次公开 ID，
-确定语言，并选定调用目标或一组语法节点及其匹配算法。匹配算法决定需要哪些绑定证据。
+确定语言，并选定调用目标、语法节点匹配算法或 YAML 标量事件筛选。匹配算法决定需要哪些绑定证据。
 即使没有选中文件，未知 ID 和错误的语言配置也会阻塞执行。诊断和指纹仍使用公开 ID。
 
-`builtin_rules::language_syntax` 基于不可变快照检查 36 条 Java/Python/Go/Shell/TypeScript 规则。
+`builtin_rules::language_syntax` 基于不可变快照检查 58 条 Java、Python、Go、Shell、TypeScript、C、C++ 和 YAML 规则。
 `syntax::review` 负责有界解析和变更 token 遍历；`language_bindings` 负责文件内 Go 导入、Java 接收者及
 TypeScript 作用域；`language_shell` 解码静态命令操作数，不执行展开。
-注释和字面文本不触发诊断，插值中的执行表达式仍受检查。证据记录语言、节点种类和局部绑定边界。
+跳过注释和字面示例，检查可执行插值、格式参数和 trap 动作。证据记录语言、节点种类和局部绑定边界。
 固定语言校验拒绝正则覆盖。每个选定文件最多 4 MiB、200,000 工作步骤和两秒，
 同时受共享内置规则时间及输出预算约束。解析错误、无效 UTF-8 和超限均报告未完成。
 
-143 条内置定义共用 21 个实现 ID，其中 67 条使用 `source-pattern`，36 条使用
+165 条内置定义共用 21 个实现 ID，其中 67 条使用 `source-pattern`，58 条使用
 `language-syntax`，10 条使用 `native-syntax`，各 4 条使用 `file-pattern` 和 `file-syntax`。
 自 v1.9.0 以来迁移了 19 条变更代码规则和 4 条新增文件规则，仍由项目策略选择启用。
+
+TypeScript 在同一模块内配对函数声明和导出名称，按语法标记识别夹有注释的类型导出。
+[归档成员检查](../../../src/qualitygate/source_analysis/archive_review.rs)按代码块索引解压前的语句。
+命名的 `getmembers()` 结果可关联到原归档，重新赋值后失效。提前退出的分支应拒绝可疑路径，
+推导式应保留已经检查的成员。条件反向或有绕过分支时仍需复核。
+
+[C/C++ 上下文检查](../../../src/qualitygate/builtin_rules/native_context.rs)在每份选定源码上
+用一次词法遍历收集 11 条规则的候选，记录接收者的源码拼写、可见声明、简单分支保护和关联调用。
+最多四个工作线程处理互不相交的文件范围。单次运行共用 32 MiB、4,096 项的缓存上限。
+缓存键包含路径、语法、精确内容摘要和变更行集合。字段名单、严重级别、文案和结论每次单独计算。
+未完成的扫描不能写入候选缓存。
+
+布局检查分别读取基线和当前声明，按顺序比较已有字段的标记序列。类型名、位宽或字段顺序变化
+都需要复核，目标平台的 ABI 等价性仍需构建证据。宏替换内容采用有界语句解析，不展开宏。
+GoogleTest 检查跟踪显式全局变量和静态成员。读取用例的 `SetUp` 与写入用例的
+`TearDown` 分别判断，局部遮蔽在所属代码块结束后失效。条件重置可能被跳过。
+长度检查在变更操作数或调用容器的清空、删除方法后重新要求前置判断。赋值右侧仍使用写入前的条件。
+同一名称的过期分支只移除一次，避免后续相减时反复扫描。
+[格式读取器](../../../src/qualitygate/source_analysis/native_format.rs)对每个字面格式最多处理
+16,384 个百分号，超出时共享扫描未完成。动态格式、未支持的方言或未知实参类型不提供转换证据。
+
+C/C++ 解析失败时按首个错误子树报告路径、行和字节列，均从 1 开始。语法器标出的位置
+可能晚于需要修复的代码。错误消息不附带源码片段。解析失败不会产生通过结论。
+
+Python 归档检查按代码块和名称延迟索引可见赋值及校验。单引号命令若存入变量，
+在同一函数中首次使用即作为 `eval` 或 `trap` 的完整命令操作数，且期间无重新赋值，
+则排除这处有意延迟的展开。Shell 的静态 trap 动作单独解析，
+不执行脚本。YAML 按解析事件流检查，嵌套上限 64 层，沿用相同的字节和时间限制，不展开别名。
+`lang-yaml` 是独立检查包，不改变项目的源码语言白名单。
+内置规则定义的解析与标准来源核对最多使用八个工作线程，首个错误仍按发现顺序确定。
+自检对全部规则和套件的独立预期结果仅建立一次索引。
 
 `py-no-global-in-function` 只选择有语法标记落在变更行的 `global_statement`，
 复用 `python_calls::scope` 定位最近的词法作用域，无需构建调用索引。
@@ -255,7 +286,7 @@ TypeScript 先确定调用目标，只有定时器需要继续追踪首个参数
 各线程在暂存诊断前扣减同一份输出预算。
 批次全部成功后按快照文件次序合并，任一文件失败都会使检查未完成。
 
-C 和 C++ 检查跳过注释和字面量内部，记录完整遍历总数。候选节点的前序位置分七组保留，
+原有十条 C 和 C++ `native-syntax` 检查首次使用时才建立索引，跳过注释和字面量内部，记录完整遍历总数。候选节点的前序位置分七组保留，
 其中调用与类型转换共用一组。逐组核对不可变语法树中的位置，按十种语法目标分别保留诊断定位所需的
 节点类型、字节与行区间，以及变更 token 的检查步数。只有路径、语法、内容和变更行集合均相同
 才可复用这些记录。空结果也以完整解析为前提。即使语法树被逐出，位置记录仍可独立复用。

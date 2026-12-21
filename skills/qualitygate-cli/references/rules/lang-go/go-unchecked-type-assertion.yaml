@@ -1,0 +1,19 @@
+id: go-unchecked-type-assertion
+version: 1
+description: Go assertion with a single result
+spec: "Use the comma-ok form or a type switch when an assertion may fail."
+implementation: language-syntax
+language: [go]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认单值类型断言失败时的处理方式。
+  fix: "Check the second result of the assertion or handle the possible types in a type switch."
+defaults:
+  enabled: false
+  required: true
+  severity: warning
+  parameters:
+    languages: [go]
+standard_refs:
+  - {source_id: internal-go-coding, controls: [types]}
+lifecycle_inputs: [go-unchecked-type-assertion-review]

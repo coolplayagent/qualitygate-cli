@@ -1,4 +1,5 @@
-//! Structured review signals for Java, Python, Go, Shell and TypeScript/JavaScript.
+//! Bounded language reviews over snapshot syntax and file-local context.
+use super::syntax_evidence::span_diagnostic;
 use crate::adapters::diagnostic_budget::BuiltinResult;
 use crate::adapters::language_bindings::{Go, Java, TypeScript};
 use crate::adapters::syntax::{
@@ -8,11 +9,10 @@ use crate::adapters::syntax::{
     review::{self, CallTarget, ChangedCall, View},
 };
 use crate::adapters::{language_shell, parallel};
-use crate::report_evidence::report::diagnostic;
-use crate::source_analysis::typescript_calls;
+use crate::source_analysis::{archive_review, language_review, shell_expansions, typescript_calls};
 use crate::{
     config::RuleSetting,
-    domain::{Diagnostic, Range, rule_guidance},
+    domain::{Diagnostic, rule_guidance},
     snapshot::{Change, Snapshot},
 };
 use anyhow::{Context, Result, ensure};
@@ -27,6 +27,7 @@ use tree_sitter::Node;
 /// matchers specify the syntax needed by both binding and signal detection.
 #[derive(Clone, Copy)]
 enum Matcher {
+    Yaml,
     Calls(CallTarget),
     Nodes(&'static [&'static str], Signal),
 }
@@ -44,11 +45,18 @@ enum Signal {
     LambdaAssignment,
     SqlFormat,
     MutableDefault,
+    TarExtraction,
+    GoAssertion,
+    GoSwitch,
     GoUnsafe,
     GoExit,
     ImportName(&'static str),
     RelativeImport,
     Shell(language_shell::Pattern),
+    Unquoted,
+    SingleQuoted,
+    LocalTrap,
+    ExportedFunction,
     WithStatement,
     VarDeclaration,
     ImplicitArguments,
@@ -67,6 +75,7 @@ fn syntax_rule(id: &str) -> Result<(&'static str, Matcher)> {
     use language_shell::Pattern;
 
     Ok(match id {
+        "yaml-numeric-semicolon" => ("yaml", Matcher::Yaml),
         "java-empty-catch" => ("java", Nodes(&["catch_clause"], Signal::EmptyCatch)),
         "java-manual-gc" => (
             "java",
@@ -102,6 +111,18 @@ fn syntax_rule(id: &str) -> Result<(&'static str, Matcher)> {
         }
         "py-eval-exec" => ("python", Calls(CallTarget::Evaluate)),
         "py-tempfile-mktemp" => ("python", Calls(CallTarget::Mktemp)),
+        "py-unsafe-tar-extractall" => ("python", Nodes(python_calls::KINDS, Signal::TarExtraction)),
+        "go-unchecked-type-assertion" => (
+            "go",
+            Nodes(&["type_assertion_expression"], Signal::GoAssertion),
+        ),
+        "go-switch-missing-default" => (
+            "go",
+            Nodes(
+                &["expression_switch_statement", "type_switch_statement"],
+                Signal::GoSwitch,
+            ),
+        ),
         "py-assert-in-production" => ("python", Nodes(&["assert_statement"], Signal::Present)),
         "go-unsafe-package" => ("go", Nodes(Go::KINDS, Signal::GoUnsafe)),
         "go-os-exit" => ("go", Nodes(Go::KINDS, Signal::GoExit)),
@@ -111,20 +132,39 @@ fn syntax_rule(id: &str) -> Result<(&'static str, Matcher)> {
         ),
         "go-dot-import" => ("go", Nodes(&["import_spec"], Signal::ImportName("dot"))),
         "go-relative-import-path" => ("go", Nodes(&["import_spec"], Signal::RelativeImport)),
-        "shell-eval" => ("shell", Nodes(&[], Signal::Shell(Pattern::Eval))),
-        "shell-alias" => ("shell", Nodes(&[], Signal::Shell(Pattern::Alias))),
-        "shell-chmod-read" => ("shell", Nodes(&[], Signal::Shell(Pattern::ChmodRead))),
+        "shell-unquoted-variable" => (
+            "shell",
+            Nodes(&["simple_expansion", "expansion"], Signal::Unquoted),
+        ),
+        "shell-single-quoted-variable" => (
+            "shell",
+            Nodes(shell_expansions::QUOTED_KINDS, Signal::SingleQuoted),
+        ),
+        "shell-trap-local-variable" => (
+            "shell",
+            Nodes(&["declaration_command", "command"], Signal::LocalTrap),
+        ),
+        "shell-eval" => ("shell", Nodes(&["command"], Signal::Shell(Pattern::Eval))),
+        "shell-alias" => ("shell", Nodes(&["command"], Signal::Shell(Pattern::Alias))),
+        "shell-chmod-read" => (
+            "shell",
+            Nodes(&["command"], Signal::Shell(Pattern::ChmodRead)),
+        ),
         "shell-trap-uncapturable" => (
             "shell",
-            Nodes(&[], Signal::Shell(Pattern::UncapturableTrap)),
+            Nodes(&["command"], Signal::Shell(Pattern::UncapturableTrap)),
         ),
         "shell-assignment-spaces" => (
             "shell",
-            Nodes(&[], Signal::Shell(Pattern::AssignmentSpaces)),
+            Nodes(&["command"], Signal::Shell(Pattern::AssignmentSpaces)),
         ),
         "shell-comparison-spaces" => (
             "shell",
-            Nodes(&[], Signal::Shell(Pattern::ComparisonSpaces)),
+            Nodes(&["test_command"], Signal::Shell(Pattern::ComparisonSpaces)),
+        ),
+        "ts-exported-function-return-type" => (
+            "typescript",
+            Nodes(language_review::EXPORT_KINDS, Signal::ExportedFunction),
         ),
         "ts-no-with" => (
             "typescript",
@@ -161,15 +201,18 @@ pub(crate) fn evaluate(
     cache: Option<&syntax::Cache>,
     guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Result<()> {
+    if let Some(guidance) = guidance {
+        result.prepare_literal(guidance)?;
+    }
+    if result.id.starts_with("c-") || result.id.starts_with("cpp-") {
+        return super::native_context::evaluate(result, setting, snapshot, cache, guidance);
+    }
     let (expected, matcher) = syntax_rule(&result.id)?;
     ensure!(
         setting.parameters.get("languages") == Some(&serde_json::json!([expected])),
         "{} requires languages: [{expected}]",
         result.id
     );
-    if let Some(guidance) = guidance {
-        result.prepare_literal(guidance)?;
-    }
     let paths: Vec<String> = setting
         .parameters
         .get("paths")
@@ -195,71 +238,107 @@ pub(crate) fn evaluate(
             .files
             .get(path)
             .with_context(|| format!("Changed file is absent from snapshot: {path}"))?;
-        if crate::domain::language::for_source(path, &file.bytes)
+        if matches!(matcher, Matcher::Yaml) {
+            if !matches!(path.rsplit_once('.'), Some((_, "yaml" | "yml"))) {
+                continue;
+            }
+        } else if crate::domain::language::for_source(path, &file.bytes)
             .is_none_or(|language| language.name != expected)
         {
             continue;
         }
-        let Matcher::Nodes(kinds, check) = matcher else {
-            sources.push(CallInput {
-                path,
-                bytes: &file.bytes,
-                change,
-            });
+        if matches!(matcher, Matcher::Nodes(_, Signal::ExportedFunction))
+            && !matches!(path.rsplit('.').next(), Some("ts" | "tsx"))
+        {
             continue;
-        };
-        let deadline = result
-            .deadline()
-            .min(Instant::now() + Duration::from_secs(2));
-        let mut work = 0;
-        let parsed = syntax::review_tree(cache, path, expected, &file.bytes, deadline, || {
-            if matches!(
-                check,
-                Signal::Shell(language_shell::Pattern::ComparisonSpaces)
-            ) {
-                let (tree, recovery_work) =
-                    review::parse_shell_comparisons(&file.bytes, path, deadline)?;
-                work = recovery_work;
-                Ok(tree)
-            } else {
-                review::parse(&file.bytes, expected, path, deadline)
-            }
-        })?;
-        let view = View::for_kinds(
-            &parsed.tree,
-            &file.bytes,
-            &change.added_lines,
-            deadline,
-            work,
-            kinds,
-        )?;
-        let mut bindings = Bindings::new(check, &view)?;
-        for &node in &view.nodes {
-            view.charge()?;
-            let Some(focus) = signal(check, node, &view, &mut bindings)? else {
-                continue;
-            };
-            if !view.changed(focus) {
-                continue;
-            }
-            result.matched_entities += 1;
-            result.push(span_diagnostic(
-                &result.id,
-                path,
-                expected,
-                node.kind(),
-                review::lines(node),
-                node.byte_range(),
-                guidance,
-            ))?;
         }
+        sources.push(Source {
+            path,
+            bytes: &file.bytes,
+            change,
+        });
     }
-    if let Matcher::Calls(target) = matcher {
+    let deadline = result.deadline();
+    let id = result.id.clone();
+    let diagnostic = |source: &Source<'_>, node: Node<'_>, anchor: Option<Node<'_>>| {
+        let mut row = span_diagnostic(
+            &id,
+            source.path,
+            expected,
+            node.kind(),
+            anchor.map_or_else(|| review::lines(node), review::lines),
+            node.byte_range(),
+            guidance,
+        );
+        if let Some(anchor) = anchor {
+            row.evidence["anchor_kind"] = serde_json::json!(anchor.kind());
+            row.evidence["related_line"] = serde_json::json!(node.start_position().row + 1);
+        }
+        row
+    };
+    if let (Matcher::Nodes(kinds, check), [source]) = (matcher, sources.as_slice()) {
+        // Stream one file directly, retaining evidence if its output cap is reached.
+        inspect_nodes(
+            source,
+            expected,
+            kinds,
+            check,
+            cache,
+            deadline,
+            |node, anchor| {
+                result.matched_entities += 1;
+                result.push(diagnostic(source, node, anchor))
+            },
+        )?;
+    } else {
         let batches = parallel::map_sources(
             &sources,
-            result.deadline(),
+            deadline,
             |source| source.bytes.len(),
-            |source| inspect_calls(result, source, expected, target, cache, guidance),
+            |source| match matcher {
+                Matcher::Yaml => {
+                    let mut batch = Vec::new();
+                    super::yaml_review::scan(
+                        source.bytes,
+                        &source.change.added_lines,
+                        deadline.min(Instant::now() + Duration::from_secs(2)),
+                        |lines, anchor| {
+                            let mut row = span_diagnostic(
+                                &result.id,
+                                source.path,
+                                expected,
+                                "plain_scalar",
+                                lines,
+                                anchor,
+                                guidance,
+                            );
+                            row.evidence["resolution"] =
+                                serde_json::json!("YAML scalar style and value position");
+                            result.push_buffered(&mut batch, row)
+                        },
+                    )
+                    .with_context(|| format!("YAML review failed: {}", source.path))?;
+                    Ok(batch)
+                }
+                Matcher::Calls(target) => {
+                    inspect_calls(result, source, expected, target, cache, guidance)
+                }
+                Matcher::Nodes(kinds, check) => {
+                    let mut batch = Vec::new();
+                    inspect_nodes(
+                        source,
+                        expected,
+                        kinds,
+                        check,
+                        cache,
+                        deadline,
+                        |node, anchor| {
+                            result.push_buffered(&mut batch, diagnostic(source, node, anchor))
+                        },
+                    )?;
+                    Ok(batch)
+                }
+            },
         )?;
         for batch in batches {
             result.matched_entities += batch.len();
@@ -272,7 +351,77 @@ pub(crate) fn evaluate(
     Ok(())
 }
 
-struct CallInput<'a> {
+fn inspect_nodes(
+    source: &Source<'_>,
+    expected: &'static str,
+    kinds: &[&str],
+    check: Signal,
+    cache: Option<&syntax::Cache>,
+    deadline: Instant,
+    mut emit: impl FnMut(Node<'_>, Option<Node<'_>>) -> Result<()>,
+) -> Result<()> {
+    let Source {
+        path,
+        bytes,
+        change,
+    } = *source;
+    let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+    let mut work = 0;
+    let parsed = syntax::review_tree(cache, path, expected, bytes, deadline, || {
+        if matches!(
+            check,
+            Signal::Shell(language_shell::Pattern::ComparisonSpaces)
+        ) {
+            let (tree, recovery_work) = review::parse_shell_comparisons(bytes, path, deadline)?;
+            work = recovery_work;
+            Ok(tree)
+        } else {
+            review::parse(bytes, expected, path, deadline)
+        }
+    })?;
+    let view = View::for_kinds(
+        &parsed.tree,
+        bytes,
+        &change.added_lines,
+        deadline,
+        work,
+        kinds,
+    )?;
+    let mut bindings = Bindings::new(check, &view)?;
+    for &node in &view.nodes {
+        view.charge()?;
+        let Some(focus) = signal(check, node, &view, &mut bindings)? else {
+            continue;
+        };
+        if !view.changed(focus.clone()) {
+            continue;
+        }
+        // A separate export or local declaration can be the only edited
+        // endpoint. Keep the original site as the diagnostic identity so
+        // two deferred commands referencing one local remain distinct.
+        let anchor = if matches!(check, Signal::ExportedFunction | Signal::LocalTrap)
+            && !view.changed(node.byte_range())
+        {
+            Some(
+                parsed
+                    .tree
+                    .root_node()
+                    .named_descendant_for_byte_range(focus.start, focus.end)
+                    .context("Missing changed syntax anchor")?,
+            )
+        } else {
+            None
+        };
+        emit(node, anchor)?;
+    }
+    ensure!(
+        Instant::now() < deadline,
+        "Syntax review exceeded its deadline"
+    );
+    Ok(())
+}
+
+struct Source<'a> {
     path: &'a str,
     bytes: &'a [u8],
     change: &'a Change,
@@ -280,13 +429,13 @@ struct CallInput<'a> {
 
 fn inspect_calls(
     result: &BuiltinResult,
-    input: &CallInput<'_>,
+    input: &Source<'_>,
     language: &'static str,
     target: CallTarget,
     cache: Option<&syntax::Cache>,
     guidance: Option<&rule_guidance::Diagnostic>,
 ) -> Result<Vec<Diagnostic>> {
-    let CallInput {
+    let Source {
         path,
         bytes,
         change,
@@ -400,39 +549,6 @@ fn changed_python_calls(view: &View<'_>) -> Result<Vec<ChangedCall>> {
     Ok(calls)
 }
 
-fn span_diagnostic(
-    id: &str,
-    path: &str,
-    expected: &str,
-    kind: &str,
-    lines: Range,
-    bytes: Bytes<usize>,
-    guidance: Option<&rule_guidance::Diagnostic>,
-) -> Diagnostic {
-    let evidence = serde_json::json!({
-        "language": expected,
-        "node_kind": kind,
-        "analysis": "syntax",
-        "resolution": "file-local lexical bindings only"
-    });
-    let (message, fix) = match guidance {
-        Some(text) => (text.message.clone(), text.fix.as_str()),
-        None => (
-            format!("Changed syntax matches review rule {id}"),
-            "Review this syntax in context; runtime values, cross-file types and dynamic commands are not resolved",
-        ),
-    };
-    diagnostic(
-        id,
-        Some(path),
-        Some(lines),
-        message,
-        evidence,
-        fix,
-        &format!("{path}:{}:{}:{kind}", bytes.start, bytes.end),
-    )
-}
-
 #[derive(Default)]
 struct Bindings<'a> {
     go: Option<Go>,
@@ -440,6 +556,10 @@ struct Bindings<'a> {
     types: Option<JavaTypes<'a>>,
     typescript: Option<TypeScript>,
     python: Option<Python<'a>>,
+    archives: archive_review::Checks<'a>,
+    locals: shell_expansions::Locals<'a>,
+    deferred: std::collections::BTreeSet<usize>,
+    exports: language_review::Exports<'a>,
 }
 
 impl<'a> Bindings<'a> {
@@ -454,6 +574,8 @@ impl<'a> Bindings<'a> {
                 bindings.types = Some(JavaTypes::new(view)?)
             }
             Signal::ImplicitArguments => bindings.typescript = Some(TypeScript::new(view)?),
+            Signal::ExportedFunction => bindings.exports = language_review::Exports::new(view)?,
+            Signal::SingleQuoted => bindings.deferred = shell_expansions::deferred(view)?,
             _ => {}
         }
         Ok(bindings)
@@ -585,6 +707,24 @@ fn signal<'a>(
         }
         Signal::GoUnsafe => bindings.go()?.uses_unsafe(node),
         Signal::GoExit => bindings.go()?.calls_exit(node),
+        Signal::GoAssertion => language_review::unchecked_assertion(view, node)?,
+        Signal::GoSwitch => !view
+            .children(node)?
+            .iter()
+            .any(|child| child.kind() == "default_case"),
+        Signal::ExportedFunction => return bindings.exports.focus(view, node),
+        Signal::Unquoted => shell_expansions::unquoted(view, node)?,
+        Signal::SingleQuoted => {
+            node.kind() == "raw_string"
+                && !bindings.deferred.contains(&node.id())
+                && shell_expansions::single_quoted(view, node)?
+        }
+        Signal::LocalTrap => return bindings.locals.trap(view, node),
+        Signal::TarExtraction => {
+            node.kind() == "call"
+                && view.changed(node.byte_range())
+                && bindings.archives.unchecked(view, node)?
+        }
         Signal::WithStatement => {
             let body = node
                 .child_by_field_name("body")

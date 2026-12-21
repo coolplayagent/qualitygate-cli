@@ -1,0 +1,19 @@
+id: c-unsigned-subtraction
+version: 1
+description: Length or container decrement without a visible bound
+spec: "Check lengths before subtraction and check a container before subtracting one from its size."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认长度相减不会下溢且容器非空。
+  fix: "Check the operand ordering or the container's nonempty condition before subtracting."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [integers]}
+lifecycle_inputs: [c-unsigned-subtraction-review]

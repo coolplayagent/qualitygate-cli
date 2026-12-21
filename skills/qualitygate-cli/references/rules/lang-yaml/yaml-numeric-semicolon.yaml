@@ -1,0 +1,19 @@
+id: yaml-numeric-semicolon
+version: 1
+description: Unquoted YAML number with a trailing semicolon
+spec: "Keep numeric configuration values free of trailing statement separators."
+implementation: language-syntax
+language: [yaml]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认 YAML 数值末尾的分号是否多余。
+  fix: "Remove the trailing semicolon for a numeric value or quote the string if the suffix is intentional."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [yaml]
+standard_refs:
+  - {source_id: google-code-review, controls: [code-health]}
+lifecycle_inputs: [yaml-numeric-semicolon-review]

@@ -171,6 +171,7 @@ enum SchemaKind {
 enum BuiltinSchemaKind {
     ImportBoundary,
     DependencyGraph,
+    LanguageSyntax,
 }
 
 #[derive(Debug, Subcommand)]
@@ -246,7 +247,7 @@ enum Rules {
         #[command(subcommand)]
         command: Option<Categories>,
     },
-    /// Export the shipped project-rule or selected built-in parameter JSON Schema.
+    /// Export a project rule, built-in parameters or language-syntax definition schema.
     Schema {
         #[arg(long, value_enum)]
         builtin: Option<BuiltinSchemaKind>,
@@ -545,6 +546,9 @@ impl Cli {
         } = self.command
         {
             let export: fn() -> anyhow::Result<serde_json::Value> = match builtin {
+                Some(BuiltinSchemaKind::LanguageSyntax) => {
+                    config::parameters::language_syntax_schema
+                }
                 Some(BuiltinSchemaKind::DependencyGraph) => {
                     config::parameters::dependency_graph_schema
                 }

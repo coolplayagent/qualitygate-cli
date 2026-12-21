@@ -224,7 +224,7 @@ fn select_sites(
     lines: &std::collections::BTreeSet<usize>,
     deadline: Instant,
 ) -> Result<NativeFacts> {
-    let positions = parsed.native_positions()?;
+    let positions = parsed.native_positions(deadline)?;
     let mut facts = NativeFacts {
         visited: positions.visited,
         ..Default::default()

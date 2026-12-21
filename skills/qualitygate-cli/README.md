@@ -20,6 +20,8 @@ The tracked skill directory is intentionally lightweight:
   runtime independently of repository configuration.
 - [bundled rule guide](references/builtin-rules.md) tells agents how to select
   the shipped general-language, quality, security, and architecture rules.
+  [Trial policy for 22 syntax checks](references/examples/syntax-reviews.yaml)
+  includes the project-specific identifier lists to review before use.
 - `references/rules/**` contains the versioned built-in YAML assets read by the
   matching CLI release at runtime.
 - [rule authoring](references/rule-authoring.md) and the executable
@@ -87,13 +89,15 @@ qualitygate-cli-skill-<tag>/
 ├── references/decision-protocol.md
 ├── references/review-pack.md
 ├── references/examples/review-obligations.yaml
+├── references/examples/syntax-reviews.yaml
 ├── references/design-review.md
 ├── references/examples/design-review-obligations.yaml
 ├── references/schemas/project-rule.schema.json
+├── references/schemas/language-syntax.schema.json
 ├── references/schemas/decision.schema.json
 ├── references/schemas/feedback.schema.json
 ├── references/schemas/feedback-verification.schema.json
-├── references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell}/*.yaml
+├── references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell,lang-yaml}/*.yaml
 ├── assets/pilot/observation-v7.json
 ├── assets/pilot/observation-v8.json
 ├── assets/pilot/observation-v9.json

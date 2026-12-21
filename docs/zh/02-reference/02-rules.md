@@ -11,7 +11,7 @@
 所需能力和审核元数据。
 
 内置目录包含语言无关的提交与文件规则，以及按需启用的 Java、Python、TypeScript/JavaScript、Go、
-Rust、Shell、C 和 C++ 包。适用时结构规则使用 tree-sitter。许多安全、日志、风格和 API 检查是逐行
+Rust、Shell、C、C++ 和 YAML 包。适用时结构规则使用 tree-sitter。许多安全、日志、风格和 API 检查是逐行
 模式审查信号；命中并不能证明漏洞可利用、数据流、运行时行为或标准符合性。
 
 旧策略若使用了原属 `shared` 的 Rust 或 Shell 专属规则，请在现有 `rulesets`
@@ -43,8 +43,8 @@ API 规则可识别 `(atoi)(s)` 和 `(std::system)(cmd)` 等带括号的调用�
 
 内部 Python V3.4、Go V3.4、Shell V2.2 与 JavaScript/TypeScript V3.2 规则分别引用
 `internal-python-coding`、`internal-go-coding`、`internal-shell-coding` 和
-`internal-typescript-coding` 来源。含六条 Java 规则在内，36 条结构化规则采用有界
-`language-syntax` 语法树分析，结合 Go 导入绑定、
+`internal-typescript-coding` 来源。含六条 Java 规则在内，58 条结构化规则采用有界
+`language-syntax` 语法树或 YAML 事件分析，结合 Go 导入绑定、
 TypeScript 局部作用域和 Shell 命令操作数。注释与字面文本不触发诊断，插值中的执行表达式仍受检查。
 解析失败或预算耗尽报告未完成；跨文件类型、运行时展开和数据流仍需外部分析器或人工复核。
 具体边界见[内置规则指南](../../../skills/qualitygate-cli/references/builtin-rules.md#structured-language-reviews)。
@@ -129,6 +129,76 @@ Java 其余六条规则与 Rust 的三条规则采用有界同行 `source-patter
 别名、跨行形式、接收者类型、所有权、生命周期和数据流不被解析。开发者测试（DT）规范族
 （Java/Go/Python V1.0、C++/JavaScript&TypeScript V1.1）的命名条款映射到既有 `test-naming` 审查，
 结构、隔离、断言与行为条款仍需测试执行证据；两份 DT 指导书为 advisory 来源，不定义可执行规则。
+
+## 变更代码和 YAML 数值复核
+
+[讨论 #121](https://github.com/coolplayagent/qualitygate-cli/issues/121)
+和[讨论 #122](https://github.com/coolplayagent/qualitygate-cli/issues/122)新增 22 条按需启用的
+warning 规则。每条诊断都以“需确认”提示人工复核。两条 Go 规则、TypeScript 导出检查、
+Python 归档解压检查默认 `required: true`，其余 18 条默认 `required: false`。
+已完成的 warning 检查即使单项判为 fail，整体门禁仍可能通过。交付时需说明处置结果。
+#122 的 A13 至 A17 样本较少，建议分别试用并统计本项目的误报。
+
+| 问题 | 规则 | 复核边界 |
+| --- | --- | --- |
+| 121 A1 | [`go-unchecked-type-assertion`](../../../skills/qualitygate-cli/references/rules/lang-go/go-unchecked-type-assertion.yaml) | 单结果断言可能触发 panic。双结果绑定和类型 switch 不提示。 |
+| 121 A2 | [`go-switch-missing-default`](../../../skills/qualitygate-cli/references/rules/lang-go/go-switch-missing-default.yaml) | 表达式或类型 switch 缺少自己的 default。内层分支无法覆盖外层。 |
+| 121 A3 | [`ts-exported-function-return-type`](../../../skills/qualitygate-cli/references/rules/lang-typescript/ts-exported-function-return-type.yaml) | `.ts` 或 `.tsx` 的导出函数或函数签名缺少返回类型。包括本地转导出，排除仅导出类型、构造函数、回调和推断返回类型的箭头函数。 |
+| 121 A4 | [`shell-unquoted-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-unquoted-variable.yaml) | 参数或重定向目标含未加引号的展开。排除已加双引号、长度展开、赋值右侧、case 选择项和 for 列表。 |
+| 121 A5 | [`py-unsafe-tar-extractall`](../../../skills/qualitygate-cli/references/rules/lang-python/py-unsafe-tar-extractall.yaml) | 归档调用 `extractall` 前未发现数据过滤器或针对实际解压成员的校验。支持简单别名和上下文管理器。 |
+| 122 A1 | [`shell-trap-local-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-trap-local-variable.yaml) | 延迟执行的 trap 动作引用同一函数中已声明的 local 变量。排除设置时即展开的值和无关变量。 |
+| 122 A2 | [`c-buffer-missing-terminator`](../../../skills/qualitygate-cli/references/rules/lang-c/c-buffer-missing-terminator.yaml) | 定长写入或已填满的数组被当作字符串使用。显式写入终止符或使用 `%.*s` 等长度限制时不提示。 |
+| 122 A3 | [`c-format-type-mismatch`](../../../skills/qualitygate-cli/references/rules/lang-c/c-format-type-mismatch.yaml) | 转换类型和可见的声明、字面量或强转不匹配。`argument_index` 从首个变参的 1 开始计数，另见 `expected_type` 和 `observed_type`。 |
+| 122 A4 | [`c-format-argument-count`](../../../skills/qualitygate-cli/references/rules/lang-c/c-format-argument-count.yaml) | 字面格式所需参数数目与实参数目不同。支持 `%%`、`%V`、位置参数、动态宽度和精度。 |
+| 122 A5 | [`c-unchecked-allocation`](../../../skills/qualitygate-cli/references/rules/lang-c/c-unchecked-allocation.yaml) | 分配后解引用指针时未见判空。检查分支、提前退出和短路表达式的保护范围。 |
+| 122 A6 | [`c-shared-struct-layout`](../../../skills/qualitygate-cli/references/rules/lang-c/c-shared-struct-layout.yaml) | 选定结构体标签或 typedef 的已有字段序列发生变化。末尾追加字段和仅修改注释不提示。 |
+| 122 A7 | [`c-atomic-read-then-write`](../../../skills/qualitygate-cli/references/rules/lang-c/c-atomic-read-then-write.yaml) | 读取和更新同一个原子对象之间未见比较交换操作。单次原子读改写不提示。 |
+| 122 A8 | [`c-partial-initialization`](../../../skills/qualitygate-cli/references/rules/lang-c/c-partial-initialization.yaml) | 未清零分配后仅写入部分已知字段，或未知类型的 `array_push` 槽只写入一个字段。清零及已写入所有已知字段时不提示。 |
+| 122 A9 | [`c-protocol-case-sensitive`](../../../skills/qualitygate-cli/references/rules/lang-c/c-protocol-case-sensitive.yaml) | 配置内的协议字段与字面量进行区分大小写的比较。排除两个字面量之间的比较和未列出的字段。 |
+| 122 A10 | [`c-unsigned-subtraction`](../../../skills/qualitygate-cli/references/rules/lang-c/c-unsigned-subtraction.yaml) | 无符号长度相减或容器大小减一时未见下界保护。核查比较操作数和判空对象是否一致。 |
+| 122 A11 | [`cpp-shared-test-state`](../../../skills/qualitygate-cli/references/rules/lang-cpp/cpp-shared-test-state.yaml) | GoogleTest 用例使用了前一用例修改的全局变量或静态成员。识别首次使用前的显式重置及可见的初始化和清理操作。 |
+| 122 A12 | [`shell-single-quoted-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-single-quoted-variable.yaml) | 单引号词中出现命名变量引用。排除不含引用的普通文本和已知的嵌入式程序。 |
+| 122 A13 | [`c-tristate-negative-only`](../../../skills/qualitygate-cli/references/rules/lang-c/c-tristate-negative-only.yaml) | 只检查正则执行结果是否为负数。核对零值与成功分支。 |
+| 122 A14 | [`c-macro-loop-variable`](../../../skills/qualitygate-cli/references/rules/lang-c/c-macro-loop-variable.yaml) | 语句型宏改写外部循环变量。排除宏内声明的变量和显式宏参数。 |
+| 122 A15 | [`c-inconsistent-byte-order`](../../../skills/qualitygate-cli/references/rules/lang-c/c-inconsistent-byte-order.yaml) | 同一函数内混用某一字段的原始值和字节序转换值。 |
+| 122 A16 | [`c-timer-missing-data`](../../../skills/qualitygate-cli/references/rules/lang-c/c-timer-missing-data.yaml) | 事件设置 handler 后注册定时器，未见该事件的 data 赋值。 |
+| 122 A17 | [`yaml-numeric-semicolon`](../../../skills/qualitygate-cli/references/rules/lang-yaml/yaml-numeric-semicolon.yaml) | `.yaml` 或 `.yml` 中未加引号的数值末尾带分号。排除键、注释、块标量和带引号的字符串。 |
+
+[试用策略](../../../skills/qualitygate-cli/references/examples/syntax-reviews.yaml)包含这 22 条规则。
+请先替换共享结构体和协议字段名称，再将需要的条目合并到现有策略。
+C 系列规则在 `lang-c` 包内，也覆盖 C++ 文件。
+GoogleTest 检查属于 `lang-cpp`，YAML 检查属于 `lang-yaml`。显式指定交付 profile 时需选入对应 ID。
+
+```yaml
+schema_version: 1
+rulesets: [lang-c, lang-cpp, lang-go, lang-yaml]
+rules:
+  go-unchecked-type-assertion: {}
+  c-shared-struct-layout:
+    parameters:
+      shared_structs: [SharedEntry, QueueHeader]
+      paths: ["include/**"]
+  c-protocol-case-sensitive:
+    parameters:
+      protocol_fields: [expect, connection]
+  cpp-shared-test-state: {}
+  yaml-numeric-semicolon: {}
+```
+
+`rules describe <id> --format json` 展示可配置项。
+`rules schema --builtin language-syntax --format json` 导出
+[内置规则定义 Schema](../../../skills/qualitygate-cli/references/schemas/language-syntax.schema.json)。
+无参数的 `rules schema` 仍导出项目规则 V1。名称列表限 1 至 128 个互不重复的 ASCII C 标识符，
+每个最长 128 字节。协议字段列表默认 `[value]`，应按实际协议限定忽略大小写的字段。
+共享布局检查需先执行
+`rules configure c-shared-struct-layout --param 'shared_structs=["QueueHeader"]'`，
+再执行 `rules enable c-shared-struct-layout`。规则比较选定基线和当前声明的字段标记。
+`change_kind` 区分插入、移除、重排、位域等变化。类型名拼写变化可能不影响 ABI，需核对目标平台布局。
+
+两处语法共同触发时，任一处变更均可选中该提示。`related_line` 指向同文件另一端，
+布局规则则指向 `baseline_path` 的对应位置。复核时要考虑有意分词、共享事件记录器及未知结构体类型。
+归档校验还取决于实际校验器和 Python 版本。支持时可显式传入 `filter="data"`，并在解压前核实成员路径。
+内置检查不推断动态格式、完整别名关系、宏展开、跨过程数据流或运行时取值。
 
 ## 从规则 Spec 到交付验证
 

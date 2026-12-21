@@ -1,0 +1,19 @@
+id: c-unchecked-allocation
+version: 1
+description: Dereference after allocation without a visible null guard
+spec: "Check the allocation result before dereferencing it."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认首次解引用前已处理分配失败。
+  fix: "Check the returned pointer and exit or recover on allocation failure before accessing the object."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [memory]}
+lifecycle_inputs: [c-unchecked-allocation-review]

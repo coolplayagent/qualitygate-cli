@@ -120,7 +120,7 @@ handlers, and PEP 428 does not require every project to replace `os.path`.
 
 ## TypeScript and JavaScript review signals
 
-Select `rulesets: [lang-typescript]` and the desired rule IDs. All fifteen
+Select `rulesets: [lang-typescript]` and the desired rule IDs. All sixteen
 rules are opt-in and fixed to `languages: [typescript]`, which includes
 `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`. Six inspect changed UTF-8
 lines with bounded `source-pattern` matching and accept `paths` and
@@ -147,10 +147,11 @@ for semantic lint results.
 | `ts-no-with` | warning | with statement |
 | `ts-no-var` | warning | var declaration |
 | `ts-no-arguments` | warning | arguments object reference |
+| `ts-exported-function-return-type` | warning | Exported `.ts` or `.tsx` function lacks an explicit return type. Constructors, callbacks and inferred arrows are excluded. |
 
 ## Go review signals
 
-Select `rulesets: [lang-go]` and the desired rule IDs. All fifteen rules are
+Select `rulesets: [lang-go]` and the desired rule IDs. All seventeen rules are
 opt-in and fixed to `languages: [go]`. Ten inspect changed UTF-8 `.go` lines with
 bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.go` overrides. Comments and strings can match. SQL
@@ -176,13 +177,15 @@ for semantic lint results.
 | `go-unsafe-package` | warning | unsafe package usage |
 | `go-os-exit` | warning | os.Exit or runtime.Goexit call |
 | `go-import-alias` | warning | aliased import |
+| `go-unchecked-type-assertion` | warning | Single-result type assertion outside a comma-ok binding or type switch |
+| `go-switch-missing-default` | warning | Expression or type switch lacks its own default branch |
 
 ## C and C++ review signals
 
 Select `rulesets: [lang-c]` and individual rule IDs. The seven original rules
 use changed-line `source-pattern` matching with `paths` and
 `prohibited_patterns.c` / `.cpp` overrides. These regex signals may match
-comments or strings. The three new rules (`c-no-atoi`, `c-no-goto`,
+comments or strings. Three rules (`c-no-atoi`, `c-no-goto`,
 `c-no-process-launch`) instead use bounded `native-syntax` parsing and accept
 only `paths` and their fixed `languages: [c, cpp]` scope. `.c` uses the C grammar; `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`
 use the C++ grammar (which also recognizes C header syntax). This avoids
@@ -195,6 +198,10 @@ and other namespaces. Unqualified shadowing cannot be
 resolved. None of these rules establishes type safety, data flow or CERT
 compliance. Use the [GCC SARIF ratchet reference](gcc-analyzer-ratchet.yaml)
 for semantic analyzer evidence.
+The thirteen additional C/C++ reviews from `c-buffer-missing-terminator`
+through `c-timer-missing-data` use `language-syntax` and the same file
+extensions. See [configuration and limits](#configuring-the-additional-syntax-checks)
+for the two rule-specific lists and the baseline needed for layout review.
 The internal clauses come from the C V5.5 and C++ V5.4 language specifications;
 the older C&C++ secure coding V3.0 document is explicitly superseded
 and is not the current source.
@@ -211,6 +218,19 @@ and is not the current source.
 | `c-no-atoi` | warning | `atoi`, `atol`, `atoll` or `atof` call |
 | `c-no-goto` | warning | `goto` statement |
 | `c-no-process-launch` | warning | `system`, `popen`, `exec*`, `WinExec`, `CreateProcess` or `ShellExecute` call |
+| `c-buffer-missing-terminator` | warning | Bounded write or full character array followed by a string consumer without visible termination |
+| `c-format-type-mismatch` | warning | A literal printf conversion disagrees with a locally known argument type |
+| `c-format-argument-count` | warning | A literal format and the supplied argument count disagree, including `%V` log slots |
+| `c-unchecked-allocation` | warning | A first visible pointer use after allocation lacks a local null guard |
+| `c-shared-struct-layout` | warning | A configured shared record loses or changes existing field tokens or bit widths |
+| `c-atomic-read-then-write` | warning | An atomic read and a separate update refer to the same object without an intervening CAS |
+| `c-partial-initialization` | warning | Some known fields remain unwritten or an opaque array slot has only one visible field write |
+| `c-protocol-case-sensitive` | warning | A configured protocol field and literal meet in a case-sensitive comparison |
+| `c-unsigned-subtraction` | warning | An unsigned length difference or container decrement lacks a visible lower bound |
+| `c-tristate-negative-only` | warning | A recognized regex result is checked for a negative return only |
+| `c-macro-loop-variable` | warning | A statement-like macro writes a free loop counter |
+| `c-inconsistent-byte-order` | warning | Converted and raw reads of one network field occur in a function |
+| `c-timer-missing-data` | warning | A timer registration follows handler setup without a visible data assignment |
 
 ## C++ review signals
 
@@ -218,11 +238,14 @@ Select `rulesets: [lang-cpp]` and individual rule IDs. These rules
 are opt-in with fixed `languages: [cpp]`; `cpp-disabled-test` is described under
 [historical review signals](#historical-review-signals). The original nine use
 same-line `source-pattern` checks and accept `paths` / `prohibited_patterns.cpp`.
-The seven new rules from `cpp-no-reinterpret-cast` through
+Seven rules from `cpp-no-reinterpret-cast` through
 `cpp-no-using-namespace-in-header` use `native-syntax`, accept only `paths`
 and the fixed language scope, and also parse `.h` as C++.
 
-Syntax rules skip comments, ordinary/raw strings and character literals.
+The separate `cpp-shared-test-state` check uses `language-syntax` to compare
+visible mutations across GoogleTest cases.
+
+The seven `native-syntax` rules skip comments, ordinary/raw strings and character literals.
 They handle multiline syntax and report nodes intersecting diff-added lines;
 unchanged syntax is not reported. The header rule covers changed `.h`, `.hh`,
 `.hpp`, `.hxx` files, including existing headers. Smart-pointer checks recognize
@@ -260,10 +283,11 @@ or [GCC reference](gcc-analyzer-ratchet.yaml) for semantic analyzer evidence.
 | `cpp-use-nullptr` | warning | `NULL` token in C++ code |
 | `cpp-no-macro-constant` | warning | numeric `#define` constant |
 | `cpp-no-using-namespace-in-header` | warning | `using namespace` in a changed header |
+| `cpp-shared-test-state` | warning | A GoogleTest case uses a shared mutable symbol left modified by an earlier case |
 
 ## Python review signals
 
-Select `rulesets: [lang-python]` and the desired rule IDs. All eighteen rules
+Select `rulesets: [lang-python]` and the desired rule IDs. All nineteen rules
 are opt-in and fixed to `languages: [python]`. Eight inspect changed UTF-8 `.py`
 lines with bounded `source-pattern` matching. Those rules accept `paths` and
 `prohibited_patterns.python` overrides. Calls and names are review signals:
@@ -291,23 +315,116 @@ for semantic lint results.
 | `py-none-comparison` | warning | equality comparison against None |
 | `py-walrus-operator` | warning | assignment expression |
 | `py-lambda-assignment` | warning | lambda assigned to a name |
+| `py-unsafe-tar-extractall` | warning | Tar archive extraction lacks a recognized data filter or visible member check |
 
 ## Structured language reviews
 
-The following 36 rules use `language-syntax`.
+The following 58 rules use `language-syntax`.
 
 | Language | Rules |
 | --- | --- |
 | Java | `java-empty-catch`, `java-finally-exit`, `java-manual-gc`, `java-thread-yield`, `java-thread-stop`, `java-implicit-locale` |
-| Python | `py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-no-global-in-function`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production` |
-| Go | `go-unsafe-package`, `go-os-exit`, `go-import-alias`, `go-dot-import`, `go-relative-import-path` |
-| TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-new-function`, `ts-no-implied-eval`, `ts-no-debugger` |
-| Shell | `shell-eval`, `shell-alias`, `shell-chmod-read`, `shell-comparison-spaces`, `shell-trap-uncapturable`, `shell-assignment-spaces` |
+| Python | `py-eval-exec`, `py-tempfile-mktemp`, `py-bare-except`, `py-no-global-in-function`, `py-none-comparison`, `py-walrus-operator`, `py-lambda-assignment`, `py-sql-string-format`, `py-mutable-default-argument`, `py-assert-in-production`, `py-unsafe-tar-extractall` |
+| Go | `go-unsafe-package`, `go-os-exit`, `go-import-alias`, `go-dot-import`, `go-relative-import-path`, `go-unchecked-type-assertion`, `go-switch-missing-default` |
+| TypeScript and JavaScript | `ts-no-with`, `ts-no-var`, `ts-no-arguments`, `ts-eqeqeq`, `ts-no-alert`, `ts-no-eval`, `ts-no-new-function`, `ts-no-implied-eval`, `ts-no-debugger`, `ts-exported-function-return-type` (TypeScript only) |
+| Shell | `shell-eval`, `shell-alias`, `shell-chmod-read`, `shell-comparison-spaces`, `shell-trap-uncapturable`, `shell-assignment-spaces`, `shell-unquoted-variable`, `shell-trap-local-variable`, `shell-single-quoted-variable` |
+| C and C++ | `c-buffer-missing-terminator`, `c-format-type-mismatch`, `c-format-argument-count`, `c-unchecked-allocation`, `c-shared-struct-layout`, `c-atomic-read-then-write`, `c-partial-initialization`, `c-protocol-case-sensitive`, `c-unsigned-subtraction`, `c-tristate-negative-only`, `c-macro-loop-variable`, `c-inconsistent-byte-order`, `c-timer-missing-data` |
+| C++ | `cpp-shared-test-state` |
+| YAML | `yaml-numeric-semicolon` |
 
-These rules accept `paths` and their fixed `languages` only. Tree-sitter parses immutable
-selected source, including multiline syntax. Comments and literal text do not
-trigger findings, while expressions inside interpolated strings and command
-substitutions are inspected. Findings require changed syntax tokens.
+All accept `paths` and fixed `languages`. Only the layout and protocol checks
+also accept identifier lists. Tree-sitter parses programming languages and a
+YAML parser supplies scalar events. Comments and example text are excluded.
+Formats, deferred trap programs and single-quoted Shell operands are examined
+in their specific syntactic roles. Executable interpolations remain in scope.
+
+### Configuring the additional syntax checks
+
+The 22 reviews added for issues #121 and #122 are opt-in warnings. The two
+Go checks, the TypeScript return check and the Python tar check default to
+`required: true` once enabled. The other 18 default to `required: false`.
+A completed warning can have a failing check verdict and still allow a
+passing gate. Review each “需确认” message against its source context.
+Use `rules describe <id> --format json` for the effective parameters.
+`rules schema --builtin language-syntax --format json` exports the
+[definition schema](schemas/language-syntax.schema.json). The plain
+`rules schema` command continues to describe project rule V1.
+
+Use the [trial policy](examples/syntax-reviews.yaml) to try all 22 rules together.
+Replace its record and field names with project identifiers. Merge selected
+entries into the existing policy. Include the IDs in any explicit profile that
+should run them.
+
+```yaml
+schema_version: 1
+rulesets: [lang-c, lang-cpp, lang-yaml]
+rules:
+  c-shared-struct-layout:
+    parameters:
+      shared_structs: [QueueHeader, SharedEntry]
+      paths: ["include/**"]
+  c-protocol-case-sensitive:
+    parameters:
+      protocol_fields: [expect, connection]
+  cpp-shared-test-state: {}
+  yaml-numeric-semicolon: {}
+```
+
+For CLI editing, configure `shared_structs` before enabling the layout rule.
+
+```sh
+qualitygate rules configure c-shared-struct-layout --param 'shared_structs=["QueueHeader","SharedEntry"]'
+qualitygate rules enable c-shared-struct-layout
+```
+
+- Both name lists take 1–128 distinct ASCII identifiers of at most 128 bytes.
+  The protocol list defaults to `[value]`. Restrict it to fields with a
+  case-insensitive contract. The layout rule has no default names. It compares
+  existing ordered field tokens, including bit widths, between baseline and
+  current declarations. A trailing field is allowed. A typedef spelling change
+  can warrant a review even when the ABI stays the same. Missing baseline
+  evidence on a modification or conditional field layouts block evaluation.
+- A native finding can involve two source locations. `related_line` points to
+  the other location, in `baseline_path` for a layout comparison. Review the
+  exact revision. These checks use local spellings, visible declarations and
+  branch guards. External aliases, build flags, macro expansion and paths
+  through callees remain unresolved. A single field write to an unknown
+  `array_push` slot can be intentional. Compare `assigned_fields` with
+  `declared_fields`, which is null when a declaration is unavailable.
+  Layout evidence includes the record `symbol` and the first `change_kind`.
+  The protocol check excludes command options such as `argv[i].value`.
+- A bounded write is reviewed when a visible string consumer follows. An
+  explicit terminator or precision such as `%.*s` suppresses that use.
+  Known format APIs recognize literal conversions, `%%`, width, precision,
+  numbered arguments and `%V`. Dynamic formats, unsupported dialects and
+  unknown argument types require separate review. Check `expected_arguments`
+  against `supplied_arguments` for arity and inspect the one-based
+  `argument_index`, `expected_type` and `observed_type` for type conflicts.
+- The GoogleTest check tracks visible globals and static fixture members.
+  A fresh instance field, reset before first use, or visible per-case cleanup
+  can remove the signal. A conditional reset can be skipped. Check intentional
+  shared event collectors manually. The first C/C++ parser error reports a
+  one-based line and byte column. Inspect the surrounding macro or declaration
+  when the parser points just past the cause.
+- Restrict `shell-unquoted-variable` to appropriate scripts. Intentional
+  splitting of optional command flags occurs in real scripts. Double quotes,
+  length expansions, assignments, case selectors and for lists are excluded.
+  Trap actions referencing a local after return are checked separately from
+  ordinary single-quoted operands. A literal saved for immediate use as an
+  entire `eval` or `trap` command in the same scope is excluded from the
+  single-quote check. Shell code is never executed.
+- For tar extraction, inspect the receiver and visible archive member checks.
+  The literal `filter="data"`, a resolved data filter or a recognized preceding
+  member check can suppress the finding. Verify that the guard rejects suspect
+  paths and that a comprehension yields the member it checked. A reversed
+  or bypassed predicate still prompts review. Confirm the deployed Python version
+  and actual validator behavior. The CLI does not open archives.
+- Pilot `c-tristate-negative-only`, `c-macro-loop-variable`, `c-inconsistent-byte-order`, `c-timer-missing-data`, `yaml-numeric-semicolon`
+  individually. Evidence for their prevalence is limited. The YAML check
+  only inspects unquoted scalar values in `.yml` and `.yaml` files. Quoted
+  values, block strings, mapping keys and comments are excluded.
+
+### Python function state
 
 [`py-no-global-in-function`](rules/lang-python/py-no-global-in-function.yaml)
 reports one finding per changed `global` statement in a `def` or `async def`,
@@ -470,7 +587,7 @@ capability gaps rather than regex enforcement.
 
 Select `rulesets: [lang-shell]` and the desired rule IDs, including when
 upgrading a policy that loaded these rules from `shared`.
-All twenty-one Shell rules are opt-in and use a fixed `shell` scope. Source
+All twenty-four Shell rules are opt-in and use a fixed `shell` scope. Source
 patterns inspect changed lines in `.sh`, `.bash`, and extensionless scripts
 with a recognized `sh` or `bash` shebang. Each accepts `paths`; the thirteen
 source-pattern rules accept `prohibited_patterns.shell` overrides. They are
@@ -519,6 +636,17 @@ line pattern.
 | `shell-eval` | warning | eval usage in a script |
 | `shell-alias` | warning | alias definition in a script |
 | `shell-chmod-read` | warning | chmod removing read permission |
+| `shell-unquoted-variable` | warning | Expansion in a shell word subject to splitting or globbing |
+| `shell-trap-local-variable` | warning | Deferred trap action references a local from its defining function |
+| `shell-single-quoted-variable` | warning | Single-quoted operand contains a named variable reference |
+
+## YAML values
+
+Select `rulesets: [lang-yaml]` and enable individual checks.
+
+| Rule | Default | Review signal |
+| --- | --- | --- |
+| `yaml-numeric-semicolon` | warning | A plain numeric value ends with a semicolon, for example `threshold: 2097152;` |
 
 ## Added-file artifact checks
 

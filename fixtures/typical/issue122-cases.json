@@ -1,0 +1,402 @@
+[
+  {
+    "id": "issue122-shell-trap-local-variable-fail-typical",
+    "rule": "shell-trap-local-variable",
+    "description": "Local in a signal zero trap.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "work() {\n  local d=/tmp/build\n  trap 'rm -rf \"${d}\"' 0\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-trap-local-variable-pass-typical",
+    "rule": "shell-trap-local-variable",
+    "description": "Eager expansion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "work() { local d; trap \"rm -rf $d\" EXIT; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-fail-typical",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Full array with percent-s.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    char buf[3]={'a','b','c'}; printf(\"%s\", buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-pass-typical",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Precision-limited string.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    memcpy(buf,src,len); printf(\"%.*s\", len, buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-fail-typical",
+    "rule": "c-format-type-mismatch",
+    "description": "Declared unsigned long.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    unsigned long count=5UL; fprintf(out, \"%d\", count);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-pass-typical",
+    "rule": "c-format-type-mismatch",
+    "description": "Matching size conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    size_t count=0; printf(\"size=%zu\", count);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-fail-typical",
+    "rule": "c-format-argument-count",
+    "description": "Missing precision operand.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    printf(\"%*.*s\", 10, text);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-pass-typical",
+    "rule": "c-format-argument-count",
+    "description": "Dynamic width and precision.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    printf(\"%*.*s %%\", width, length, text);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-fail-typical",
+    "rule": "c-unchecked-allocation",
+    "description": "Direct pointer write.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int *p = (int*)malloc(n); *p = 2;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-pass-typical",
+    "rule": "c-unchecked-allocation",
+    "description": "Non-null branch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int *p = (int*)calloc(n,1); if (p != NULL) *p = 2;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-fail-typical",
+    "rule": "c-shared-struct-layout",
+    "description": "Split bit field in typedef.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "typedef struct { unsigned a:2; unsigned b:2; } Shared;\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.c": "typedef struct { unsigned a:4; } Shared;\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-pass-typical",
+    "rule": "c-shared-struct-layout",
+    "description": "Appended bit field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "typedef struct { unsigned a:4; unsigned more:1; } Shared;\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.c": "typedef struct { unsigned a:4; } Shared;\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-fail-typical",
+    "rule": "c-atomic-read-then-write",
+    "description": "Separate load and store.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int old = atomic_load(&v); atomic_store(&v, old + 1);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-pass-typical",
+    "rule": "c-atomic-read-then-write",
+    "description": "Compare-exchange loop.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    old = atomic_read(v); while (!atomic_cmpxchg(v, old, next)) { old = atomic_read(v); }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-fail-typical",
+    "rule": "c-partial-initialization",
+    "description": "Known record missing a field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    struct Item {int id; int ok;}; struct Item *p=(struct Item*)malloc(n); p->id=1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-pass-typical",
+    "rule": "c-partial-initialization",
+    "description": "All known fields set.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    struct Item {int id; int ok;}; struct Item *p=(struct Item*)array_push(a); p->id=1; p->ok=1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-fail-typical",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Configured header name.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if (strncmp(\"Accept\", hdr->name, 6)==0) read();\n}\n"
+      },
+      "parameters": {
+        "protocol_fields": [
+          "name"
+        ]
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-pass-typical",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Field outside configured list.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if (strcmp(hdr->value, \"Accept\")==0) read();\n}\n"
+      },
+      "parameters": {
+        "protocol_fields": [
+          "name"
+        ]
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-fail-typical",
+    "rule": "c-unsigned-subtraction",
+    "description": "Unsigned local length.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    size_t len=get_length(); consume(len - pre->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-pass-typical",
+    "rule": "c-unsigned-subtraction",
+    "description": "Rejecting guard.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    size_t len=get_length(); if (len < pre->len) return; consume(len - pre->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-fail-typical",
+    "rule": "cpp-shared-test-state",
+    "description": "Shared fixture member.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "class Fixture { public: static int count; };\nTEST_F(Fixture, A){count=1;}\nTEST_F(Fixture, B){check(count);}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-pass-typical",
+    "rule": "cpp-shared-test-state",
+    "description": "Per-case setup.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "class Fixture { public: static int count; void SetUp(){count=0;} };\nTEST_F(Fixture, A){count=1;}\nTEST_F(Fixture, B){check(count);}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-fail-typical",
+    "rule": "shell-single-quoted-variable",
+    "description": "Assignment with deferred name.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "pattern='prefix-$name'\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-pass-typical",
+    "rule": "shell-single-quoted-variable",
+    "description": "Quoted expansion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "pattern=\"prefix-$name\"\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-fail-typical",
+    "rule": "c-tristate-negative-only",
+    "description": "Only error branch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int rc=regex_exec(re,text);\n    if(rc<0) return;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-pass-typical",
+    "rule": "c-tristate-negative-only",
+    "description": "Separate zero check.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int rc=regex_exec(re,text); if (rc<0) return; if (rc==0) return; consume();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-fail-typical",
+    "rule": "c-macro-loop-variable",
+    "description": "Invocation writes enclosing counter.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "#define SKIP() ++i\nvoid run(){ for(int i=0;i<n;i++) SKIP(); }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-pass-typical",
+    "rule": "c-macro-loop-variable",
+    "description": "Explicit macro parameter.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "#define SKIP(x) ++x\nvoid run(){ for(int i=0;i<n;i++) SKIP(i); }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-fail-typical",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Raw read before conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    use(header.len);\n    copy(ntohl(header.len));\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-pass-typical",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Consistently raw reads.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ctx->len=h->len; use(h->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-fail-typical",
+    "rule": "c-timer-missing-data",
+    "description": "Pointer registration.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ev->handler=h;\n    ngx_add_timer(ev,msec);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-pass-typical",
+    "rule": "c-timer-missing-data",
+    "description": "Data before handler.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ev->data=ctx;\n    ev->handler=h;\n    ngx_add_timer(ev,msec);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-fail-typical",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Signed value in a sequence.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "limits: [0, -1;, 100]\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-pass-typical",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Single-quoted string.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "limits: [0, '-1;', 100]\n"
+      }
+    }
+  }
+]

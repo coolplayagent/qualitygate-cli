@@ -36,3 +36,27 @@ inputs:
     evidence: [changed-go-line, syntax-node, file-local-context]
     applicability: Selected changed Go lines when this optional rule is enabled.
     critical_adoption: Aliases can resolve real package-name collisions; this signal asks for a naming review.
+  - id: go-unchecked-type-assertion-review
+    status: enforced
+    rule_id: go-unchecked-type-assertion
+    lifecycle_stage: implementation
+    languages: [go]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-go-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A changed type assertion outside a two-result assignment or declaration.
+    critical_adoption: The runtime type and the caller's invariants are unknown.
+  - id: go-switch-missing-default-review
+    status: enforced
+    rule_id: go-switch-missing-default
+    lifecycle_stage: implementation
+    languages: [go]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-go-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A changed expression or type switch with no direct default clause.
+    critical_adoption: A nested default belongs only to its own switch. Exhaustiveness requires review.

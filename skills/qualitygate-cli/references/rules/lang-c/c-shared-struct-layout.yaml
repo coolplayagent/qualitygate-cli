@@ -1,0 +1,19 @@
+id: c-shared-struct-layout
+version: 1
+description: Non-append change to a configured shared structure
+spec: "Preserve the existing fields and bit widths of shared structures in order. Append reviewed extensions."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认共享结构体已有字段的顺序、类型和位宽保持兼容。
+  fix: "Append new fields at the end and check the layout on both sides of the shared boundary."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [types]}
+lifecycle_inputs: [c-shared-struct-layout-review]

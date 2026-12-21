@@ -13,19 +13,24 @@ pub(crate) enum Pattern {
     ChmodRead,
 }
 
-pub(crate) fn matches(pattern: Pattern, node: Node<'_>, view: &View<'_>) -> Result<bool> {
-    if matches!(pattern, Pattern::ComparisonSpaces) {
-        return Ok(node.kind() == "test_command" && missing_test_spaces(node, view));
-    }
+pub(crate) struct Invocation<'a> {
+    pub command: String,
+    pub name: Node<'a>,
+    pub args: Vec<Node<'a>>,
+}
+
+/// Resolve static names and command/builtin wrappers once, without evaluating
+/// any operand or interpreting query flags as an executed command.
+pub(crate) fn invocation<'a>(node: Node<'a>, view: &View<'a>) -> Result<Option<Invocation<'a>>> {
     if node.kind() != "command" {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(name) = node.child_by_field_name("name") else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut command_name = name;
     let Some(mut command) = literal(name, view)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut cursor = node.walk();
     let mut args = Vec::new();
@@ -38,7 +43,7 @@ pub(crate) fn matches(pattern: Pattern, node: Node<'_>, view: &View<'_>) -> Resu
     if matches!(command.as_str(), "command" | "builtin") {
         while let Some(arg) = args.get(offset) {
             let Some(word) = literal(*arg, view)? else {
-                return Ok(false);
+                return Ok(None);
             };
             offset += 1;
             if word == "--" {
@@ -48,22 +53,39 @@ pub(crate) fn matches(pattern: Pattern, node: Node<'_>, view: &View<'_>) -> Resu
                 continue;
             }
             if word.starts_with('-') {
-                return Ok(false);
+                return Ok(None);
             }
             offset -= 1;
             break;
         }
         let Some(name) = args.get(offset) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(word) = literal(*name, view)? else {
-            return Ok(false);
+            return Ok(None);
         };
         command = word;
         command_name = *name;
         offset += 1;
     }
-    let args = &args[offset..];
+    args.drain(..offset);
+    Ok(Some(Invocation {
+        command,
+        name: command_name,
+        args,
+    }))
+}
+
+pub(crate) fn matches(pattern: Pattern, node: Node<'_>, view: &View<'_>) -> Result<bool> {
+    if matches!(pattern, Pattern::ComparisonSpaces) {
+        return Ok(node.kind() == "test_command" && missing_test_spaces(node, view));
+    }
+    let Some(call) = invocation(node, view)? else {
+        return Ok(false);
+    };
+    let command_name = call.name;
+    let command = &call.command;
+    let args = call.args.as_slice();
     match (pattern, command.as_str()) {
         (Pattern::AssignmentSpaces, _) => Ok(split_assignment(command_name, args, view)),
         (Pattern::UncapturableTrap, "trap") => uncapturable_trap(args, view),

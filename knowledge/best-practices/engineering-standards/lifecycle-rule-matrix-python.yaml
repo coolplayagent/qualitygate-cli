@@ -216,3 +216,15 @@ inputs:
     evidence: [changed-python-line, syntax-node, file-local-context]
     applicability: Selected changed Python lines when this optional rule is enabled.
     critical_adoption: A named lambda can be a deliberate local shorthand; a def is preferred when a stable name and traceback matter.
+  - id: py-unsafe-tar-extractall-review
+    status: enforced
+    rule_id: py-unsafe-tar-extractall
+    lifecycle_stage: implementation
+    languages: [python]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-python-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A changed tarfile extractall call without a recognized filter or prior member check.
+    critical_adoption: A filter or validation call is syntactic evidence only. Check runtime defaults, links and path containment separately.

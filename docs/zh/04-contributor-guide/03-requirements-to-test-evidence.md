@@ -395,6 +395,61 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 | 错误语法、严格参数与路径排除 | `tests/internal_language_rules.rs::syntax_errors_and_regex_overrides_are_incomplete_but_excluded_sources_are_not_parsed` |
 | 最小、典型和压力案例的独立节点类型预期 | `fixtures/golden/issue12-typical.json`, `fixtures/golden/issue14-stress.json`, `fixtures/golden/issue15-stress.json`, `fixtures/golden/issue16-typical.json`; full selfcheck |
 
+### #121 和 #122 的逐项证据
+
+22 条规则均需显式启用，诊断级别为 warning。#121 A1、A2、A3、A5 默认必选。
+#121 A4 和 #122 的规则默认非必选，#122 A13–A17 供试用。范围限于两项 Issue 的 A 类。
+[规则指南](../02-reference/02-rules.md)列出各自的判定边界。
+[样本、误报和性能记录](../../../codespec/design/rule-engine-and-tool-builders.md#issue-121-和-122-的语法复核)说明选取方法及限制。
+
+| Issue | 内置规则 | 主要正反例 |
+| --- | --- | --- |
+| #121 A1 | `go-unchecked-type-assertion` | [`go_assertions_require_a_single_rhs_and_switch_defaults_are_local`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A2 | `go-switch-missing-default` | [`go_assertions_require_a_single_rhs_and_switch_defaults_are_local`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A3 | `ts-exported-function-return-type` | [`exports_track_local_declarations_and_header_edits_only`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A4 | `shell-unquoted-variable` | [`shell_operands_exclude_non_splitting_contexts_and_deferred_programs`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A5 | `py-unsafe-tar-extractall` | [`tar_archives_follow_aliases_rebindings_filters_and_actual_member_guards`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A1 | `shell-trap-local-variable` | [`shell_traps_match_delayed_references_to_a_preceding_local_in_the_same_function`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A2 | `c-buffer-missing-terminator` | [`string_consumers_need_a_terminator_unless_precision_bounds_the_read`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A3 | `c-format-type-mismatch` | [`format_checks_only_types_supported_by_local_evidence`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A4 | `c-format-argument-count` | [`format_arity_includes_width_precision_positions_and_project_log_directives`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A5 | `c-unchecked-allocation` | [`non_null_guards_expire_at_control_and_assignment_boundaries`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A6 | `c-shared-struct-layout` | [`shared_record_tokens_preserve_prefixes_and_bit_fields`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A7 | `c-atomic-read-then-write` | [`separate_atomic_operations_match_by_object_and_reset_on_cas`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A8 | `c-partial-initialization` | [`partial_writes_use_declared_fields_or_the_single_slot_heuristic`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A9 | `c-protocol-case-sensitive` | [`protocol_fields_are_reselected_when_reusing_the_same_context`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A10 | `c-unsigned-subtraction` | [`bounds_expire_after_writes_and_only_recover_with_a_new_guard`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A11 | `cpp-shared-test-state` | [`test_state_requires_a_previous_mutation_and_an_observable_use`](../../../src/qualitygate/builtin_rules/native_state_tests.rs) |
+| #122 A12 | `shell-single-quoted-variable` | [`shell_operands_exclude_non_splitting_contexts_and_deferred_programs`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A13 | `c-tristate-negative-only` | [`negative_only_checks_follow_the_same_result_until_reassignment`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A14 | `c-macro-loop-variable` | [`macro_replacement_counters_respect_parameter_and_declaration_scope`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A15 | `c-inconsistent-byte-order` | [`byte_order_groups_receivers_but_excludes_assignments_and_sizeof`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A16 | `c-timer-missing-data` | [`timer_contract_is_per_event_and_ends_at_reassignment`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A17 | `yaml-numeric-semicolon` | [`yaml_uses_plain_value_events_and_real_line_markers`](../../../src/qualitygate/builtin_rules/yaml_review.rs) |
+
+[自检测试](../../../tests/selfcheck.rs)中的 `assert_language_reviews` 逐项核对 132 个案例。
+每条规则在每个套件均有命中和未命中输入，预期单独存放。检查执行状态、必选标志、严重级别、
+“需确认”文案、修复提示及位置。注释和字符串中的相似文本、有效的例外写法也纳入反例。
+
+| Issue | 最小样例 | 典型样例 | 压力样例 |
+| --- | --- | --- | --- |
+| [#121](https://github.com/coolplayagent/qualitygate-cli/issues/121) | [minimal](../../../fixtures/minimal/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-minimal.json) | [typical](../../../fixtures/typical/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-typical.json) | [stress](../../../fixtures/stress/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-stress.json) |
+| [#122](https://github.com/coolplayagent/qualitygate-cli/issues/122) | [minimal](../../../fixtures/minimal/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-minimal.json) | [typical](../../../fixtures/typical/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-typical.json) | [stress](../../../fixtures/stress/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-stress.json) |
+
+[CLI 测试](../../../tests/language_review_rules.rs)验证 Schema 能接受随包定义且拒绝越界参数，
+项目名称列表、分包发现、启用、暂存区与工作区隔离，以及解析失败时的未完成状态。
+`trial_policy_distinguishes_all_22_warnings_and_their_repairs_in_one_snapshot`
+在多语言仓库上运行[随包试用策略](../../../skills/qualitygate-cli/references/examples/syntax-reviews.yaml)，核对修复前后的单项判定和整体门禁。
+`review_batches_keep_path_order_and_refuse_partial_evidence` 和
+`batch_layout_diffs_keep_baseline_and_head_paired` 核对并发结果顺序和基线配对。
+`trap_actions_distinguish_declarations_arguments_and_edit_locations` 区分修改声明和修改延迟命令。
+[性能样例](../../../examples/syntax_benchmark.rs)比较相同输入的有序诊断指纹。
+`member_filters_and_iteration_paths_preserve_the_checked_value` 覆盖反向判断和归档重新赋值。
+`exports_track_local_declarations_and_header_edits_only` 覆盖类型导出、环境声明和跨行初始化。
+[CLI 对照](../../../examples/guardrail_cli_benchmark/shell.rs)中的
+`shell_measurements_pin_both_catalogs_and_the_selected_rule` 检查已选定义一致，
+并拒绝任一版本在测量时偏离已解析的策略。
+
 ## 面向场景的单元证据
 
 `UT-SCENARIO-01` 使用独立的 `--lib --bins --all-features` 覆盖率门禁，门槛为 97.01%，

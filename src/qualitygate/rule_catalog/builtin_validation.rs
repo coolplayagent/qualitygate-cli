@@ -43,12 +43,20 @@ pub(crate) fn validate_with_scope(
             bail!("{builtin_id} requires languages: {expected:?}");
         }
     }
-    let specific = crate::rule_catalog::parameters::names(id)?;
+    let specific = crate::rule_catalog::parameters::names_for(id, builtin_id)?;
+    for key in ["shared_structs", "protocol_fields"] {
+        if rule.enabled && specific.contains(&key) && !rule.parameters.contains_key(key) {
+            bail!("{builtin_id} requires {key} when enabled");
+        }
+    }
     for (key, value) in &rule.parameters {
         if !specific.contains(&key.as_str()) {
             bail!("Unsupported {id} parameter: {key}");
         }
         match key.as_str() {
+            "shared_structs" | "protocol_fields" => {
+                rule_parameters::review_identifiers(key, value)?;
+            }
             "pattern" => {
                 let pattern = value.as_str().context("pattern must be a string")?;
                 if pattern.is_empty() || pattern.len() > 512 {

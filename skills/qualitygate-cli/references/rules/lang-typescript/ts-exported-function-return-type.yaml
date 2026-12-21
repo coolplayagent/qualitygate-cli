@@ -1,0 +1,19 @@
+id: ts-exported-function-return-type
+version: 1
+description: TypeScript exported function without a return annotation
+spec: "Give exported TypeScript function declarations an explicit return type."
+implementation: language-syntax
+language: [typescript]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认导出函数的公共返回类型。
+  fix: "Annotate the return type on the exported function signature."
+defaults:
+  enabled: false
+  required: true
+  severity: warning
+  parameters:
+    languages: [typescript]
+standard_refs:
+  - {source_id: internal-typescript-coding, controls: [functions]}
+lifecycle_inputs: [ts-exported-function-return-type-review]

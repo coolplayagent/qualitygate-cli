@@ -1,0 +1,19 @@
+id: shell-trap-local-variable
+version: 1
+description: Deferred Shell trap refers to a local variable
+spec: "Keep cleanup state alive until the registered trap runs and preserve any previous handler."
+implementation: language-syntax
+language: [shell]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认 trap 触发时函数局部变量仍在作用域内。
+  fix: "Use a subshell with scoped cleanup or capture the value safely at registration and preserve the caller's trap."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [shell]
+standard_refs:
+  - {source_id: gnu-bash, controls: [traps]}
+lifecycle_inputs: [shell-trap-local-variable-review]

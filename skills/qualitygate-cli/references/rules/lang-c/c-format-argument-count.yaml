@@ -1,0 +1,19 @@
+id: c-format-argument-count
+version: 1
+description: Format operands and argument count differ
+spec: "Supply the arguments consumed by the literal format, including dynamic widths and precisions."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认格式占位符、动态宽度和精度与实参数量一致。
+  fix: "Count the operands of each conversion, including stars, and check escaped percent signs."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: sei-cert-c, controls: [function-safety]}
+lifecycle_inputs: [c-format-argument-count-review]

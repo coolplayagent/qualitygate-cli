@@ -420,6 +420,68 @@ Windows shell acceptance. See [runtime/preflight](../02-reference/06-runtime-and
 | Malformed source, strict parameters and path exclusions | `tests/internal_language_rules.rs::syntax_errors_and_regex_overrides_are_incomplete_but_excluded_sources_are_not_parsed` |
 | Independent node-kind expectations across minimal, typical and stress cases | `fixtures/golden/issue12-typical.json`, `fixtures/golden/issue14-stress.json`, `fixtures/golden/issue15-stress.json`, `fixtures/golden/issue16-typical.json`; full selfcheck |
 
+### Evidence for #121 and #122
+
+All 22 reviews require explicit selection and use warning severity. In #121, A1, A2, A3 and A5
+default to required. A4 and all #122 reviews default to optional. #122 A13–A17 are pilots.
+These changes cover category A in each issue. See the [rule guide](../02-reference/02-rules.md)
+for scope and the [sample and timing record](../../../codespec/design/rule-engine-and-tool-builders.md#issue-121-和-122-的语法复核)
+for the selection method, observed false positives and limits.
+
+| Issue | Builtin | Main positive and negative cases |
+| --- | --- | --- |
+| #121 A1 | `go-unchecked-type-assertion` | [`go_assertions_require_a_single_rhs_and_switch_defaults_are_local`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A2 | `go-switch-missing-default` | [`go_assertions_require_a_single_rhs_and_switch_defaults_are_local`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A3 | `ts-exported-function-return-type` | [`exports_track_local_declarations_and_header_edits_only`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A4 | `shell-unquoted-variable` | [`shell_operands_exclude_non_splitting_contexts_and_deferred_programs`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #121 A5 | `py-unsafe-tar-extractall` | [`tar_archives_follow_aliases_rebindings_filters_and_actual_member_guards`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A1 | `shell-trap-local-variable` | [`shell_traps_match_delayed_references_to_a_preceding_local_in_the_same_function`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A2 | `c-buffer-missing-terminator` | [`string_consumers_need_a_terminator_unless_precision_bounds_the_read`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A3 | `c-format-type-mismatch` | [`format_checks_only_types_supported_by_local_evidence`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A4 | `c-format-argument-count` | [`format_arity_includes_width_precision_positions_and_project_log_directives`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A5 | `c-unchecked-allocation` | [`non_null_guards_expire_at_control_and_assignment_boundaries`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A6 | `c-shared-struct-layout` | [`shared_record_tokens_preserve_prefixes_and_bit_fields`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A7 | `c-atomic-read-then-write` | [`separate_atomic_operations_match_by_object_and_reset_on_cas`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A8 | `c-partial-initialization` | [`partial_writes_use_declared_fields_or_the_single_slot_heuristic`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A9 | `c-protocol-case-sensitive` | [`protocol_fields_are_reselected_when_reusing_the_same_context`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A10 | `c-unsigned-subtraction` | [`bounds_expire_after_writes_and_only_recover_with_a_new_guard`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A11 | `cpp-shared-test-state` | [`test_state_requires_a_previous_mutation_and_an_observable_use`](../../../src/qualitygate/builtin_rules/native_state_tests.rs) |
+| #122 A12 | `shell-single-quoted-variable` | [`shell_operands_exclude_non_splitting_contexts_and_deferred_programs`](../../../src/qualitygate/builtin_rules/language_review_tests.rs) |
+| #122 A13 | `c-tristate-negative-only` | [`negative_only_checks_follow_the_same_result_until_reassignment`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A14 | `c-macro-loop-variable` | [`macro_replacement_counters_respect_parameter_and_declaration_scope`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A15 | `c-inconsistent-byte-order` | [`byte_order_groups_receivers_but_excludes_assignments_and_sizeof`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A16 | `c-timer-missing-data` | [`timer_contract_is_per_event_and_ends_at_reassignment`](../../../src/qualitygate/builtin_rules/native_context_tests.rs) |
+| #122 A17 | `yaml-numeric-semicolon` | [`yaml_uses_plain_value_events_and_real_line_markers`](../../../src/qualitygate/builtin_rules/yaml_review.rs) |
+
+The `assert_language_reviews` helper in [selfcheck tests](../../../tests/selfcheck.rs)
+verifies 132 cases. Each suite pairs a finding with a clean example for every rule and
+stores expectations separately. Tests check completion, required flags, severity, “需确认”
+wording, fixes and locations. Negative examples include lookalikes in comments and
+strings as well as valid exceptions.
+
+| Issue | Minimal | Typical | Stress |
+| --- | --- | --- | --- |
+| [#121](https://github.com/coolplayagent/qualitygate-cli/issues/121) | [minimal](../../../fixtures/minimal/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-minimal.json) | [typical](../../../fixtures/typical/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-typical.json) | [stress](../../../fixtures/stress/issue121-cases.json) / [golden](../../../fixtures/golden/issue121-stress.json) |
+| [#122](https://github.com/coolplayagent/qualitygate-cli/issues/122) | [minimal](../../../fixtures/minimal/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-minimal.json) | [typical](../../../fixtures/typical/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-typical.json) | [stress](../../../fixtures/stress/issue122-cases.json) / [golden](../../../fixtures/golden/issue122-stress.json) |
+
+[CLI tests](../../../tests/language_review_rules.rs) cover the shipped YAML against the schema,
+invalid parameters, project name lists, pack discovery and enablement, staged versus worktree
+input and incomplete parses.
+`trial_policy_distinguishes_all_22_warnings_and_their_repairs_in_one_snapshot`
+runs the [shipped example](../../../skills/qualitygate-cli/references/examples/syntax-reviews.yaml) against a mixed-language
+repository before and after repairs, checking every verdict and the overall gate.
+`review_batches_keep_path_order_and_refuse_partial_evidence`
+and `batch_layout_diffs_keep_baseline_and_head_paired` check ordered parallel output and
+baseline pairing. `trap_actions_distinguish_declarations_arguments_and_edit_locations` checks
+edits to the declaration and to the deferred command. The [benchmark](../../../examples/syntax_benchmark.rs)
+compares ordered diagnostic fingerprints for identical inputs.
+`member_filters_and_iteration_paths_preserve_the_checked_value` covers reversed
+predicates and reassigned archives. `exports_track_local_declarations_and_header_edits_only`
+covers type-only exports, ambient declarations and multiline initializers.
+The [CLI comparison](../../../examples/guardrail_cli_benchmark/shell.rs) includes
+`shell_measurements_pin_both_catalogs_and_the_selected_rule`. It rejects changes
+to the active definition or either resolved policy.
+
 ## Scenario-driven unit evidence
 
 `UT-SCENARIO-01` uses the independent `--lib --bins --all-features` coverage gate

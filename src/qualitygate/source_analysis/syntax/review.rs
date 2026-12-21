@@ -4,7 +4,7 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     ops::{ControlFlow, Range},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Instant,
 };
 use tree_sitter::{Language, Node, ParseOptions, Parser, Tree};
@@ -142,44 +142,61 @@ impl NativePositions {
     pub fn for_kind(&self, kind: NativeKind) -> &[usize] {
         &self.indices[kind as usize]
     }
-
-    fn bytes(&self) -> usize {
-        let capacity: usize = self.indices.iter().map(Vec::capacity).sum();
-        std::mem::size_of::<Self>() + capacity * std::mem::size_of::<usize>()
-    }
 }
 
 #[derive(Clone)]
 pub(crate) struct Parsed {
     pub tree: Tree,
-    native_positions: Option<Arc<NativePositions>>,
+    native_positions: Option<Arc<OnceLock<NativePositions>>>,
 }
 
 impl Parsed {
     pub(super) fn new(tree: Tree, language: &str, deadline: Instant) -> Result<Self> {
-        let native_positions = matches!(language, "c" | "cpp")
-            .then(|| native_positions(&tree, deadline))
-            .transpose()?;
+        ensure!(
+            Instant::now() < deadline,
+            "Syntax review exceeded its deadline"
+        );
         Ok(Self {
             tree,
-            native_positions,
+            native_positions: matches!(language, "c" | "cpp").then(Arc::default),
         })
     }
 
+    /// Charge the index before retaining a tree even when it is first used
+    /// by a language-syntax check. Each node occupies at most one group.
     pub(super) fn index_bytes(&self) -> usize {
-        self.native_positions
-            .as_deref()
-            .map_or(0, NativePositions::bytes)
+        if self.native_positions.is_none() {
+            return 0;
+        }
+        let count = self.tree.root_node().descendant_count().min(MAX_WORK);
+        std::mem::size_of::<OnceLock<NativePositions>>()
+            + (count * 2 + NativeKind::ALL.len() * 4) * std::mem::size_of::<usize>()
     }
 
-    pub fn native_positions(&self) -> Result<&NativePositions> {
-        self.native_positions
-            .as_deref()
-            .context("Missing native syntax positions")
+    /// Only the native-syntax selectors need this second traversal. Competing
+    /// readers may compute it twice. Publish only a complete, reusable index.
+    pub fn native_positions(&self, deadline: Instant) -> Result<&NativePositions> {
+        ensure!(
+            Instant::now() < deadline,
+            "Native syntax traversal exceeded its budget"
+        );
+        let index = self
+            .native_positions
+            .as_ref()
+            .context("Missing native syntax positions")?;
+        if index.get().is_none() {
+            let complete = native_positions(&self.tree, deadline)?;
+            let _ = index.set(complete);
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "Native syntax traversal exceeded its budget"
+        );
+        index.get().context("Missing native syntax index")
     }
 }
 
-fn native_positions(tree: &Tree, deadline: Instant) -> Result<Arc<NativePositions>> {
+fn native_positions(tree: &Tree, deadline: Instant) -> Result<NativePositions> {
     let mut positions = NativePositions::default();
     let mut cursor = tree.walk();
     loop {
@@ -209,7 +226,7 @@ fn native_positions(tree: &Tree, deadline: Instant) -> Result<Arc<NativePosition
                 break;
             }
             if !cursor.goto_parent() {
-                return Ok(positions.into());
+                return Ok(positions);
             }
         }
     }
@@ -217,11 +234,51 @@ fn native_positions(tree: &Tree, deadline: Instant) -> Result<Arc<NativePosition
 
 pub(crate) fn parse(bytes: &[u8], language: &str, path: &str, deadline: Instant) -> Result<Tree> {
     let tree = parse_tree(bytes, language, path, deadline)?;
+    if matches!(language, "c" | "cpp") && tree.root_node().has_error() {
+        let problem = first_problem(&tree, deadline)?;
+        let position = problem.start_position();
+        let kind = if problem.is_missing() {
+            "missing token"
+        } else {
+            "unexpected syntax"
+        };
+        anyhow::bail!(
+            "Source syntax could not be parsed completely: {path}:{}:{} ({kind}, one-based byte column)",
+            position.row + 1,
+            position.column + 1
+        );
+    }
     ensure!(
         !tree.root_node().has_error(),
         "Source syntax could not be parsed completely: {path}"
     );
     Ok(tree)
+}
+
+/// Locate a failed parse without copying source text into execution errors.
+/// Walk only the first erroneous subtree and charge sibling skips as well.
+fn first_problem(tree: &Tree, deadline: Instant) -> Result<Node<'_>> {
+    let mut problem = tree.root_node();
+    let mut steps = 0;
+    while !problem.is_error() && !problem.is_missing() {
+        let mut next = None;
+        for child in problem.children(&mut problem.walk()) {
+            steps += 1;
+            ensure!(
+                steps <= MAX_WORK && Instant::now() < deadline,
+                "Syntax error location exceeds work budget"
+            );
+            if child.has_error() || child.is_missing() || child.is_error() {
+                next = Some(child);
+                break;
+            }
+        }
+        // The C grammar can recover a hidden token in a preprocessor
+        // directive. Its narrowest visible owner still has a useful location.
+        let Some(child) = next else { break };
+        problem = child;
+    }
+    Ok(problem)
 }
 
 /// Only the comparison rule may recover Bash's missing `]]` node when both
@@ -302,7 +359,7 @@ fn parse_tree(bytes: &[u8], language: &str, path: &str, deadline: Instant) -> Re
 }
 
 /// Both review and entity extraction parse the same validated UTF-8 input.
-pub(super) fn parse_grammar(
+pub(crate) fn parse_grammar(
     bytes: &[u8],
     language: &str,
     path: &str,
@@ -474,7 +531,11 @@ impl<'a> View<'a> {
         self.charge_steps(1)
     }
 
-    pub(super) fn charge_steps(&self, steps: usize) -> Result<()> {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub(crate) fn charge_steps(&self, steps: usize) -> Result<()> {
         ensure!(
             Instant::now() < self.deadline,
             "Syntax review exceeded its deadline"

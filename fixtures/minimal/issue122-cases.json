@@ -1,0 +1,392 @@
+[
+  {
+    "id": "issue122-shell-trap-local-variable-fail-minimal",
+    "rule": "shell-trap-local-variable",
+    "description": "Deferred local reference.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "work(){ local d; trap 'rm -rf \"$d\"' EXIT; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-trap-local-variable-pass-minimal",
+    "rule": "shell-trap-local-variable",
+    "description": "Top-level trap.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "trap 'rm -rf \"$d\"' EXIT\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-fail-minimal",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Unterminated copy.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    memcpy(buf, src, len); use_as_str(buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-pass-minimal",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Explicit terminator.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    memcpy(buf, src, len); buf[len]='\\0'; use_as_str(buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-fail-minimal",
+    "rule": "c-format-type-mismatch",
+    "description": "Conflicting cast and conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    printf(\"%d\", (unsigned long long)n);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-pass-minimal",
+    "rule": "c-format-type-mismatch",
+    "description": "Matching wide conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    printf(\"%llu\", (unsigned long long)n);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-fail-minimal",
+    "rule": "c-format-argument-count",
+    "description": "Missing log operands.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    log(\"a:%V b:%V\");\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-pass-minimal",
+    "rule": "c-format-argument-count",
+    "description": "Both log operands.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    log(\"a:%V b:%V\", a, b);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-fail-minimal",
+    "rule": "c-unchecked-allocation",
+    "description": "Unchecked field access.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    p = alloc(n); p->field = 1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-pass-minimal",
+    "rule": "c-unchecked-allocation",
+    "description": "Early null exit.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    p = alloc(n); if (!p) return; p->field = 1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-fail-minimal",
+    "rule": "c-shared-struct-layout",
+    "description": "Inserted shared field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "struct Shared { int a; int inserted; int b; };\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.c": "struct Shared { int a; int b; };\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-pass-minimal",
+    "rule": "c-shared-struct-layout",
+    "description": "Trailing shared field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "struct Shared { int a; int b; int appended; };\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.c": "struct Shared { int a; int b; };\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-fail-minimal",
+    "rule": "c-atomic-read-then-write",
+    "description": "Split atomic update.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    old = atomic_read(v); if (ok) atomic_add(v, n);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-pass-minimal",
+    "rule": "c-atomic-read-then-write",
+    "description": "Single fetch-add.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    old = atomic_fetch_add(v, n);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-fail-minimal",
+    "rule": "c-partial-initialization",
+    "description": "Single published field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    p = array_push(a); p->id = 1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-pass-minimal",
+    "rule": "c-partial-initialization",
+    "description": "Zero-filled allocation.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    p = calloc(n, size); p->id = 1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-fail-minimal",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Case-sensitive header value.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if(strcmp(hdr->value, \"100-continue\") == 0) send();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-pass-minimal",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Folded comparison.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if(strcasecmp(hdr->value, \"100-continue\") == 0) send();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-fail-minimal",
+    "rule": "c-unsigned-subtraction",
+    "description": "Unordered lengths.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    search(p + pre->len, raw->len - pre->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-pass-minimal",
+    "rule": "c-unsigned-subtraction",
+    "description": "Guarded length subtraction.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if (raw->len >= pre->len) search(p + pre->len, raw->len - pre->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-fail-minimal",
+    "rule": "cpp-shared-test-state",
+    "description": "Global read after mutation.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "int count = 0;\nTEST(S, A){ ++count; }\nTEST(S, B){ EXPECT_EQ(count,0); }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-pass-minimal",
+    "rule": "cpp-shared-test-state",
+    "description": "Explicit reset before use.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "int count = 0;\nTEST(S, A){ ++count; }\nTEST(S, B){ count = 0; EXPECT_EQ(count,0); }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-fail-minimal",
+    "rule": "shell-single-quoted-variable",
+    "description": "Single-quoted substitution.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "echo 'pattern=${var}'\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-pass-minimal",
+    "rule": "shell-single-quoted-variable",
+    "description": "Literal pattern.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "echo 'pattern=literal'\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-fail-minimal",
+    "rule": "c-tristate-negative-only",
+    "description": "Inline negative comparison.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    if (regex_exec(re, text) < 0) return;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-pass-minimal",
+    "rule": "c-tristate-negative-only",
+    "description": "Three-way branch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    int rc=regex_exec(re,text); if(rc<0) fail(); else if(rc==0) skip(); else use();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-fail-minimal",
+    "rule": "c-macro-loop-variable",
+    "description": "Free loop counter.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "#define EACH(n) for(i=0; i<(n); ++i) work(i)\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-pass-minimal",
+    "rule": "c-macro-loop-variable",
+    "description": "Body-local declaration.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": " #define EACH(n) for(int i=0; i<(n); ++i) work(i)\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-fail-minimal",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Raw read after conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ctx->len = FROM_BE(h->len); use(h->len);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-pass-minimal",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Consistent conversion.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ctx->len = FROM_BE(h->len); use(FROM_BE(h->len));\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-fail-minimal",
+    "rule": "c-timer-missing-data",
+    "description": "Handler without data.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ev.handler = h; add_timer(ev);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-pass-minimal",
+    "rule": "c-timer-missing-data",
+    "description": "Handler and data.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.c": "void review() {\n    ev.handler = h; ev.data = ctx; add_timer(ev);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-fail-minimal",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Plain integer with semicolon.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "threshold: 2097152;\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-pass-minimal",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Double-quoted string.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "threshold: \"2097152;\"\n"
+      }
+    }
+  }
+]

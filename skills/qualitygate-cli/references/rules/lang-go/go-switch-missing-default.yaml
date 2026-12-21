@@ -1,0 +1,19 @@
+id: go-switch-missing-default
+version: 1
+description: Go switch without a default clause
+spec: "Handle unexpected values and types or explain why the cases are exhaustive."
+implementation: language-syntax
+language: [go]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认 switch 未列出的值或类型应如何处理。
+  fix: "Add an appropriate default clause or document the exhaustive cases."
+defaults:
+  enabled: false
+  required: true
+  severity: warning
+  parameters:
+    languages: [go]
+standard_refs:
+  - {source_id: internal-go-coding, controls: [control-flow]}
+lifecycle_inputs: [go-switch-missing-default-review]

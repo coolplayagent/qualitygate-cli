@@ -1,0 +1,19 @@
+id: c-tristate-negative-only
+version: 1
+description: Negative-only test of a three-way result
+spec: "Handle failure, no match and a positive match separately when a regex API distinguishes them."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认三态返回值中的零值未被遗漏。
+  fix: "Check the selected API's contract and handle zero separately where required."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [control-flow]}
+lifecycle_inputs: [c-tristate-negative-only-review]

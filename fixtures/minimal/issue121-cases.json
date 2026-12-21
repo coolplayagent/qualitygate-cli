@@ -1,0 +1,112 @@
+[
+  {
+    "id": "issue121-go-unchecked-type-assertion-fail-minimal",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Single result.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    v := m[\"k\"].(string)\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-unchecked-type-assertion-pass-minimal",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Comma-ok binding.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    v, ok := m[\"k\"].(string)\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-fail-minimal",
+    "rule": "go-switch-missing-default",
+    "description": "Value switch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch x { case 1: work() }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-pass-minimal",
+    "rule": "go-switch-missing-default",
+    "description": "Explicit fallback.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch x { case 1: work(); default: break }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-fail-minimal",
+    "rule": "ts-exported-function-return-type",
+    "description": "Exported declaration.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "export function f(a) { return a; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-pass-minimal",
+    "rule": "ts-exported-function-return-type",
+    "description": "Annotated return.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "export function f(a: string): string { return a; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-fail-minimal",
+    "rule": "shell-unquoted-variable",
+    "description": "Expanded path prefix.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "rm -rf $dir/\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-pass-minimal",
+    "rule": "shell-unquoted-variable",
+    "description": "Quoted path.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "rm -rf \"$dir/\"\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-fail-minimal",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Inline tar open.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "tarfile.open(n).extractall(path)\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-pass-minimal",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Data filter.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "tarfile.open(n).extractall(path, filter=\"data\")\n"
+      }
+    }
+  }
+]

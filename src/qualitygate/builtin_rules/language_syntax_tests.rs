@@ -993,3 +993,5 @@ fn frozen_v1_review_definitions_keep_their_original_source_pattern_behavior() {
 mod calls;
 #[path = "language_exception_tests.rs"]
 mod exceptions;
+#[path = "language_review_tests.rs"]
+mod reviews;

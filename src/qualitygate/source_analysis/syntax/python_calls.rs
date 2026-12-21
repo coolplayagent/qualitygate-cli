@@ -15,6 +15,10 @@ pub(crate) enum Target {
     Path,
     Timer,
     Tempfile,
+    Tarfile,
+    TarOpen,
+    TarArchive,
+    DataFilter,
     Print,
     Sleep,
     PathOperation,
@@ -33,6 +37,7 @@ impl Target {
             "os.path" => Self::Path,
             "time" | "asyncio" => Self::Timer,
             "tempfile" => Self::Tempfile,
+            "tarfile" => Self::Tarfile,
             _ => Self::Other,
         }
     }
@@ -45,6 +50,8 @@ impl Target {
             (Self::Os, "path") => Self::Path,
             (Self::Timer, "sleep") => Self::Sleep,
             (Self::Tempfile, "mktemp") => Self::Mktemp,
+            (Self::Tarfile, "open" | "TarFile") | (Self::TarOpen, "open") => Self::TarOpen,
+            (Self::Tarfile, "data_filter") => Self::DataFilter,
             (
                 Self::Path,
                 "join" | "exists" | "isfile" | "isdir" | "dirname" | "basename" | "abspath"
@@ -60,7 +67,7 @@ impl Target {
     fn unbound(name: &str) -> Self {
         match name {
             "sleep" | "usleep" | "nanosleep" => Self::Sleep,
-            "builtins" | "os" | "time" | "asyncio" | "tempfile" => Self::module(name),
+            "builtins" | "os" | "time" | "asyncio" | "tempfile" | "tarfile" => Self::module(name),
             _ => Self::Builtins.member(name),
         }
     }
@@ -314,6 +321,18 @@ impl<'a> Python<'a> {
         view: &View<'a>,
         classify: impl Fn(Node<'a>) -> Result<Target>,
     ) -> Result<Self> {
+        Self::index(view, classify, false)
+    }
+
+    pub(crate) fn for_archives(view: &View<'a>) -> Result<Self> {
+        Self::index(view, |_| Ok(Target::Other), true)
+    }
+
+    fn index(
+        view: &View<'a>,
+        classify: impl Fn(Node<'a>) -> Result<Target>,
+        archives: bool,
+    ) -> Result<Self> {
         let mut index = Self::default();
         let mut aliases = BTreeMap::<usize, Vec<Alias<'a>>>::new();
         for &node in &view.nodes {
@@ -398,14 +417,15 @@ impl<'a> Python<'a> {
                     if let Some(value) = node
                         .child_by_field_name("right")
                         .or_else(|| node.child_by_field_name("value"))
-                        && matches!(
-                            value.kind(),
-                            "identifier"
-                                | "attribute"
-                                | "parenthesized_expression"
-                                | "assignment"
-                                | "named_expression"
-                        )
+                        && (archives
+                            || matches!(
+                                value.kind(),
+                                "identifier"
+                                    | "attribute"
+                                    | "parenthesized_expression"
+                                    | "assignment"
+                                    | "named_expression"
+                            ))
                     {
                         aliases
                             .entry(evaluation_group(view, owner)?)
@@ -438,7 +458,24 @@ impl<'a> Python<'a> {
                         .child_by_field_name("alias")
                         .or_else(|| children.last().copied())
                     {
-                        index.pattern(view, name, scope(view, node)?, name.end_byte())?;
+                        let owner = scope(view, node)?;
+                        index.pattern(view, name, owner, name.end_byte())?;
+                        if archives
+                            && node.parent().is_some_and(|p| p.kind() == "with_item")
+                            && let [value, _] = children.as_slice()
+                            && let [target] = view.children(name)?.as_slice()
+                            && target.kind() == "identifier"
+                        {
+                            aliases
+                                .entry(evaluation_group(view, owner)?)
+                                .or_default()
+                                .push(Alias {
+                                    name: view.text(*target),
+                                    owner,
+                                    from: name.end_byte(),
+                                    value: *value,
+                                });
+                        }
                     }
                 }
                 "case_pattern" => {
@@ -461,7 +498,11 @@ impl<'a> Python<'a> {
         // outer groups first and preserve assignment order within each group.
         for alias in aliases.into_values().flatten() {
             view.charge()?;
-            let target = index.value(view, alias.value)?;
+            let target = if archives {
+                index.archive_value(view, alias.value)?
+            } else {
+                index.value(view, alias.value)?
+            };
             index.bind(alias.name, alias.owner, alias.from, target);
         }
         Ok(index)
@@ -606,6 +647,14 @@ impl<'a> Python<'a> {
             return Ok(None);
         }
         Ok(Some((node, members)))
+    }
+
+    pub(crate) fn archive_value(&self, view: &View<'a>, expr: Node<'a>) -> Result<Target> {
+        let expr = view.unparen(expr)?;
+        if expr.kind() == "call" && self.call(view, expr)? == Target::TarOpen {
+            return Ok(Target::TarArchive);
+        }
+        self.value(view, expr)
     }
 
     fn value(&self, view: &View<'a>, expr: Node<'a>) -> Result<Target> {

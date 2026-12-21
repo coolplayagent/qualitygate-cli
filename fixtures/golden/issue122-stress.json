@@ -1,0 +1,369 @@
+{
+  "issue122-shell-trap-local-variable-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "run.sh",
+    "/diagnostics/0/evidence/language": "shell",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-shell-trap-local-variable-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-buffer-missing-terminator-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-buffer-missing-terminator-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-format-type-mismatch-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/evidence/argument_index": 1,
+    "/diagnostics/0/evidence/expected_type": "unsigned int",
+    "/diagnostics/0/evidence/observed_type": "unsigned long long"
+  },
+  "issue122-c-format-type-mismatch-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-format-argument-count-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/evidence/expected_arguments": 0,
+    "/diagnostics/0/evidence/supplied_arguments": 1
+  },
+  "issue122-c-format-argument-count-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-unchecked-allocation-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-unchecked-allocation-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-shared-struct-layout-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/evidence/baseline_path": "review.cpp",
+    "/diagnostics/0/evidence/change_kind": "reordered_fields"
+  },
+  "issue122-c-shared-struct-layout-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-atomic-read-then-write-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-atomic-read-then-write-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-partial-initialization-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/evidence/assigned_fields": 1,
+    "/diagnostics/0/evidence/declared_fields": null
+  },
+  "issue122-c-partial-initialization-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-protocol-case-sensitive-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/evidence/symbol": "value"
+  },
+  "issue122-c-protocol-case-sensitive-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-unsigned-subtraction-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-unsigned-subtraction-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-cpp-shared-test-state-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "tests.cc",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-cpp-shared-test-state-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-shell-single-quoted-variable-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "run.sh",
+    "/diagnostics/0/evidence/language": "shell",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-shell-single-quoted-variable-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-tristate-negative-only-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-tristate-negative-only-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-macro-loop-variable-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-macro-loop-variable-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-inconsistent-byte-order-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-inconsistent-byte-order-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-timer-missing-data-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.cpp",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-c-timer-missing-data-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-yaml-numeric-semicolon-fail-stress": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "limits.yaml",
+    "/diagnostics/0/evidence/language": "yaml",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue122-yaml-numeric-semicolon-pass-stress": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  }
+}

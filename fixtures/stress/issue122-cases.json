@@ -1,0 +1,392 @@
+[
+  {
+    "id": "issue122-shell-trap-local-variable-fail-stress",
+    "rule": "shell-trap-local-variable",
+    "description": "Builtin trap with options.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "work() { local -r d=work; builtin trap -- 'cleanup \"$d\"' EXIT; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-trap-local-variable-pass-stress",
+    "rule": "shell-trap-local-variable",
+    "description": "Distinct variable and inert commands.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "# local d; trap 'rm \"$d\"' EXIT\nwork(){ local d; trap 'cleanup \"$other\"' EXIT; echo \"trap 'rm $d' EXIT\"; }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-fail-stress",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Read followed by variadic print.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    read(fd, buf, n);\n    printf(\"%% %d \" \"%s\", 1, buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-buffer-missing-terminator-pass-stress",
+    "rule": "c-buffer-missing-terminator",
+    "description": "Room for NUL and inert consumers.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    /* memcpy(buf, src, len); use_as_str(buf); */\n    puts(\"memcpy(buf, src, len); use_as_str(buf);\");\n    char buf[4]=\"abc\"; puts(buf);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-fail-stress",
+    "rule": "c-format-type-mismatch",
+    "description": "Qualified call and static cast.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    std::printf(\"%% \" \"%u\", static_cast<unsigned long long>(n));\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-type-mismatch-pass-stress",
+    "rule": "c-format-type-mismatch",
+    "description": "Numbered width and literal examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    /* printf(\"%s\", 1); */\n    puts(R\"(printf(\"%d\", \"txt\"))\");\n    printf(\"%2$*1$d\", 4, 5);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-fail-stress",
+    "rule": "c-format-argument-count",
+    "description": "Extra snprintf operand.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    snprintf(buf, n,\n      \"done\" \"%%\", extra);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-format-argument-count-pass-stress",
+    "rule": "c-format-argument-count",
+    "description": "Repeated positions and inert examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // log(\"a:%V b:%V\");\n    puts(R\"(log(\"a:%V b:%V\"))\");\n    printf(\"%2$d %1$s %2$d\", s, n);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-fail-stress",
+    "rule": "c-unchecked-allocation",
+    "description": "Index after unrelated check.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    p = alloc(n);\n    if (other) p[0]=value;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unchecked-allocation-pass-stress",
+    "rule": "c-unchecked-allocation",
+    "description": "Short-circuit guard and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // p=alloc(n); p->id=1;\n    puts(\"p = alloc(n); p->field = 1;\");\n    p=alloc(n);\n    if(p && p->ok) use(p);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-fail-stress",
+    "rule": "c-shared-struct-layout",
+    "description": "Reordered shared fields.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "struct Private { int a; int b; };\nstruct Shared { int b; int a; };\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.cpp": "struct Private { int a; int b; };\nstruct Shared { int a; int b; };\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-shared-struct-layout-pass-stress",
+    "rule": "c-shared-struct-layout",
+    "description": "Private insertion, comments and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "struct Private { int a; int c; int b; };\n// struct Shared { int b; int a; };\nconst char* label=\"struct Shared { int c; };\";\nstruct Shared { int a; /* int c; */ int b; };\n"
+      },
+      "parameters": {
+        "shared_structs": [
+          "Shared"
+        ]
+      },
+      "base_files": {
+        "review.cpp": "struct Private { int a; int b; };\nstruct Shared { int a; int b; };\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-fail-stress",
+    "rule": "c-atomic-read-then-write",
+    "description": "C++ method pair.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    auto value = count.load();\n    count.store(value+1);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-atomic-read-then-write-pass-stress",
+    "rule": "c-atomic-read-then-write",
+    "description": "Retry loop and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    /* atomic_read(v); atomic_add(v,n); */\n    puts(\"count.load(); count.store(n);\");\n    auto value=count.load();\n    while(!count.compare_exchange_weak(value, value+1)) {}\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-fail-stress",
+    "rule": "c-partial-initialization",
+    "description": "Guarded slot with one field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    p=ngx_array_push(items);\n    if(!p) return;\n    p->ready=true;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-partial-initialization-pass-stress",
+    "rule": "c-partial-initialization",
+    "description": "Clear before writing and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // p=array_push(a); p->id=1;\n    puts(\"p=array_push(a); p->id=1;\");\n    p=array_push(a);\n    memset(p,0,sizeof(*p));\n    p->id=1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-fail-stress",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Concatenated literal.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    if(std::strcmp(header.value, \"keep-\" \"alive\")) fail();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-protocol-case-sensitive-pass-stress",
+    "rule": "c-protocol-case-sensitive",
+    "description": "Two literals and inert examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // strcmp(hdr->value, \"GET\")\n    puts(R\"(strcmp(hdr->value, \"GET\"))\");\n    if(strcmp(\"GET\",\"POST\")) send();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-fail-stress",
+    "rule": "c-unsigned-subtraction",
+    "description": "Unguarded size decrement.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    auto index = v.size() - 1;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-unsigned-subtraction-pass-stress",
+    "rule": "c-unsigned-subtraction",
+    "description": "Empty check and inert examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // auto i=v.size()-1;\n    puts(\"raw->len - pre->len\");\n    if (!v.empty()) use(v.size()-1);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-fail-stress",
+    "rule": "cpp-shared-test-state",
+    "description": "Read-modify-write after mutation.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "static int flag = 1;\nTEST_P(Flags, Set){flag=2;}\nTEST_P(Flags, Read){flag+=1;}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-cpp-shared-test-state-pass-stress",
+    "rule": "cpp-shared-test-state",
+    "description": "Restored original value and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "tests.cc": "// TEST(S, A){ ++count; }\nint count=0;\nTEST(S, A){ ++count; count=0; }\nTEST(S, B){ log(\"TEST(S, A){ ++count; }\"); use(count); }\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-fail-stress",
+    "rule": "shell-single-quoted-variable",
+    "description": "Default expression in literal word.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "printf '%s\\n' 'pattern=${var:-default}'\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-shell-single-quoted-variable-pass-stress",
+    "rule": "shell-single-quoted-variable",
+    "description": "Embedded program and inert examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "# echo 'pattern=${var}'\necho \"'pattern=$var'\"\nawk '{ print $NF }' \"$input\"\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-fail-stress",
+    "rule": "c-tristate-negative-only",
+    "description": "Reversed negative comparison.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    if (0 > ngx_regex_exec(re,s)) log_error();\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-tristate-negative-only-pass-stress",
+    "rule": "c-tristate-negative-only",
+    "description": "Unrelated API and inert text.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // if(regex_exec(re,s)<0) return;\n    puts(\"if (regex_exec(re, text) < 0) fail();\");\n    if (other_exec(re,s)<0) return;\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-fail-stress",
+    "rule": "c-macro-loop-variable",
+    "description": "Multiline replacement.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "#define APPLY(n) do { \\\n  for (i=0;i<(n);++i) use(i); \\\n} while(0)\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-macro-loop-variable-pass-stress",
+    "rule": "c-macro-loop-variable",
+    "description": "Private counter and inert replacements.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "#define APPLY(n) do { int i; for(i=0;i<n;++i) use(i); } while(0)\n// #define NEXT() ++i\nconst char* label=\"#define NEXT() ++i\";\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-fail-stress",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Mixed conditional use.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    auto port=ntohs(h->port); if(ok) use(h->port);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-inconsistent-byte-order-pass-stress",
+    "rule": "c-inconsistent-byte-order",
+    "description": "Distinct objects and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // ctx->len=FROM_BE(h->len); use(h->len);\n    puts(\"ntohs(h->port); use(h->port);\");\n    use(ntohs(h->port)); use(other->port);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-fail-stress",
+    "rule": "c-timer-missing-data",
+    "description": "Unrelated data field.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    ev.handler=h;\n    other.data=data;\n    register_timer(&ev);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-c-timer-missing-data-pass-stress",
+    "rule": "c-timer-missing-data",
+    "description": "Different timer and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "review.cpp": "void review() {\n    // ev.handler = h; add_timer(ev);\n    puts(\"ev.handler=h; add_timer(ev);\");\n    ev.handler=h; add_timer(other);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-fail-stress",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Nested exponent with trailing comment.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "---\nservice:\n  timeout: 1.5e3; # seconds\n...\n"
+      }
+    }
+  },
+  {
+    "id": "issue122-yaml-numeric-semicolon-pass-stress",
+    "rule": "yaml-numeric-semicolon",
+    "description": "Block scalar and numeric value.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "limits.yaml": "---\n# threshold: 2097152;\nmessage: |\n  threshold: 2097152;\nthreshold: 2097152\n...\n"
+      }
+    }
+  }
+]

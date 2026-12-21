@@ -1,0 +1,19 @@
+id: shell-unquoted-variable
+version: 1
+description: Unquoted Shell argument expansion
+spec: "Quote variable expansions in command arguments unless splitting and globbing are intentional."
+implementation: language-syntax
+language: [shell]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认未加双引号的变量展开是否允许分词和路径名展开。
+  fix: "Double-quote the expansion or pass an array when separate arguments are intended."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [shell]
+standard_refs:
+  - {source_id: gnu-bash, controls: [shell-semantics]}
+lifecycle_inputs: [shell-unquoted-variable-review]

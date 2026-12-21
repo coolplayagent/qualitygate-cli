@@ -164,6 +164,20 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/golden/issue117-minimal.json"),
     ),
     EmbeddedSuite::new(
+        "minimal",
+        "fixtures/minimal/issue121-cases.json",
+        include_str!("../../../fixtures/minimal/issue121-cases.json"),
+        "fixtures/golden/issue121-minimal.json",
+        include_str!("../../../fixtures/golden/issue121-minimal.json"),
+    ),
+    EmbeddedSuite::new(
+        "minimal",
+        "fixtures/minimal/issue122-cases.json",
+        include_str!("../../../fixtures/minimal/issue122-cases.json"),
+        "fixtures/golden/issue122-minimal.json",
+        include_str!("../../../fixtures/golden/issue122-minimal.json"),
+    ),
+    EmbeddedSuite::new(
         "typical",
         "fixtures/typical/cases.json",
         include_str!("../../../fixtures/typical/cases.json"),
@@ -269,6 +283,20 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/golden/issue117-typical.json"),
     ),
     EmbeddedSuite::new(
+        "typical",
+        "fixtures/typical/issue121-cases.json",
+        include_str!("../../../fixtures/typical/issue121-cases.json"),
+        "fixtures/golden/issue121-typical.json",
+        include_str!("../../../fixtures/golden/issue121-typical.json"),
+    ),
+    EmbeddedSuite::new(
+        "typical",
+        "fixtures/typical/issue122-cases.json",
+        include_str!("../../../fixtures/typical/issue122-cases.json"),
+        "fixtures/golden/issue122-typical.json",
+        include_str!("../../../fixtures/golden/issue122-typical.json"),
+    ),
+    EmbeddedSuite::new(
         "stress",
         "fixtures/stress/cases.json",
         include_str!("../../../fixtures/stress/cases.json"),
@@ -372,6 +400,20 @@ pub const SUITES: &[EmbeddedSuite] = &[
         include_str!("../../../fixtures/stress/issue117-cases.json"),
         "fixtures/golden/issue117-stress.json",
         include_str!("../../../fixtures/golden/issue117-stress.json"),
+    ),
+    EmbeddedSuite::new(
+        "stress",
+        "fixtures/stress/issue121-cases.json",
+        include_str!("../../../fixtures/stress/issue121-cases.json"),
+        "fixtures/golden/issue121-stress.json",
+        include_str!("../../../fixtures/golden/issue121-stress.json"),
+    ),
+    EmbeddedSuite::new(
+        "stress",
+        "fixtures/stress/issue122-cases.json",
+        include_str!("../../../fixtures/stress/issue122-cases.json"),
+        "fixtures/golden/issue122-stress.json",
+        include_str!("../../../fixtures/golden/issue122-stress.json"),
     ),
 ];
 

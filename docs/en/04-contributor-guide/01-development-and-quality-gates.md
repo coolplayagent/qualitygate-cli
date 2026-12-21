@@ -211,6 +211,29 @@ full report, exact locations, match counts, diagnostic digests, snapshot,
 policy, delivery scope and completion for every pair. A skipped or incomplete
 check invalidates the comparison. Keep the raw JSON Lines for review.
 
+When the catalog changes within the same engine version, supply each binary
+with its own `references/rules` directory for the Shell workload. Use distinct
+binary paths and a harness built at that version.
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --shell-assets "$CONTROL_CLI" "$CONTROL_RULES" "$CANDIDATE_CLI" "$CANDIDATE_RULES"
+cargo run --release --locked --example syntax_benchmark
+```
+
+The Shell comparison resolves each catalog through `config --show` and recomputes
+both policy digests before timing. It requires the same configuration and complete
+`shell-eval` definition. Each sample must match its own policy, including any
+unselected entries in the resolved catalog. Run three rounds per workload in
+the same disposable repository with a fixed Git commit time. This keeps the
+absolute path in the recheck command stable across all three rounds. Compare
+the full diagnostics within that repository and ordered fingerprints across
+repositories. A passing run has zero diagnostics. A failing run must report
+line 81 of each of 64 scripts in order.
+The second command measures catalog loading and rule evaluation in memory.
+It compares the same 264 C findings with and without shared observations and
+creates a fresh cache per sample. Keep these timings separate from CLI latency.
+
 Use `--headers` to run only the C++ fixture, including when the two builds
 support different Python rule versions. Use `--large-headers` to put pressure
 on tree retention. Each of eight C++ headers defines 2,000 functions that

@@ -265,8 +265,10 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
     assert!(!skill_text.contains("TODO"));
     for required in [
         "references/schemas/project-rule.schema.json",
+        "references/schemas/language-syntax.schema.json",
         "references/decision-protocol.md",
         "references/examples/design-review-obligations.yaml",
+        "references/examples/syntax-reviews.yaml",
     ] {
         assert!(
             reachable.contains(&package.join(required)),
@@ -339,8 +341,9 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "assets/linux-aarch64/qualitygate",
         "assets/windows-x86_64/qualitygate.exe",
         "assets/windows-aarch64/qualitygate.exe",
-        "references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell}/*.yaml",
+        "references/rules/{core,shared,lang-java,lang-python,lang-typescript,lang-go,lang-c,lang-cpp,lang-rust,lang-shell,lang-yaml}/*.yaml",
         "references/schemas/project-rule.schema.json",
+        "references/schemas/language-syntax.schema.json",
         "references/schemas/decision.schema.json",
         "references/schemas/feedback.schema.json",
         "references/schemas/feedback-verification.schema.json",
@@ -353,6 +356,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/review-pack.md",
         "references/design-review.md",
         "references/examples/design-review-obligations.yaml",
+        "references/examples/syntax-reviews.yaml",
         "references/examples/review-obligations.yaml",
         "references/pilot-evidence.md",
         "assets/pilot/observation-v7.json",
@@ -485,6 +489,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/spotbugs-ratchet.yaml",
         "skill:references/rules/shared/security-sensitive-api.yaml",
         "references/schemas/project-rule.schema.json",
+        "references/schemas/language-syntax.schema.json",
         "references/schemas/decision.schema.json",
         "references/schemas/feedback.schema.json",
         "references/schemas/feedback-verification.schema.json",
@@ -497,6 +502,7 @@ fn skill_package_contract_is_complete_and_matches_the_cli_version() {
         "references/review-pack.md",
         "references/design-review.md",
         "references/examples/design-review-obligations.yaml",
+        "references/examples/syntax-reviews.yaml",
         "references/examples/review-obligations.yaml",
         "assets/pilot/observation-v7.json",
         "assets/pilot/observation-v8.json",

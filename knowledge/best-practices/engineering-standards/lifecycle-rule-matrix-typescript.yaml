@@ -36,3 +36,15 @@ inputs:
     evidence: [changed-typescript-line, syntax-node, file-local-context]
     applicability: Selected changed TypeScript or JavaScript lines when this optional rule is enabled.
     critical_adoption: Some legacy callbacks use arguments intentionally; rest parameters are preferred in new code.
+  - id: ts-exported-function-return-type-review
+    status: enforced
+    rule_id: ts-exported-function-return-type
+    lifecycle_stage: implementation
+    languages: [typescript]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-typescript-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: Changed TypeScript function signatures or local exports with no return annotation.
+    critical_adoption: Arrow functions, class methods, callbacks and remote re-exports are outside this signal.

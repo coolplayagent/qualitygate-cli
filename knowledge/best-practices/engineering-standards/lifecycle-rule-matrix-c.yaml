@@ -132,3 +132,159 @@ inputs:
     evidence: [changed-c-family-line, syntax-node]
     applicability: Changed direct process-launch calls, including parenthesized global and std-qualified names.
     critical_adoption: Process-launch calls require review of argument provenance, allowlists, platform APIs and ambiguous casts.
+  - id: c-buffer-missing-terminator-review
+    status: enforced
+    rule_id: c-buffer-missing-terminator
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A byte copy or read followed by an unbounded string consumer of the same buffer.
+    critical_adoption: A copied terminator, actual capacity and aliases cannot be proved locally.
+  - id: c-format-type-mismatch-review
+    status: enforced
+    rule_id: c-format-type-mismatch
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [sei-cert-c]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A literal printf-style conversion and a directly visible incompatible argument type.
+    critical_adoption: Unknown typedefs, ABI widths and dynamic formats need separate review.
+  - id: c-format-argument-count-review
+    status: enforced
+    rule_id: c-format-argument-count
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [sei-cert-c]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A static format on a recognized formatter consumes a different number of operands.
+    critical_adoption: Custom format dialects and dynamic formats require review.
+  - id: c-unchecked-allocation-review
+    status: enforced
+    rule_id: c-unchecked-allocation
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A direct dereference of an allocation result with no recognized intervening null guard.
+    critical_adoption: Allocator guarantees and nonlocal failure handling are unknown.
+  - id: c-shared-struct-layout-review
+    status: enforced
+    rule_id: c-shared-struct-layout
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [base-and-current-fields, syntax-node, file-local-context]
+    applicability: A selected structure's old field tokens are no longer a prefix of the current definition.
+    critical_adoption: This comparison cannot calculate packing, offsets, ABI compatibility or preprocessor variants.
+  - id: c-atomic-read-then-write-review
+    status: enforced
+    rule_id: c-atomic-read-then-write
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [sei-cert-cpp]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: Separate read and update calls with the same visible target.
+    critical_adoption: Mutual exclusion, ordering and interference are unknown.
+  - id: c-partial-initialization-review
+    status: enforced
+    rule_id: c-partial-initialization
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: Some visible record fields are set after allocation, or a pushed slot has just one visible field write.
+    critical_adoption: Unknown slot types and initialization in helpers require review.
+  - id: c-protocol-case-sensitive-review
+    status: enforced
+    rule_id: c-protocol-case-sensitive
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A direct case-sensitive comparison between a named field and a literal.
+    critical_adoption: The selected field names do not establish the protocol or the encoding.
+  - id: c-unsigned-subtraction-review
+    status: enforced
+    rule_id: c-unsigned-subtraction
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A visible length difference or size decrement without a matching local bound.
+    critical_adoption: Length names are hints. Signedness, range invariants and aliases can require external evidence.
+  - id: c-tristate-negative-only-review
+    status: enforced
+    rule_id: c-tristate-negative-only
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A negative-only condition on a recognized regex execution result.
+    critical_adoption: The actual result convention and handling in other functions are unknown.
+  - id: c-macro-loop-variable-review
+    status: enforced
+    rule_id: c-macro-loop-variable
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A parsed macro loop updates a counter that the macro neither declares nor takes as a parameter.
+    critical_adoption: Token pasting, expansion context and symbol ownership require separate review.
+  - id: c-inconsistent-byte-order-review
+    status: enforced
+    rule_id: c-inconsistent-byte-order
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A field passed through a recognized byte-order conversion is also read directly.
+    critical_adoption: A raw consumer may intentionally need wire order.
+  - id: c-timer-missing-data-review
+    status: enforced
+    rule_id: c-timer-missing-data
+    lifecycle_stage: implementation
+    languages: [c, cpp]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-c-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: An event with a visible handler write is registered without a visible data write.
+    critical_adoption: Constructor defaults and the callback's actual requirements are unknown.

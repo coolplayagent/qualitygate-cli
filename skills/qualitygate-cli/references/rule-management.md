@@ -63,6 +63,13 @@ from selected rows. Context uses this policy precedence:
 Read the returned `policy_digest` and trust label. A caller-selected ref alone
 is not independent approval. `rules categories list` is also accepted.
 
+Use `rules schema --builtin language-syntax --format json` for the
+[shipped syntax definition schema](schemas/language-syntax.schema.json).
+For project-level parameters use `rules describe <id> --format json`.
+See [syntax check configuration](builtin-rules.md#configuring-the-additional-syntax-checks)
+for the opt-in defaults, name lists and snapshot evidence. With an older
+runtime, check support before adopting these definitions.
+
 `rules describe` exposes parameter types, descriptions, defaults and schema
 fragments; language descriptors also expose whether the effective parameter is
 required. A fixed scope requires the declared list; a subset scope accepts only

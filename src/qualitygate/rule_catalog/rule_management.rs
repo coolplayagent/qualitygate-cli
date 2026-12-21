@@ -331,6 +331,7 @@ pub(crate) fn edit_value(
                         &mut settings,
                         parameters,
                         &builtin.implementation,
+                        &builtin.id,
                     )?;
                     // Persist only touched top-level parameters; keep inherited defaults live.
                     for edit in parameters {

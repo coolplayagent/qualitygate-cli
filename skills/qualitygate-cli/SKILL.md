@@ -2,7 +2,7 @@
 name: qualitygate-cli
 description: "Use Qualitygate CLI throughout implementation, bug fixes and refactors to load task-relevant rules before editing, check code during development, and run the full check before delivery. Use it to bind task acceptance to named tests, verify delivery evidence, author source-bound repository rules and review design contracts with evidence. Also use for rule configuration, runtime verification and selfcheck."
 metadata:
-  version: "1.13.0"
+  version: "1.14.0"
   homepage: "https://github.com/coolplayagent/qualitygate-cli"
 ---
 
@@ -180,6 +180,7 @@ command adoption, rule enabling or policy adoption.
 | Need | Reference and control surface |
 | --- | --- |
 | Select snapshots, trim acquisition inputs or preserve trust evidence | [Operations](references/operations.md); snapshot selectors, reviewed exclusions and external evidence |
+| Select syntax reviews for changed code or YAML | [Opt-in rules and evidence](references/builtin-rules.md#configuring-the-additional-syntax-checks) covers language packs, project name lists, warning defaults and parser limits. |
 | Bound instruction size or retain required paths | [File contracts](references/file-contracts.md); `file` with `change: all` |
 | Require assertion counterexamples against old code | [Test effectiveness](references/test-effectiveness.md) covers `test_effectiveness` per changed file and optional `required_counterexamples` per exact case. |
 | Prevent analyzer debt growth | [Diagnostic ratchets](references/diagnostic-ratchets.md); report `mode: ratchet` with a fresh base run |

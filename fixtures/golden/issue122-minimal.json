@@ -1,0 +1,386 @@
+{
+  "issue122-shell-trap-local-variable-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "run.sh",
+    "/diagnostics/0/evidence/language": "shell",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 1
+  },
+  "issue122-shell-trap-local-variable-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-buffer-missing-terminator-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-buffer-missing-terminator-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-format-type-mismatch-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2,
+    "/diagnostics/0/evidence/argument_index": 1,
+    "/diagnostics/0/evidence/expected_type": "int",
+    "/diagnostics/0/evidence/observed_type": "unsigned long long"
+  },
+  "issue122-c-format-type-mismatch-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-format-argument-count-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2,
+    "/diagnostics/0/evidence/expected_arguments": 2,
+    "/diagnostics/0/evidence/supplied_arguments": 0
+  },
+  "issue122-c-format-argument-count-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-unchecked-allocation-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-unchecked-allocation-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-shared-struct-layout-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 1,
+    "/diagnostics/0/evidence/baseline_path": "review.c",
+    "/diagnostics/0/evidence/change_kind": "inserted_field"
+  },
+  "issue122-c-shared-struct-layout-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-atomic-read-then-write-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-atomic-read-then-write-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-partial-initialization-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2,
+    "/diagnostics/0/evidence/assigned_fields": 1,
+    "/diagnostics/0/evidence/declared_fields": null
+  },
+  "issue122-c-partial-initialization-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-protocol-case-sensitive-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2,
+    "/diagnostics/0/evidence/symbol": "value"
+  },
+  "issue122-c-protocol-case-sensitive-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-unsigned-subtraction-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-unsigned-subtraction-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-cpp-shared-test-state-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "tests.cc",
+    "/diagnostics/0/evidence/language": "cpp",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 3
+  },
+  "issue122-cpp-shared-test-state-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-shell-single-quoted-variable-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "run.sh",
+    "/diagnostics/0/evidence/language": "shell",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 1
+  },
+  "issue122-shell-single-quoted-variable-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-tristate-negative-only-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-tristate-negative-only-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-macro-loop-variable-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 1
+  },
+  "issue122-c-macro-loop-variable-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-inconsistent-byte-order-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-inconsistent-byte-order-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-c-timer-missing-data-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "review.c",
+    "/diagnostics/0/evidence/language": "c",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 2
+  },
+  "issue122-c-timer-missing-data-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue122-yaml-numeric-semicolon-fail-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "limits.yaml",
+    "/diagnostics/0/evidence/language": "yaml",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    },
+    "/diagnostics/0/range/start_line": 1
+  },
+  "issue122-yaml-numeric-semicolon-pass-minimal": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  }
+}

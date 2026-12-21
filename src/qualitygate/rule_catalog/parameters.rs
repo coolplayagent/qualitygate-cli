@@ -8,6 +8,18 @@ use serde_json::{Value, json};
 
 pub(crate) const IMPORT_BOUNDARY_MAPS: [&str; 2] = ["declared_imports", "forbidden_imports"];
 
+pub(crate) fn names_for(implementation: &str, id: &str) -> Result<&'static [&'static str]> {
+    match (implementation, id) {
+        ("language-syntax", "c-shared-struct-layout") => {
+            Ok(&["paths", "languages", "shared_structs"])
+        }
+        ("language-syntax", "c-protocol-case-sensitive") => {
+            Ok(&["paths", "languages", "protocol_fields"])
+        }
+        _ => names(implementation),
+    }
+}
+
 pub(crate) fn names(implementation: &str) -> Result<&'static [&'static str]> {
     Ok(match implementation {
         "line-ending" => &[],
@@ -46,7 +58,7 @@ pub fn describe(implementation: &str, defaults: &Value) -> Result<Vec<Value>> {
         .transpose()?
         .unwrap_or_default();
     let contract = LanguageContract::builtin(implementation, &declared, None)?;
-    describe_contract(implementation, defaults, &contract)
+    describe_contract(implementation, "", defaults, &contract)
 }
 
 pub fn describe_builtin(builtin: &crate::rule_catalog::catalog::Builtin) -> Result<Vec<Value>> {
@@ -57,6 +69,7 @@ pub fn describe_builtin(builtin: &crate::rule_catalog::catalog::Builtin) -> Resu
     )?;
     describe_contract(
         &builtin.implementation,
+        &builtin.id,
         &serde_json::to_value(&builtin.defaults.parameters)?,
         &contract,
     )
@@ -64,10 +77,11 @@ pub fn describe_builtin(builtin: &crate::rule_catalog::catalog::Builtin) -> Resu
 
 fn describe_contract(
     implementation: &str,
+    id: &str,
     defaults: &Value,
     contract: &LanguageContract<'_>,
 ) -> Result<Vec<Value>> {
-    names(implementation)?.iter().map(|name| {
+    names_for(implementation, id)?.iter().map(|name| {
         let (kind, description, schema) = match *name {
             "pattern" if implementation == "file-syntax" => ("string", "Optional line regex. Supplying it explicitly selects text matching instead of the default added-file syntax check.", json!({"type":"string","minLength":1,"maxLength":512})),
             "pattern" => ("string", "Regular expression matched against the selected commit subject, test name or source line.", json!({"type":"string","minLength":1,"maxLength":512})),
@@ -82,6 +96,8 @@ fn describe_contract(
             "undeclared" if implementation == "dependency-graph" => ("string", "Whether an undeclared dependency is a violation or makes the graph check incomplete.", json!({"type":"string","enum":["report","incomplete"]})),
             "undeclared" => ("string", "Action for an import that matches no pattern in a configured boundary. When omitted, report applies where an allow list is configured and off applies to forbidden-only boundaries.", json!({"type":"string","enum":UndeclaredImports::VALUES})),
             "paths" => ("array", "Repository-relative glob patterns selecting source files.", strings()),
+            "shared_structs" => ("array", "Struct tags or typedef names shared across processes. Configure at least one before enabling.", identifiers()),
+            "protocol_fields" => ("array", "Field names whose protocol requires case-insensitive comparison.", identifiers()),
             "languages" => ("array", "Language scope from this built-in's definition; fixed lists and selectable subsets are expressed by the schema.", contract.language_schema()),
             "exempt_patterns" => ("array", "Regular expressions exempting matching comments.", strings()),
             "modules" => ("array", "1..256 unique normalized repository module roots.", json!({"type":"array","minItems":1,"maxItems":256,"uniqueItems":true,"items":{"type":"string"}})),
@@ -102,6 +118,9 @@ fn describe_contract(
         if *name == "languages" {
             descriptor["required"] = json!(contract.requires_languages());
         }
+        if matches!(*name, "shared_structs" | "protocol_fields") {
+            descriptor["required"] = json!(true);
+        }
         Ok(descriptor)
     }).collect()
 }
@@ -115,6 +134,71 @@ pub fn import_boundary_schema() -> Result<Value> {
 
 pub fn dependency_graph_schema() -> Result<Value> {
     builtin_schema("dependency-graph", 1)
+}
+
+/// Definition schema for the shipped syntax packs. Project DSL schemas and
+/// enabled-rule parameter schemas serve different inputs. The catalog also
+/// verifies the exact archived controls and the mapped lifecycle input.
+pub fn language_syntax_schema() -> Result<Value> {
+    let text = json!({"type":"string","minLength":1,"maxLength":4096,"pattern":"\\S"});
+    let names = json!({"type":"array","minItems":1,"uniqueItems":true,"items":text});
+    let scopes = rule_parameters::REVIEW_LANGUAGES.map(|language| {
+        let prefix = match language {
+            "python" => "py",
+            "typescript" => "ts",
+            other => other,
+        };
+        let scope = if language == "c" {
+            json!(["c", "cpp"])
+        } else {
+            json!([language])
+        };
+        json!({"properties":{
+            "id":{"pattern":format!("^{prefix}-")},
+            "language":{"const":scope},
+            "defaults":{"properties":{"parameters":{"properties":{"languages":{"const":scope}}}}}
+        }})
+    });
+    let special = [
+        ("shared_structs", "c-shared-struct-layout"),
+        ("protocol_fields", "c-protocol-case-sensitive"),
+    ]
+    .map(|(key, id)| {
+        json!({
+            "if":{"properties":{"id":{"const":id}}},
+            "then":{
+                "if":{"properties":{"defaults":{"required":["enabled"],"properties":{"enabled":{"const":true}}}}},
+                "then":{"properties":{"defaults":{"properties":{"parameters":{"required":[key]}}}}}
+            },
+            "else":{"properties":{"defaults":{"properties":{"parameters":{"not":{"required":[key]}}}}}}
+        })
+    });
+    Ok(json!({
+        "$schema":"https://json-schema.org/draft/2020-12/schema",
+        "$id":"urn:qualitygate:builtin-rule:language-syntax:1",
+        "title":"Built-in language-syntax definition",
+        "type":"object","additionalProperties":false,
+        "required":["id","version","description","spec","implementation","language","requires_capabilities","defaults","standard_refs","lifecycle_inputs"],
+        "properties":{
+            "id":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,127}$"},
+            "version":{"type":"integer","minimum":1},
+            "description":text,"spec":text,
+            "implementation":{"const":"language-syntax"},
+            "language":{"type":"array"},
+            "requires_capabilities":{"const":["files"]},
+            "diagnostic":{"type":"object","required":["message","fix"],"additionalProperties":false,
+                "properties":{"message":text,"fix":text}},
+            "defaults":{"type":"object","required":["required","severity","parameters"],"additionalProperties":false,
+                "properties":{"enabled":{"type":"boolean"},"required":{"type":"boolean"},
+                    "severity":{"enum":["info","warning","error"]},
+                    "parameters":{"type":"object","additionalProperties":false,"required":["languages"],
+                        "properties":{"languages":{"type":"array"},"paths":strings(),"shared_structs":identifiers(),"protocol_fields":identifiers()}}}},
+            "standard_refs":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,
+                "required":["source_id","controls"],"properties":{"source_id":text,"controls":names}}},
+            "lifecycle_inputs":names
+        },
+        "oneOf":scopes, "allOf":special
+    }))
 }
 
 fn builtin_schema(implementation: &str, version: u32) -> Result<Value> {
@@ -144,8 +228,18 @@ fn strings() -> Value {
     json!({"type":"array","items":{"type":"string"}})
 }
 
-/// Values are JSON; dotted paths edit one object member while retaining siblings.
-pub(crate) fn apply(parameters: &mut Value, edits: &[String], implementation: &str) -> Result<()> {
+fn identifiers() -> Value {
+    json!({"type":"array","minItems":1,"maxItems":128,"uniqueItems":true,
+        "items":{"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$"}})
+}
+
+/// Dotted parameter paths edit one JSON member while retaining its siblings.
+pub(crate) fn apply(
+    parameters: &mut Value,
+    edits: &[String],
+    implementation: &str,
+    id: &str,
+) -> Result<()> {
     if edits.len() > 128 {
         bail!("At most 128 parameter edits are allowed");
     }
@@ -153,7 +247,7 @@ pub(crate) fn apply(parameters: &mut Value, edits: &[String], implementation: &s
         bail!("Parameter edits exceed 1 MiB");
     }
     let mut paths = Vec::<String>::new();
-    let names = names(implementation)?;
+    let names = names_for(implementation, id)?;
     for edit in edits {
         if edit.len() > crate::config::MAX_CONFIG_BYTES {
             bail!("Parameter edit exceeds 1 MiB");
@@ -234,6 +328,108 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn syntax_definition_schema_and_parameter_edits_enforce_the_same_name_lists() {
+        let schema = language_syntax_schema().unwrap();
+        let validator = jsonschema::draft202012::new(&schema).unwrap();
+        let catalog = crate::config::catalog::Catalog::load(
+            &crate::config::Config {
+                rulesets: vec!["lang-c".into(), "lang-yaml".into()],
+                ..Default::default()
+            },
+            [],
+        )
+        .unwrap();
+        for (id, key, other) in [
+            (
+                "c-shared-struct-layout",
+                "shared_structs",
+                "protocol_fields",
+            ),
+            (
+                "c-protocol-case-sensitive",
+                "protocol_fields",
+                "shared_structs",
+            ),
+        ] {
+            let builtin = catalog.entries[id].builtin.as_ref().unwrap();
+            let descriptors = describe_builtin(builtin).unwrap();
+            assert!(!descriptors.iter().any(|d| d["name"] == other));
+            let names = descriptors.iter().find(|d| d["name"] == key).unwrap();
+            assert_eq!(names["required"], true);
+            assert_eq!(
+                names["schema"],
+                schema["properties"]["defaults"]["properties"]["parameters"]["properties"][key]
+            );
+            let mut definition = json!({
+                "id":id,"version":1,"description":"review","spec":"review","language":["c","cpp"],
+                "requires_capabilities":["files"],"implementation":"language-syntax",
+                "defaults":{"enabled":true,"required":false,"severity":"warning","parameters":{"languages":["c","cpp"]}},
+                "standard_refs":[{"source_id":"example","controls":["fields"]}],
+                "lifecycle_inputs":["example-input"]
+            });
+            let valid = |doc: &Value| {
+                let settings = serde_json::from_value(doc["defaults"].clone()).unwrap();
+                crate::rule_catalog::builtin_validation::validate_with_scope(
+                    id,
+                    "language-syntax",
+                    &builtin.language,
+                    None,
+                    &settings,
+                )
+                .is_ok()
+            };
+            assert!(!valid(&definition));
+            assert!(!validator.is_valid(&definition));
+            let parameters = &mut definition["defaults"]["parameters"];
+            apply(
+                parameters,
+                &[format!(r#"{key}=["X","_value2"]"#)],
+                "language-syntax",
+                id,
+            )
+            .unwrap();
+            assert!(
+                apply(
+                    parameters,
+                    &[format!(r#"{other}=["other"]"#)],
+                    "language-syntax",
+                    id
+                )
+                .is_err()
+            );
+            assert!(
+                apply(
+                    parameters,
+                    &vec!["paths=[]".into(); 129],
+                    "language-syntax",
+                    id
+                )
+                .is_err()
+            );
+            assert!(valid(&definition));
+            assert!(validator.is_valid(&definition));
+            for names in [
+                json!(null),
+                json!(["x", "x"]),
+                json!([]),
+                json!(["q!"]),
+                json!([1]),
+            ] {
+                definition["defaults"]["parameters"][key] = names;
+                assert!(!valid(&definition));
+                assert!(!validator.is_valid(&definition));
+            }
+        }
+        let yaml = catalog.entries["yaml-numeric-semicolon"]
+            .builtin
+            .as_ref()
+            .unwrap();
+        let params = describe_builtin(yaml).unwrap();
+        assert_eq!(params.len(), 2);
+        assert_eq!(params[1]["schema"]["const"], json!(["yaml"]));
     }
 
     #[test]
@@ -402,6 +598,7 @@ mod tests {
             &mut changed,
             &[r#"patterns.rust="^scenario_""#.into()],
             "test-naming",
+            "test-naming",
         )
         .unwrap();
         assert_eq!(changed["patterns"]["rust"], "^scenario_");
@@ -421,21 +618,31 @@ mod tests {
                 "x".repeat(crate::config::MAX_CONFIG_BYTES)
             )],
         ] {
-            assert!(apply(&mut original.clone(), &edits, "test-naming").is_err());
+            assert!(apply(&mut original.clone(), &edits, "test-naming", "test-naming").is_err());
         }
         assert!(
             apply(
                 &mut json!({"patterns":[]}),
                 &["patterns.rust=1".into()],
+                "test-naming",
                 "test-naming"
             )
             .is_err()
         );
-        assert!(apply(&mut json!([]), &["paths=[]".into()], "test-naming").is_err());
+        assert!(
+            apply(
+                &mut json!([]),
+                &["paths=[]".into()],
+                "test-naming",
+                "test-naming"
+            )
+            .is_err()
+        );
         let mut created = json!({});
         apply(
             &mut created,
             &["patterns.rust=\"test\"".into()],
+            "test-naming",
             "test-naming",
         )
         .unwrap();

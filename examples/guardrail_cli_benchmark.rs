@@ -14,6 +14,13 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+#[path = "guardrail_cli_benchmark/shell.rs"]
+mod shell;
+
+const ASSETS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/skills/qualitygate-cli/references/rules"
+);
 const CASES: usize = 5_000;
 const FAILURES: usize = 1_000;
 const WARM_UPS: usize = 3;
@@ -66,6 +73,12 @@ struct Workload {
 }
 
 async fn commit_fixture(root: &Path) -> Result<()> {
+    // Diagnostics include the source commit. Keep disposable repositories reproducible.
+    let date = "2000-01-01T00:00:00Z";
+    let env = BTreeMap::from([
+        ("GIT_AUTHOR_DATE".into(), date.into()),
+        ("GIT_COMMITTER_DATE".into(), date.into()),
+    ]);
     for argv in [
         &["git", "init", "--quiet"][..],
         &["git", "add", "--", "."],
@@ -80,7 +93,7 @@ async fn commit_fixture(root: &Path) -> Result<()> {
             "baseline",
         ],
     ] {
-        invoke(root, argv, &BTreeMap::new(), 0).await?;
+        invoke(root, argv, &env, 0).await?;
     }
     Ok(())
 }
@@ -135,19 +148,13 @@ async fn capture_report(
     root: &Path,
     cli: &Artifact,
     evidence: &Path,
+    assets: &str,
     failing: bool,
     feedback: bool,
 ) -> Result<(u128, Value)> {
     let env = BTreeMap::from([
         ("QUALITYGATE_HOME".into(), text(evidence)?.into()),
-        (
-            "QUALITYGATE_BUILTIN_RULES_DIR".into(),
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/skills/qualitygate-cli/references/rules"
-            )
-            .into(),
-        ),
+        ("QUALITYGATE_BUILTIN_RULES_DIR".into(), assets.into()),
     ]);
     let mut argv = vec![
         &cli.path,
@@ -202,6 +209,7 @@ async fn sample(root: &Path, cli: &Artifact, workload: &Workload) -> Result<(u12
         root,
         cli,
         evidence.path(),
+        ASSETS,
         workload.failing,
         workload.failing,
     )
@@ -671,7 +679,8 @@ async fn compare_rules(binaries: &[Artifact; 2], mode: &str) -> Result<()> {
             compare(binaries, &name, async |cli| {
                 let evidence = tempfile::tempdir()?;
                 let (elapsed, report) =
-                    capture_report(root.path(), cli, evidence.path(), failing, false).await?;
+                    capture_report(root.path(), cli, evidence.path(), ASSETS, failing, false)
+                        .await?;
                 Ok((elapsed, suite.validate(&report, cli, &config, failing)?))
             })
             .await?;
@@ -722,6 +731,9 @@ async fn compare(
 async fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        [flag, base, old, candidate, new] if flag == "--shell-assets" => {
+            shell::run([base, candidate], [old, new]).await?;
+        }
         [flag] if flag == "--version" => println!("JUnit fixture 1"),
         [flag] if flag == "--passing" || flag == "--failing" => {
             print!("{}", suite(flag == "--failing"))

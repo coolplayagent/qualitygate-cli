@@ -1,0 +1,19 @@
+id: c-macro-loop-variable
+version: 1
+description: Loop macro modifies an external counter
+spec: "Declare a private loop counter inside the macro or pass the counter explicitly."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认宏中的循环变量来自调用方且允许被修改。
+  fix: "Declare a private counter in the macro or make the changed argument explicit."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [preprocessing]}
+lifecycle_inputs: [c-macro-loop-variable-review]

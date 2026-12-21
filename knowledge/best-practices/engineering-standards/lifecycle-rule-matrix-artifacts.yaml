@@ -24,3 +24,15 @@ inputs:
     evidence: [added-file, snapshot-path, file-byte-count]
     applicability: Added files acquired by the selected snapshot outside rule path exemptions.
     critical_adoption: Set the review threshold below the active capture limit. Capture budget exhaustion separately reports incomplete evidence.
+  - id: yaml-numeric-semicolon-review
+    status: enforced
+    rule_id: yaml-numeric-semicolon
+    lifecycle_stage: implementation
+    languages: [yaml]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [google-code-review]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A plain YAML scalar value consists of a number and a trailing semicolon.
+    critical_adoption: The configuration consumer's expected type must be reviewed separately.

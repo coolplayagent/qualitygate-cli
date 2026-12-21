@@ -1,0 +1,38 @@
+# Trial policy for the 22 warning checks in issues 121 and 122.
+# Merge only the rules your project needs. Keep existing policy and profiles.
+schema_version: 1
+rulesets: [lang-go, lang-typescript, lang-shell, lang-python, lang-c, lang-cpp, lang-yaml]
+rules:
+  go-unchecked-type-assertion: {}
+  go-switch-missing-default: {}
+  ts-exported-function-return-type: {}
+  py-unsafe-tar-extractall: {}
+
+  # Review intentional word splitting and commands stored for later expansion.
+  shell-unquoted-variable: {}
+  shell-trap-local-variable: {}
+  shell-single-quoted-variable: {}
+
+  c-buffer-missing-terminator: {}
+  c-format-type-mismatch: {}
+  c-format-argument-count: {}
+  c-unchecked-allocation: {}
+  c-shared-struct-layout:
+    parameters:
+      # Replace these names with actual shared records or omit this rule.
+      shared_structs: [QueueHeader, SharedEntry]
+  c-atomic-read-then-write: {}
+  c-partial-initialization: {}
+  c-protocol-case-sensitive:
+    parameters:
+      # Select only fields whose protocol defines case-insensitive values.
+      protocol_fields: [expect, connection]
+  c-unsigned-subtraction: {}
+  cpp-shared-test-state: {}
+
+  # Evaluate these five on a local sample before adopting them more widely.
+  c-tristate-negative-only: {}
+  c-macro-loop-variable: {}
+  c-inconsistent-byte-order: {}
+  c-timer-missing-data: {}
+  yaml-numeric-semicolon: {}

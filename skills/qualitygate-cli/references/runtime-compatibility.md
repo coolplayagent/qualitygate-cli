@@ -11,6 +11,13 @@ Identity and compatibility evidence do not authenticate the binary's provenance.
 Require capabilities for the requested operation; reading this reference does
 not turn a runtime query or selfcheck into repository verification.
 
+For the additional C/C++, Go, Shell, Python, TypeScript and YAML reviews,
+confirm `rules schema --help` advertises `language-syntax` and the exact rule
+ID is available through `rules describe`. Match the
+[shipped definition schema](schemas/language-syntax.schema.json) to the
+runtime export. A package lacking the requested rule cannot supply evidence
+for it. See the [review guide](builtin-rules.md#structured-language-reviews).
+
 ## Existing projects after a Skill upgrade
 
 Run the existing policy and its selected rules in place. The CLI version, the
@@ -112,6 +119,7 @@ still needs a build that advertises it.
 | Syntax checks for `py-tempfile-mktemp`, `ts-no-new-function` and `ts-no-implied-eval` | v1.11.0 | Use `rules describe <id> --format json` to confirm version 2 and the `language-syntax` implementation. Frozen v1 definitions retain text matching. |
 | Python function-level `global` declarations | v1.12.0 | Use `rules describe py-no-global-in-function --format json` to confirm version 1 and the `language-syntax` implementation. Enable the rule explicitly in `lang-python`. |
 | Static field checks and Rust inventory validation | v1.13.0 | Run `rules validate` on project rules. V2–V4 reject `path` on commits. V4 requires source declarations for `target` and `configuration` and checks reported functions against captured Rust files. Existing schema versions stay valid. |
+| 22 additional opt-in syntax reviews and the built-in definition schema | v1.14.0 | Export `rules schema --builtin language-syntax --format json` and check the IDs in the [trial policy](examples/syntax-reviews.yaml). Set `shared_structs` and `protocol_fields` for the project before adopting those checks. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.

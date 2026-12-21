@@ -1,0 +1,490 @@
+{
+  "$id": "urn:qualitygate:builtin-rule:language-syntax:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "properties": {
+          "defaults": {
+            "properties": {
+              "parameters": {
+                "not": {
+                  "required": [
+                    "shared_structs"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "id": {
+            "const": "c-shared-struct-layout"
+          }
+        }
+      },
+      "then": {
+        "if": {
+          "properties": {
+            "defaults": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "defaults": {
+              "properties": {
+                "parameters": {
+                  "required": [
+                    "shared_structs"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "else": {
+        "properties": {
+          "defaults": {
+            "properties": {
+              "parameters": {
+                "not": {
+                  "required": [
+                    "protocol_fields"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "id": {
+            "const": "c-protocol-case-sensitive"
+          }
+        }
+      },
+      "then": {
+        "if": {
+          "properties": {
+            "defaults": {
+              "properties": {
+                "enabled": {
+                  "const": true
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "defaults": {
+              "properties": {
+                "parameters": {
+                  "required": [
+                    "protocol_fields"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "java"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^java-"
+        },
+        "language": {
+          "const": [
+            "java"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "go"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^go-"
+        },
+        "language": {
+          "const": [
+            "go"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "python"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^py-"
+        },
+        "language": {
+          "const": [
+            "python"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "typescript"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^ts-"
+        },
+        "language": {
+          "const": [
+            "typescript"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "shell"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^shell-"
+        },
+        "language": {
+          "const": [
+            "shell"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "cpp"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^cpp-"
+        },
+        "language": {
+          "const": [
+            "cpp"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "c",
+                    "cpp"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^c-"
+        },
+        "language": {
+          "const": [
+            "c",
+            "cpp"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "defaults": {
+          "properties": {
+            "parameters": {
+              "properties": {
+                "languages": {
+                  "const": [
+                    "yaml"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "id": {
+          "pattern": "^yaml-"
+        },
+        "language": {
+          "const": [
+            "yaml"
+          ]
+        }
+      }
+    }
+  ],
+  "properties": {
+    "defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "languages": {
+              "type": "array"
+            },
+            "paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "protocol_fields": {
+              "items": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+                "type": "string"
+              },
+              "maxItems": 128,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "shared_structs": {
+              "items": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+                "type": "string"
+              },
+              "maxItems": 128,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "languages"
+          ],
+          "type": "object"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        }
+      },
+      "required": [
+        "required",
+        "severity",
+        "parameters"
+      ],
+      "type": "object"
+    },
+    "description": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    },
+    "diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "fix": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "fix"
+      ],
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^[a-z][a-z0-9-]{0,127}$",
+      "type": "string"
+    },
+    "implementation": {
+      "const": "language-syntax"
+    },
+    "language": {
+      "type": "array"
+    },
+    "lifecycle_inputs": {
+      "items": {
+        "maxLength": 4096,
+        "minLength": 1,
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "requires_capabilities": {
+      "const": [
+        "files"
+      ]
+    },
+    "spec": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    },
+    "standard_refs": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "controls": {
+            "items": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "source_id": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "controls"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "version": {
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "description",
+    "spec",
+    "implementation",
+    "language",
+    "requires_capabilities",
+    "defaults",
+    "standard_refs",
+    "lifecycle_inputs"
+  ],
+  "title": "Built-in language-syntax definition",
+  "type": "object"
+}

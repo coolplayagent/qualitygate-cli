@@ -374,3 +374,49 @@ fn language_specific_rules_refuse_scope_changes_and_missing_required_contracts()
         );
     }
 }
+
+#[test]
+fn fixed_language_scopes_and_rule_specific_parameters_are_not_interchangeable() {
+    let python = &["python".to_owned()];
+    let scope = setting(json!({"languages": ["python"]}));
+    for id in ["no-print", "no-os-path", "no-bare-except"] {
+        validate(id, "file-syntax", python, &scope).unwrap();
+        assert!(validate(id, "file-syntax", &[], &scope).is_err());
+    }
+    assert!(validate("unregistered", "file-syntax", python, &scope).is_err());
+    for params in [json!({"languages":[]}), json!({"languages":[],"paths":[]})] {
+        let error = validate("no-test-sleep", "file-syntax", &[], &setting(params)).unwrap_err();
+        assert!(error.to_string().contains("test path glob"));
+    }
+    validate(
+        "no-test-sleep",
+        "file-syntax",
+        &[],
+        &setting(json!({"languages":[],"paths":["tests/**"]})),
+    )
+    .unwrap();
+    let native = &["c".to_owned(), "cpp".to_owned()];
+    for (id, key) in [
+        ("c-shared-struct-layout", "shared_structs"),
+        ("c-protocol-case-sensitive", "protocol_fields"),
+    ] {
+        let candidate = |extra: Value| {
+            let mut rule = setting(json!({"languages":native}));
+            if !extra.is_null() {
+                rule.parameters.insert(key.to_owned(), extra);
+            }
+            validate(id, "language-syntax", native, &rule)
+        };
+        assert!(
+            candidate(Value::Null)
+                .unwrap_err()
+                .to_string()
+                .contains(key)
+        );
+        assert!(candidate(json!(["bad.name"])).is_err());
+        assert!(candidate(json!(["A", "A"])).is_err());
+        candidate(json!(["A", "B"])).unwrap();
+        let bad = setting(json!({"languages":["python"],key:["A"]}));
+        assert!(validate("py-unsafe-tar-extractall", "language-syntax", python, &bad).is_err());
+    }
+}

@@ -16,6 +16,7 @@ pub const RULESETS: &[&str] = &[
     "lang-cpp",
     "lang-rust",
     "lang-shell",
+    "lang-yaml",
 ];
 
 fn schema_one() -> u32 {

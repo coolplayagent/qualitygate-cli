@@ -4,6 +4,57 @@ use common::{cli, fixture, report};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path, process::Command};
 
+fn assert_language_reviews(cases: &[Value]) {
+    let reviews = [
+        ("go-unchecked-type-assertion", true),
+        ("go-switch-missing-default", true),
+        ("ts-exported-function-return-type", true),
+        ("shell-unquoted-variable", false),
+        ("py-unsafe-tar-extractall", true),
+        ("shell-trap-local-variable", false),
+        ("c-buffer-missing-terminator", false),
+        ("c-format-type-mismatch", false),
+        ("c-format-argument-count", false),
+        ("c-unchecked-allocation", false),
+        ("c-shared-struct-layout", false),
+        ("c-atomic-read-then-write", false),
+        ("c-partial-initialization", false),
+        ("c-protocol-case-sensitive", false),
+        ("c-unsigned-subtraction", false),
+        ("cpp-shared-test-state", false),
+        ("shell-single-quoted-variable", false),
+        ("c-tristate-negative-only", false),
+        ("c-macro-loop-variable", false),
+        ("c-inconsistent-byte-order", false),
+        ("c-timer-missing-data", false),
+        ("yaml-numeric-semicolon", false),
+    ];
+    for (rule, required) in reviews {
+        let selected: Vec<_> = cases.iter().filter(|c| c["rule"] == rule).collect();
+        assert_eq!(selected.len(), 6, "{rule}");
+        for suite in ["minimal", "typical", "stress"] {
+            for verdict in ["pass", "fail"] {
+                let row = selected
+                    .iter()
+                    .find(|case| case["suite"] == suite && case["observed"]["verdict"] == verdict)
+                    .unwrap_or_else(|| panic!("Missing {rule} {suite} {verdict}"));
+                assert_eq!(row["decision"], "pass");
+                let check = &row["observed"];
+                assert_eq!(check["execution"]["status"], "completed");
+                assert_eq!(check["severity"], "warning");
+                assert_eq!(check["required"], required);
+                if verdict == "fail" {
+                    let finding = &check["diagnostics"][0];
+                    assert!(finding["message"].as_str().unwrap().starts_with("需确认"));
+                    assert!(!finding["fix"].as_str().unwrap().is_empty());
+                    assert_eq!(finding["evidence"]["analysis"], "syntax");
+                    assert!(finding["range"]["start_line"].as_u64().unwrap() > 0);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn full_corpus_runs_real_evaluators_and_keeps_negative_cases_green_only_on_golden_agreement() {
     let root = tempfile::tempdir().unwrap();
@@ -12,7 +63,8 @@ fn full_corpus_runs_real_evaluators_and_keeps_negative_cases_green_only_on_golde
     assert_eq!(result["decision"], "pass");
     assert!(result["errors"].as_array().unwrap().is_empty());
     let cases = result["fixtures"].as_array().unwrap();
-    assert_eq!(cases.len(), 1150, "Shipped fixture inventory changed");
+    assert_eq!(cases.len(), 1282, "Shipped fixture inventory changed");
+    assert_language_reviews(cases);
     let globals: Vec<_> = cases
         .iter()
         .filter(|case| case["rule"] == "py-no-global-in-function")

@@ -8,7 +8,7 @@ policy:
   conflict_rule: See guides/critical-adoption.md before changing severity or applicability.
 taxonomy:
   lifecycle_stages: [plan, architecture, implementation, review, static-analysis, verification, release, operations]
-  languages: [all, java, python, rust, cpp, c, cuda, typescript, go, shell]
+  languages: [all, java, python, rust, cpp, c, cuda, typescript, go, shell, yaml]
   concerns: [coding, documentation, testing, architecture, dependencies, security, performance, reliability, reviewability, quality-gate, operations, static-gate]
   enforcement: [deterministic-static, semantic-static, external-report, design-evidence, benchmark-evidence, operational-evidence]
   outcomes: [violation, warning, incomplete, advisory]

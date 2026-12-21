@@ -201,6 +201,12 @@ pub mod builtin_rules {
     pub mod language_allow_list;
     #[path = "language_syntax.rs"]
     pub mod language_syntax;
+    #[path = "syntax_evidence.rs"]
+    pub(crate) mod syntax_evidence;
+    #[path = "yaml_review.rs"]
+    pub(crate) mod yaml_review;
+    #[path = "native_context.rs"]
+    pub(crate) mod native_context;
     #[path = "native_syntax.rs"]
     pub mod native_syntax;
     #[path = "project_checks.rs"]
@@ -270,8 +276,30 @@ pub mod source_analysis {
     pub(crate) mod graph_rust;
     #[path = "language_bindings.rs"]
     pub mod language_bindings;
+    #[path = "archive_review.rs"]
+    pub(crate) mod archive_review;
+    #[path = "language_review.rs"]
+    pub(crate) mod language_review;
+    #[path = "shell_expansions.rs"]
+    pub(crate) mod shell_expansions;
     #[path = "language_shell.rs"]
     pub mod language_shell;
+    #[path = "native_flow.rs"]
+    pub(crate) mod native_flow;
+    #[path = "native_format.rs"]
+    pub(crate) mod native_format;
+    #[path = "native_guards.rs"]
+    pub(crate) mod native_guards;
+    #[path = "native_macros.rs"]
+    pub(crate) mod native_macros;
+    #[path = "native_records.rs"]
+    pub(crate) mod native_records;
+    #[path = "native_review.rs"]
+    pub(crate) mod native_review;
+    #[path = "native_sites.rs"]
+    pub(crate) mod native_sites;
+    #[path = "native_test_state.rs"]
+    pub(crate) mod native_test_state;
     #[path = "rust_functions.rs"]
     pub(crate) mod rust_functions;
     #[path = "syntax/mod.rs"]

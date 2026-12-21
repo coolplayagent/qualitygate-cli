@@ -219,8 +219,13 @@ void f(void) {
             panic!("same immutable tree must be reusable")
         })
         .unwrap();
-        let positions = reused.native_positions().unwrap();
-        assert!(std::ptr::eq(positions, first.native_positions().unwrap()));
+        assert!(reused.native_positions(Instant::now()).is_err());
+        let positions = reused.native_positions(deadline).unwrap();
+        assert!(first.native_positions(Instant::now()).is_err());
+        assert!(std::ptr::eq(
+            positions,
+            first.native_positions(deadline).unwrap()
+        ));
         let mut pending = vec![first.tree.root_node()];
         let mut indexed = reused.tree.walk();
         let mut visits = 0;
@@ -567,7 +572,7 @@ fn exhausted_selection_is_not_partial_evidence_or_an_error_for_an_unrelated_rule
     // Three steps cover all three unchanged spans. On the edited row the
     // first goto costs two, the second exhausts the budget and the third
     // must be skipped. No partial evidence can escape from the first goto.
-    let remaining = MAX_NODES - prefix.native_positions().unwrap().visited - 3;
+    let remaining = MAX_NODES - prefix.native_positions(deadline).unwrap().visited - 3;
     source.push_str(&"//\n".repeat(remaining));
     let source = source.as_bytes();
     let run = |id| selected(Some(&cache), source, &[1, 2], id);

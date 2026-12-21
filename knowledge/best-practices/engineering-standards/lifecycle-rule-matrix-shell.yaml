@@ -36,3 +36,39 @@ inputs:
     evidence: [changed-shell-line, syntax-node, file-local-context]
     applicability: Selected changed Shell lines when this optional rule is enabled.
     critical_adoption: Removing read permission can be deliberate for secrets or policy; the target scope needs review.
+  - id: shell-unquoted-variable-review
+    status: enforced
+    rule_id: shell-unquoted-variable
+    lifecycle_stage: implementation
+    languages: [shell]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [gnu-bash]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: Changed unquoted variable expansions in command operands, redirections and single-bracket tests.
+    critical_adoption: Deliberate word splitting can be valid. Review argument boundaries and shell options.
+  - id: shell-trap-local-variable-review
+    status: enforced
+    rule_id: shell-trap-local-variable
+    lifecycle_stage: implementation
+    languages: [shell]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [gnu-bash]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A deferred trap action references a local variable declared in the enclosing function.
+    critical_adoption: Dynamic handlers and the time a signal actually arrives are unknown.
+  - id: shell-single-quoted-variable-review
+    status: enforced
+    rule_id: shell-single-quoted-variable
+    lifecycle_stage: implementation
+    languages: [shell]
+    concerns: [coding, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [gnu-bash]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A single-quoted command operand contains a named variable reference.
+    critical_adoption: Literal templates and programs passed to another interpreter may require single quotes.

@@ -156,6 +156,23 @@ cargo run --release --locked --example guardrail_cli_benchmark -- \
 零诊断。每对样本核对落盘的完整报告、诊断位置、计数、诊断摘要、快照、策略、交付范围和完成状态。
 跳过或未完成的检查会使对照失效。保留原始 JSON Lines 供复核。
 
+同一引擎版本内的规则目录有变化时，Shell 场景可给两端分别传入各自的
+`references/rules` 目录。使用不同的二进制文件路径和同版本的测量程序。
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --shell-assets "$CONTROL_CLI" "$CONTROL_RULES" "$CANDIDATE_CLI" "$CANDIDATE_RULES"
+cargo run --release --locked --example syntax_benchmark
+```
+
+Shell 程序在计时前通过 `config --show` 取得两端目录，分别重算策略摘要。
+两端配置和 `shell-eval` 完整定义必须一致。每个样本都要符合所属版本的策略，
+包括已解析目录中没有启用的定义。每组在同一个临时仓库运行三轮，使用固定的提交时间，
+保持复查命令中的绝对路径一致。同一仓库内比较完整诊断，不同仓库间可核对有序指纹。
+合规组必须零命中，违规组按顺序核对 64 个脚本各自的第 81 行。
+第二条命令在内存中测量目录加载和规则执行，对照复用与独立分析得到的 264 条
+C 语言诊断，每个样本都新建缓存。该耗时与端到端 CLI 耗时分开报告。
+
 使用 `--headers` 可单独运行 C++ 头文件基准，适用于两端支持不同 Python 规则版本的情况。
 使用 `--large-headers` 测量语法树无法全部保留时的表现。8 个 C++ 头文件各含 2,000 个调用
 无关函数的函数定义。违规组的十条规则应在每个文件的第 2,001–2,010 行各命中一次。

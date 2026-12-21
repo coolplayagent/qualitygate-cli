@@ -1,0 +1,19 @@
+id: c-atomic-read-then-write
+version: 1
+description: Separate atomic read and write on the same target
+spec: "Use one atomic read-modify-write operation or a compare-exchange retry loop for dependent updates."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认对同一对象分开的原子读取和更新可以安全交错。
+  fix: "Check the dependency between read and update and use an atomic operation or a retry loop if needed."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: sei-cert-cpp, controls: [concurrency-safety]}
+lifecycle_inputs: [c-atomic-read-then-write-review]

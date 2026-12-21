@@ -174,16 +174,19 @@ fn execute(fixture: Option<String>, rule: Option<String>) -> SelfcheckReport {
 }
 
 fn validate_coverage(cases: &[Case], catalog: &Catalog) -> Result<()> {
+    // Index the independently authored verdicts once for the whole corpus.
+    let verdicts: BTreeSet<_> = cases
+        .iter()
+        .filter_map(|case| {
+            let verdict = case.golden.get("/verdict")?.as_str()?;
+            Some((case.fixture.rule.as_str(), case.suite.as_str(), verdict))
+        })
+        .collect();
     for rule in catalog.entries.keys() {
         for suite in ["minimal", "typical", "stress"] {
-            let verdicts: BTreeSet<_> = cases
-                .iter()
-                .filter(|case| case.suite == suite && &case.fixture.rule == rule)
-                .filter_map(|case| case.golden.get("/verdict").and_then(Value::as_str))
-                .collect();
             if !["pass", "fail"]
-                .iter()
-                .all(|verdict| verdicts.contains(verdict))
+                .into_iter()
+                .all(|v| verdicts.contains(&(rule.as_str(), suite, v)))
             {
                 bail!("Rule {rule} lacks independent compliant/violating goldens in {suite}");
             }

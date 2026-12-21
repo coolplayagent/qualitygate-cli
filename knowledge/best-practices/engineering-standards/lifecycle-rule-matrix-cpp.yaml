@@ -204,3 +204,15 @@ inputs:
     evidence: [changed-cpp-syntax, syntax-node]
     applicability: Changed C++ headers selected by the configured header globs, including modified headers.
     critical_adoption: Syntax identifies using-directives, not using-declarations or namespace aliases; macro expansion and conditional compilation require external analysis.
+  - id: cpp-shared-test-state-review
+    status: enforced
+    rule_id: cpp-shared-test-state
+    lifecycle_stage: implementation
+    languages: [cpp]
+    concerns: [testing, reliability]
+    enforcement: deterministic-static
+    outcome: warning
+    source_ids: [internal-cpp-dt-coding]
+    evidence: [changed-tokens, syntax-node, file-local-context]
+    applicability: A test reads a global or shared fixture member written by another test without a visible reset.
+    critical_adoption: Test order, fixture lifetime and indirect setup are framework dependent.

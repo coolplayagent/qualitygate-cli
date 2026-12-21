@@ -1,0 +1,19 @@
+id: shell-single-quoted-variable
+version: 1
+description: Variable reference in a single-quoted Shell argument
+spec: "Use double quotes when an argument needs variable expansion. Preserve intentional literal programs."
+implementation: language-syntax
+language: [shell]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认单引号中的变量是否需要展开。
+  fix: "Double-quote arguments intended for expansion and keep deliberately literal text quoted."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [shell]
+standard_refs:
+  - {source_id: gnu-bash, controls: [shell-semantics]}
+lifecycle_inputs: [shell-single-quoted-variable-review]

@@ -13,7 +13,7 @@ selection. Configuration preserves source identity, parameters, severity,
 language, required capabilities, and review metadata.
 
 Built-ins include language-neutral commit and file checks plus opt-in Java,
-Python, TypeScript/JavaScript, Go, Rust, Shell, C, and C++ rule packages.
+Python, TypeScript/JavaScript, Go, Rust, Shell, C, C++ and YAML rule packages.
 Structure-aware rules use tree-sitter where supported. Many security, logging,
 style, and API checks are intentionally line-pattern review signals. Their
 finding text states that a match does not prove exploitability, data flow,
@@ -62,7 +62,7 @@ Internal Python V3.4, Go V3.4, Shell V2.2 and JavaScript/TypeScript V3.2 rules
 cite the corresponding internal language specifications through the
 `internal-python-coding`, `internal-go-coding`, `internal-shell-coding` and
 `internal-typescript-coding` sources. Including six Java reviews,
-36 structured rules use bounded `language-syntax` parsing, with Go import
+58 structured rules use bounded `language-syntax` parsing, with Go import
 bindings, TypeScript lexical scopes and Shell command operands. Comments and
 literal text are excluded; executable interpolations remain in scope. Malformed
 syntax and exhausted budgets remain incomplete. Cross-file types, runtime
@@ -177,6 +177,85 @@ are not resolved. The developer-testing (DT) specification family
 the existing `test-naming` review; structure, isolation, assertion and
 behavioral clauses still need test execution evidence. The two DT guides are
 advisory sources and do not define executable rules.
+
+## Reviewing changed code and YAML values
+
+The 22 rules in [#121](https://github.com/coolplayagent/qualitygate-cli/issues/121)
+and [#122](https://github.com/coolplayagent/qualitygate-cli/issues/122) require
+explicit selection. All emit warnings with “需确认” (review needed).
+The two Go checks, the TypeScript export check and the Python tar check default
+to `required: true`. The other 18 default to `required: false`. A completed
+warning can fail an individual check while the overall gate passes. Inspect
+the finding and record its disposition. Test the last five signals separately
+on project code before broader use.
+
+| Issue | Rule | Review boundary |
+| --- | --- | --- |
+| 121 A1 | [`go-unchecked-type-assertion`](../../../skills/qualitygate-cli/references/rules/lang-go/go-unchecked-type-assertion.yaml) | A single-result assertion can panic. A two-result binding or a type switch handles the alternate case. |
+| 121 A2 | [`go-switch-missing-default`](../../../skills/qualitygate-cli/references/rules/lang-go/go-switch-missing-default.yaml) | An expression or type switch lacks its own default. A nested fallback belongs to its inner switch. |
+| 121 A3 | [`ts-exported-function-return-type`](../../../skills/qualitygate-cli/references/rules/lang-typescript/ts-exported-function-return-type.yaml) | An exported `.ts` or `.tsx` function or signature lacks a return annotation. Local export lists count. Type-only exports, constructors, callbacks and inferred arrows are excluded. |
+| 121 A4 | [`shell-unquoted-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-unquoted-variable.yaml) | An argument or redirect contains an unquoted expansion. Quotes, length expansion, assignments, case selectors and for lists are exempt. |
+| 121 A5 | [`py-unsafe-tar-extractall`](../../../skills/qualitygate-cli/references/rules/lang-python/py-unsafe-tar-extractall.yaml) | A tar archive reaches `extractall` without a visible data filter or a recognized member check. Checks must cover the extracted members. Simple aliases and context managers are followed. |
+| 122 A1 | [`shell-trap-local-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-trap-local-variable.yaml) | A deferred trap action references an enclosing function’s local variable. Eager expansion and unrelated names are excluded. |
+| 122 A2 | [`c-buffer-missing-terminator`](../../../skills/qualitygate-cli/references/rules/lang-c/c-buffer-missing-terminator.yaml) | A bounded write or filled array reaches a string consumer. An explicit terminator or precision such as `%.*s` protects that use. |
+| 122 A3 | [`c-format-type-mismatch`](../../../skills/qualitygate-cli/references/rules/lang-c/c-format-type-mismatch.yaml) | A conversion conflicts with a known declaration, literal or cast. Check the one-based `argument_index`, `expected_type` and `observed_type`. |
+| 122 A4 | [`c-format-argument-count`](../../../skills/qualitygate-cli/references/rules/lang-c/c-format-argument-count.yaml) | The literal format consumes a different number of arguments. The count handles `%%`, `%V`, numbered slots and dynamic width or precision. |
+| 122 A5 | [`c-unchecked-allocation`](../../../skills/qualitygate-cli/references/rules/lang-c/c-unchecked-allocation.yaml) | A pointer returned by a recognized allocator is dereferenced without a visible guard. Branch, early-exit and short-circuit guards apply in their own regions. |
+| 122 A6 | [`c-shared-struct-layout`](../../../skills/qualitygate-cli/references/rules/lang-c/c-shared-struct-layout.yaml) | An existing field token sequence changes in a selected tag or typedef. Pure trailing additions and comment changes are allowed. |
+| 122 A7 | [`c-atomic-read-then-write`](../../../skills/qualitygate-cli/references/rules/lang-c/c-atomic-read-then-write.yaml) | A separate read and update use the same atomic object without an intervening compare-exchange. A single read-modify-write operation is exempt. |
+| 122 A8 | [`c-partial-initialization`](../../../skills/qualitygate-cli/references/rules/lang-c/c-partial-initialization.yaml) | A nonzeroing allocation has only some known fields written, or an opaque `array_push` slot has one visible field write. Zeroing and complete writes are excluded. |
+| 122 A9 | [`c-protocol-case-sensitive`](../../../skills/qualitygate-cli/references/rules/lang-c/c-protocol-case-sensitive.yaml) | A configured protocol field is compared with a literal using a case-sensitive API. Literal pairs and unlisted fields are excluded. |
+| 122 A10 | [`c-unsigned-subtraction`](../../../skills/qualitygate-cli/references/rules/lang-c/c-unsigned-subtraction.yaml) | An unsigned length difference or container size decrement lacks a visible lower bound. Check the matching operands or container in the guard. |
+| 122 A11 | [`cpp-shared-test-state`](../../../skills/qualitygate-cli/references/rules/lang-cpp/cpp-shared-test-state.yaml) | A GoogleTest case uses a global or static fixture member left modified by another case. Visible resets, setup and cleanup can suppress the signal. |
+| 122 A12 | [`shell-single-quoted-variable`](../../../skills/qualitygate-cli/references/rules/lang-shell/shell-single-quoted-variable.yaml) | A single-quoted word contains a named variable reference. Literal text without a reference and known embedded programs are excluded. |
+| 122 A13 | [`c-tristate-negative-only`](../../../skills/qualitygate-cli/references/rules/lang-c/c-tristate-negative-only.yaml) | A regex result is checked only for a negative value. Confirm how zero and success are handled. |
+| 122 A14 | [`c-macro-loop-variable`](../../../skills/qualitygate-cli/references/rules/lang-c/c-macro-loop-variable.yaml) | A statement-like macro modifies a free loop counter. Local declarations and explicit macro parameters are excluded. |
+| 122 A15 | [`c-inconsistent-byte-order`](../../../skills/qualitygate-cli/references/rules/lang-c/c-inconsistent-byte-order.yaml) | The same field is read both raw and through a recognized byte-order conversion in one function. |
+| 122 A16 | [`c-timer-missing-data`](../../../skills/qualitygate-cli/references/rules/lang-c/c-timer-missing-data.yaml) | Timer registration follows a handler assignment without a visible data assignment on that event. |
+| 122 A17 | [`yaml-numeric-semicolon`](../../../skills/qualitygate-cli/references/rules/lang-yaml/yaml-numeric-semicolon.yaml) | An unquoted numeric value in `.yaml` or `.yml` ends with a semicolon. Keys, comments, block scalars and quoted strings are excluded. |
+
+The [trial policy](../../../skills/qualitygate-cli/references/examples/syntax-reviews.yaml) selects all 22 checks.
+Replace the shared record and protocol field names with the names used by your project.
+Merge the relevant entries into your policy. The C rules in `lang-c` also cover
+C++ files. The GoogleTest check belongs to `lang-cpp`. YAML uses `lang-yaml`.
+Select individual rules in any explicit delivery profile.
+
+```yaml
+schema_version: 1
+rulesets: [lang-c, lang-cpp, lang-go, lang-yaml]
+rules:
+  go-unchecked-type-assertion: {}
+  c-shared-struct-layout:
+    parameters:
+      shared_structs: [SharedEntry, QueueHeader]
+      paths: ["include/**"]
+  c-protocol-case-sensitive:
+    parameters:
+      protocol_fields: [expect, connection]
+  cpp-shared-test-state: {}
+  yaml-numeric-semicolon: {}
+```
+
+`rules describe <id> --format json` shows valid overrides.
+`rules schema --builtin language-syntax --format json` exports the
+[definition schema](../../../skills/qualitygate-cli/references/schemas/language-syntax.schema.json).
+Plain `rules schema` still describes V1 project rules. Identifier lists require
+1–128 distinct ASCII C identifiers of at most 128 bytes each. The protocol list
+defaults to `[value]`. Only include fields with a case-insensitive contract.
+For the layout check, first run
+`rules configure c-shared-struct-layout --param 'shared_structs=["QueueHeader"]'`,
+then `rules enable c-shared-struct-layout`. The rule compares tokens across
+the selected baseline and current header. `change_kind` distinguishes insertions,
+removals, reordering and bit-field edits. A changed type spelling can leave
+the ABI unchanged. Check the actual layouts for your target.
+
+A pair can be selected by either changed endpoint. `related_line` locates
+the other endpoint in the same file or the layout’s `baseline_path`. Check
+intentional word splitting, shared event collectors and unknown record types
+before editing. A tar guard depends on the actual validator and interpreter.
+Use `filter="data"` where supported and inspect the members before extraction.
+Dynamic formats, full alias analysis, macro expansion, interprocedural flow
+and runtime values remain outside the built-in evidence.
 
 ## From a rule Spec to a verified change
 

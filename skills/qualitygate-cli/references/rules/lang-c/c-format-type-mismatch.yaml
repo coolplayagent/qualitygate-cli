@@ -1,0 +1,19 @@
+id: c-format-type-mismatch
+version: 1
+description: Format conversion disagrees with a visible argument type
+spec: "Match format conversions and length modifiers to the promoted argument types."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认格式说明符与实参类型及长度修饰符匹配。
+  fix: "Match the conversion and length modifier to the declared or explicitly cast type."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: sei-cert-c, controls: [function-safety]}
+lifecycle_inputs: [c-format-type-mismatch-review]

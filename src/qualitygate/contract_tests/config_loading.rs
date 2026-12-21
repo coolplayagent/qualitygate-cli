@@ -314,7 +314,7 @@ policy:
   conflict_rule: Read conflicts before adoption.
 taxonomy:
   lifecycle_stages: [plan, architecture, implementation, review, static-analysis, verification, release, operations]
-  languages: [all, java, python, rust, cpp, c, cuda, typescript, go, shell]
+  languages: [all, java, python, rust, cpp, c, cuda, typescript, go, shell, yaml]
   concerns: [coding, documentation, testing, architecture, dependencies, security, performance, reliability, reviewability, quality-gate, operations, static-gate]
   enforcement: [deterministic-static, semantic-static, external-report, design-evidence, benchmark-evidence, operational-evidence]
   outcomes: [violation, warning, incomplete, advisory]
@@ -441,6 +441,7 @@ fn lifecycle_matrix_rejects_status_and_taxonomy_mismatches() {
     catalog::validate_standard_inputs(&registry, &matrix).unwrap();
     for invalid in [
         matrix.replace("outcome: incomplete", "outcome: warning"),
+        matrix.replace("go, shell, yaml]", "go, shell]"),
         matrix.replace(
             "statuses: [enforced, evidence-contract, planned]",
             "statuses: [enforced, evidence-contract]",

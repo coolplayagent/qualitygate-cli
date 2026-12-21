@@ -1,0 +1,107 @@
+{
+  "issue121-go-unchecked-type-assertion-fail-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "value.go",
+    "/diagnostics/0/evidence/language": "go",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue121-go-unchecked-type-assertion-pass-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue121-go-switch-missing-default-fail-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "value.go",
+    "/diagnostics/0/evidence/language": "go",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue121-go-switch-missing-default-pass-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue121-ts-exported-function-return-type-fail-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "api.ts",
+    "/diagnostics/0/evidence/language": "typescript",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue121-ts-exported-function-return-type-pass-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue121-shell-unquoted-variable-fail-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "run.sh",
+    "/diagnostics/0/evidence/language": "shell",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue121-shell-unquoted-variable-pass-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": false,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  },
+  "issue121-py-unsafe-tar-extractall-fail-typical": {
+    "/execution/status": "completed",
+    "/verdict": "fail",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 1,
+    "/diagnostics/0/file": "archive.py",
+    "/diagnostics/0/evidence/language": "python",
+    "/diagnostics/0/message": {
+      "$contains": "需确认"
+    }
+  },
+  "issue121-py-unsafe-tar-extractall-pass-typical": {
+    "/execution/status": "completed",
+    "/verdict": "pass",
+    "/required": true,
+    "/severity": "warning",
+    "/rule_version": 1,
+    "/diagnostic_count": 0
+  }
+}

@@ -1,0 +1,19 @@
+id: c-buffer-missing-terminator
+version: 1
+description: Bounded buffer used as a C string
+spec: "Terminate a byte buffer before string use or supply the actual byte length."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认按长度写入的缓冲区在字符串使用前有终止符。
+  fix: "Reserve space for a NUL and write it within bounds, or use a length-bounded consumer."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [strings]}
+lifecycle_inputs: [c-buffer-missing-terminator-review]

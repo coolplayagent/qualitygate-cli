@@ -1,0 +1,20 @@
+id: c-protocol-case-sensitive
+version: 1
+description: Case-sensitive comparison on a configured protocol field
+spec: "Compare configured case-insensitive protocol fields according to the protocol's casing rules."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认该协议字段是否允许区分大小写比较。
+  fix: "Check the protocol and use the required case-insensitive comparison for the bounded field."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+    protocol_fields: [value]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [strings]}
+lifecycle_inputs: [c-protocol-case-sensitive-review]

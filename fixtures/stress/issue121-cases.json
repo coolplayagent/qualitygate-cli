@@ -1,0 +1,112 @@
+[
+  {
+    "id": "issue121-go-unchecked-type-assertion-fail-stress",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Multi-RHS assignment.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    a, b := get(), m[\"key\"].(int)\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-unchecked-type-assertion-pass-stress",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Guarded assertion and inert text.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    // x.(T)\n    log(\"v := x.(string)\")\n    if _, ok := x.(T); ok { use(x) }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-fail-stress",
+    "rule": "go-switch-missing-default",
+    "description": "Nested default belongs to the inner switch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch { case ok: switch x { default: work() } }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-pass-stress",
+    "rule": "go-switch-missing-default",
+    "description": "Select and inert switch text.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    // switch x {case 1:}\n    log(\"switch x {case 2:}\")\n    select {case <-ch: return}\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-fail-stress",
+    "rule": "ts-exported-function-return-type",
+    "description": "Generic default export.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "export default async function fetchAll<T>(ids: T[]) {\n  return await get(ids);\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-pass-stress",
+    "rule": "ts-exported-function-return-type",
+    "description": "External re-export and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "// export function f(a) {return a;}\nconst tmpl = \"export function f(){}\";\nexport {read} from \"./impl\";\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-fail-stress",
+    "rule": "shell-unquoted-variable",
+    "description": "Nested command substitution.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "echo \"$(cat ${root}/settings)\"\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-pass-stress",
+    "rule": "shell-unquoted-variable",
+    "description": "Literal words, array length and conditional.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "# rm -rf $dir/\necho 'rm -rf $dir/' ${#arr[@]}\n[[ -d $dir ]] && ls \"$dir\"\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-fail-stress",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Rebound archive with fully trusted filter.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "from tarfile import open as unpack\nt=unpack(n)\ncopy=t\ncopy.extractall(path, filter=\"fully_trusted\")\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-pass-stress",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Rejecting member loop and examples.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "# tarfile.open(n).extractall(path)\nexample=\"tarfile.open(n).extractall(path)\"\nt=tarfile.open(n)\nfor m in t.getmembers():\n    if not safe(m.name):\n        raise ValueError\nt.extractall(path)\n"
+      }
+    }
+  }
+]

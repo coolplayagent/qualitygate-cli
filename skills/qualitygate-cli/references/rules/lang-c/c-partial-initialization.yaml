@@ -1,0 +1,19 @@
+id: c-partial-initialization
+version: 1
+description: Partial initialization after nonzeroing allocation
+spec: "Initialize every required field after allocating a record from nonzeroing storage."
+implementation: language-syntax
+language: [c, cpp]
+requires_capabilities: [files]
+diagnostic:
+  message: 需确认非清零分配后的其余字段已初始化。
+  fix: "Initialize each required field or use an appropriate zero-initializing operation."
+defaults:
+  enabled: false
+  required: false
+  severity: warning
+  parameters:
+    languages: [c, cpp]
+standard_refs:
+  - {source_id: internal-c-coding, controls: [memory]}
+lifecycle_inputs: [c-partial-initialization-review]

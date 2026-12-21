@@ -1,0 +1,112 @@
+[
+  {
+    "id": "issue121-go-unchecked-type-assertion-fail-typical",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Assertion in a return value.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    return value.(Item)\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-unchecked-type-assertion-pass-typical",
+    "rule": "go-unchecked-type-assertion",
+    "description": "Type switch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch v := value.(type) { case Item: use(v); default: return }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-fail-typical",
+    "rule": "go-switch-missing-default",
+    "description": "Type switch.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch v := x.(type) { case int: use(v) }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-go-switch-missing-default-pass-typical",
+    "rule": "go-switch-missing-default",
+    "description": "Type fallback.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "value.go": "package review\nfunc f() {\n    switch x.(type) { case string: work(); default: return }\n}\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-fail-typical",
+    "rule": "ts-exported-function-return-type",
+    "description": "Local named re-export.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "function load() {return 1}\nexport {load as read};\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-ts-exported-function-return-type-pass-typical",
+    "rule": "ts-exported-function-return-type",
+    "description": "Constructor, arrow and callback.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "api.ts": "export class Adapter {constructor(value: string) { use(value) }}\nexport const run = () => list.map(function (v) {return v});\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-fail-typical",
+    "rule": "shell-unquoted-variable",
+    "description": "Redirection target.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "cat < $input\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-shell-unquoted-variable-pass-typical",
+    "rule": "shell-unquoted-variable",
+    "description": "Assignment, case and for list.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "run.sh": "dir=$base\ncase $dir in a) echo \"${dir}\";; esac\nfor v in $list; do echo \"$v\"; done\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-fail-typical",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Context manager alias.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "import tarfile as tf\nwith tf.open(n) as archive:\n    archive.extractall(path)\n"
+      }
+    }
+  },
+  {
+    "id": "issue121-py-unsafe-tar-extractall-pass-typical",
+    "rule": "py-unsafe-tar-extractall",
+    "description": "Member validator.",
+    "input": {
+      "kind": "rule",
+      "files": {
+        "archive.py": "with tarfile.open(n) as archive:\n    validate_members(archive.getmembers())\n    archive.extractall(path)\n"
+      }
+    }
+  }
+]

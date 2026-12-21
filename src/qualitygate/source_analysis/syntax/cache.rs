@@ -6,6 +6,7 @@ use super::{
     python_calls::Call,
     review::{self, ChangedCall, NativeFacts, Parsed},
 };
+use crate::source_analysis::native_sites::Site;
 use crate::source_analysis::rust_functions::Functions;
 use anyhow::{Result, ensure};
 use std::{
@@ -33,6 +34,7 @@ struct State {
     python: InputCache<[Call]>,
     changed: InputCache<[ChangedCall]>,
     native: InputCache<NativeFacts>,
+    contextual: InputCache<[Site]>,
     rust_functions: InputCache<Functions>,
     bytes: usize,
 }
@@ -156,6 +158,28 @@ pub(crate) fn native_facts(
         Some((language, lines)),
         |s| &mut s.native,
         || collect().map(Arc::new),
+    )
+}
+
+/// Only positions from a complete local analysis are shared. The configured
+/// protocol fields and the baseline-dependent layout comparison stay outside.
+pub(crate) fn context_sites(
+    cache: Option<&Cache>,
+    path: &str,
+    language: &'static str,
+    bytes: &[u8],
+    lines: &BTreeSet<usize>,
+    deadline: Instant,
+    collect: impl FnOnce() -> Result<Vec<Site>>,
+) -> Result<Arc<[Site]>> {
+    derived_facts(
+        cache,
+        path,
+        bytes,
+        deadline,
+        Some((language, lines)),
+        |s| &mut s.contextual,
+        || collect().map(Arc::from),
     )
 }
 
@@ -344,6 +368,7 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
         + state.python.len()
         + state.changed.len()
         + state.native.len()
+        + state.contextual.len()
         + state.rust_functions.len()
         >= max_entries
         || state.bytes.saturating_add(charge) > max_bytes
@@ -356,6 +381,7 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
             .or_else(|| state.python.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.changed.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.native.pop_first().map(|(_, (_, size))| size))
+            .or_else(|| state.contextual.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.rust_functions.pop_first().map(|(_, (_, size))| size));
         let Some(removed) = removed else {
             return false;
@@ -738,7 +764,7 @@ mod tests {
                 review::parse(input, "cpp", path, deadline())
             })?;
             let mut facts = NativeFacts {
-                visited: parsed.native_positions()?.visited,
+                visited: parsed.native_positions(deadline())?.visited,
                 ..Default::default()
             };
             // Empty groups with reserved capacity must still pay for storage.

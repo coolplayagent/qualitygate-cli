@@ -241,6 +241,7 @@ const INPUT_LANGUAGES: &[&str] = &[
     "typescript",
     "go",
     "shell",
+    "yaml",
 ];
 const INPUT_CONCERNS: &[&str] = &[
     "coding",
@@ -793,14 +794,27 @@ impl Catalog {
         let standards = bundled_standards()?;
         let mut entries = BTreeMap::new();
         let mut mapped_inputs = BTreeSet::new();
-        for packaged in packaged_rules()? {
-            let rule: Builtin = crate::config::parse_yaml(&packaged.bytes).with_context(|| {
-                format!(
-                    "Invalid built-in skill rule: references/rules/{}/{}",
-                    packaged.package, packaged.path
-                )
-            })?;
-            mapped_inputs.extend(validate_builtin_standards(&rule, standards)?);
+        // Validate the entire installation, including packages outside the
+        // policy. Merge in discovery order so the first error stays stable.
+        let packages = packaged_rules()?;
+        let parsed = crate::check_planning::parallel::map(
+            &packages,
+            crate::check_planning::parallel::jobs(),
+            crate::check_planning::parallel::deadline(),
+            |packaged| {
+                let rule: Builtin =
+                    crate::config::parse_yaml(&packaged.bytes).with_context(|| {
+                        format!(
+                            "Invalid built-in skill rule: references/rules/{}/{}",
+                            packaged.package, packaged.path
+                        )
+                    })?;
+                let inputs = validate_builtin_standards(&rule, standards)?;
+                Ok((rule, inputs))
+            },
+        )?;
+        for (packaged, (rule, inputs)) in packages.into_iter().zip(parsed) {
+            mapped_inputs.extend(inputs);
             if !["core", "shared"].contains(&packaged.package.as_str())
                 && !config.rulesets.iter().any(|name| name == &packaged.package)
             {
