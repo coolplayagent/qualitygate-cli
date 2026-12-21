@@ -11,7 +11,7 @@ mod tests_in_source;
 mod typescript_registrations;
 pub use cache::Cache;
 pub(crate) use cache::{
-    TestSources, changed_calls, context_sites, native_facts, parse_cached,
+    NodeScan, TestSources, changed_calls, context_sites, native_facts, parse_cached,
     python_calls as cached_python_calls, review_tree, rust_functions as cached_rust_functions,
 };
 

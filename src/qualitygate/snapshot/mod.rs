@@ -4,6 +4,8 @@ mod changes;
 pub mod delivery;
 mod git;
 pub mod history;
+#[cfg(target_os = "linux")]
+mod input_events;
 mod input_guard;
 mod io_workers;
 mod limits;
@@ -16,7 +18,7 @@ pub mod test_overlay;
 mod worktree;
 pub use changes::{Change, compare as compare_files};
 pub use git::{read_commit, read_commit_with_options, resolve_commit, run_git};
-pub use input_guard::InputGuard;
+pub use input_guard::{CommandBoundary, InputGuard};
 pub use limits::CaptureOptions;
 pub use scope_index::ScopeIndex;
 
@@ -128,6 +130,91 @@ fn content_digest_until(
     }
     changes::check_deadline(deadline)?;
     Ok(format!("sha256:{:x}", hash.finalize()))
+}
+
+/// Preserve the exact field order of the original JSON object, including
+/// builds that unify serde_json's preserve_order feature (e.g. Bazel).
+#[derive(serde::Serialize)]
+struct Verification<'a> {
+    context: &'a str,
+    base_context: &'a str,
+    scope: &'a crate::domain::check_scope::ScopeEvidence,
+    path_filter: Option<&'a str>,
+    changes: &'a BTreeMap<String, Change>,
+}
+
+/// Default serde_json maps sort keys recursively. Stream the expensive line
+/// sets by reference while using the same ordering for nested scope fields.
+#[derive(serde::Serialize)]
+struct SortedVerification<'a> {
+    base_context: &'a str,
+    #[serde(serialize_with = "serialize_changes")]
+    changes: &'a BTreeMap<String, Change>,
+    context: &'a str,
+    path_filter: Option<&'a str>,
+    scope: serde_json::Value,
+}
+
+fn serialize_changes<S: serde::Serializer>(
+    changes: &BTreeMap<String, Change>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Ordered<'a> {
+        added_lines: &'a std::collections::BTreeSet<usize>,
+        kind: &'a str,
+        old_path: &'a Option<String>,
+        removed_lines: &'a std::collections::BTreeSet<usize>,
+    }
+    serializer.collect_map(changes.iter().map(|(name, change)| {
+        let Change {
+            kind,
+            old_path,
+            added_lines,
+            removed_lines,
+        } = change;
+        (
+            name,
+            Ordered {
+                added_lines,
+                kind,
+                old_path,
+                removed_lines,
+            },
+        )
+    }))
+}
+
+impl Verification<'_> {
+    fn digest(&self, deadline: Option<std::time::Instant>) -> Result<String> {
+        use std::io::{BufWriter, Write};
+        changes::check_deadline(deadline)?;
+        let mut hash = Sha256::new();
+        {
+            let mut writer = BufWriter::with_capacity(64 * 1024, &mut hash);
+            let order = serde_json::Map::from_iter([
+                ("context".to_owned(), serde_json::Value::Null),
+                ("base_context".to_owned(), serde_json::Value::Null),
+            ]);
+            if order.keys().next().is_some_and(|key| key == "context") {
+                serde_json::to_writer(&mut writer, self)?;
+            } else {
+                serde_json::to_writer(
+                    &mut writer,
+                    &SortedVerification {
+                        base_context: self.base_context,
+                        changes: self.changes,
+                        context: self.context,
+                        path_filter: self.path_filter,
+                        scope: serde_json::to_value(self.scope)?,
+                    },
+                )?;
+            }
+            writer.flush()?;
+        }
+        changes::check_deadline(deadline)?;
+        Ok(format!("sha256:{:x}", hash.finalize()))
+    }
 }
 
 pub async fn capture(root: &Path, selection: &Selection) -> Result<Snapshot> {
@@ -246,11 +333,16 @@ async fn capture_inner(
             execution_context_digest: context_digest.clone(),
             empty_delivery: changes.is_empty(),
         };
-        let verification_digest = Some(digest(&serde_json::to_vec(&serde_json::json!({
-            "context":context_digest,
-            "base_context":content_digest_until(&base_files, deadline)?,
-            "scope":scope_evidence,"path_filter":path_filter,"changes":changes
-        }))?));
+        let verification_digest = Some(
+            Verification {
+                context: &context_digest,
+                base_context: &content_digest_until(&base_files, deadline)?,
+                scope: &scope_evidence,
+                path_filter: path_filter.as_deref(),
+                changes: &changes,
+            }
+            .digest(deadline)?,
+        );
         Ok(Snapshot {
             scope_evidence,
             root,
@@ -309,11 +401,14 @@ fn materialize_files(files: &BTreeMap<String, File>) -> Result<Materialized> {
     if files.len() > MAX_FILES {
         anyhow::bail!("Snapshot I/O exceeds the file-count limit");
     }
-    let directory = Materialized::new(
-        tempfile::Builder::new()
-            .prefix("qualitygate-snapshot-")
-            .tempdir()?,
-    )?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("qualitygate-snapshot-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let directory = Materialized::new(builder.tempdir()?)?;
     let mut parents = std::collections::BTreeSet::new();
     for name in files.keys() {
         if std::time::Instant::now() >= deadline {

@@ -7,6 +7,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Only a small, literal policy/task bootstrap can restrict Git's listing.
+/// Keep the selector and limits authoritative even for this smaller listing.
+pub(super) fn inventory_args<'a>(
+    mut args: Vec<&'a str>,
+    options: &'a super::CaptureOptions,
+) -> Vec<&'a str> {
+    if let Some(include) = options.include.as_deref()
+        && (1..=2).contains(&include.len())
+        && include.iter().all(|name| {
+            !name.is_empty()
+                && name.len() <= 1024
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+                && crate::paths::relative(Path::new(name)).is_ok_and(|path| path == *name)
+        })
+    {
+        args.push("--");
+        args.extend(include.iter().map(String::as_str));
+    }
+    args
+}
+
 pub async fn run_git(root: &Path, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>> {
     run_git_timeout(root, args, input, Duration::from_secs(30)).await
 }
@@ -158,7 +181,8 @@ pub(super) async fn resolved_tree(
     if !valid_oid(id) {
         bail!("Expected a resolved Git commit ID");
     }
-    let listing = run_git(root, &["ls-tree", "-r", "-z", id], None).await?;
+    let args = inventory_args(vec!["ls-tree", "-r", "-z", id], &acquisition.options);
+    let listing = run_git(root, &args, None).await?;
     read_entries(root, listing, false, acquisition).await
 }
 
@@ -166,7 +190,8 @@ pub(super) async fn read_index(
     root: &Path,
     acquisition: &Acquisition,
 ) -> Result<BTreeMap<String, File>> {
-    let listing = run_git(root, &["ls-files", "--stage", "-z"], None).await?;
+    let args = inventory_args(vec!["ls-files", "--stage", "-z"], &acquisition.options);
+    let listing = run_git(root, &args, None).await?;
     read_entries(root, listing, true, acquisition).await
 }
 
@@ -350,7 +375,14 @@ async fn read_entries(
     let input = requests(&entries);
     let sizes = {
         let _permit = acquisition.permits.acquire().await?;
-        run_git(root, &["cat-file", "--batch-check"], Some(input)).await?
+        // The runner writes the complete bounded request and closes stdin.
+        // No caller waits for individual header or blob round trips.
+        run_git(
+            root,
+            &["cat-file", "--batch-check", "--buffer"],
+            Some(input),
+        )
+        .await?
     };
     let budget = acquisition.options.max_bytes;
     let file_budget = acquisition.options.max_file_bytes;
@@ -369,8 +401,12 @@ async fn read_entries(
             let permits = acquisition.permits.clone();
             tasks.spawn(async move {
                 let _permit = permits.acquire_owned().await?;
-                let output =
-                    run_git(&root, &["cat-file", "--batch"], Some(requests(&batch))).await?;
+                let output = run_git(
+                    &root,
+                    &["cat-file", "--batch", "--buffer"],
+                    Some(requests(&batch)),
+                )
+                .await?;
                 tokio::task::spawn_blocking(move || blobs(batch, &output, deadline)).await?
             });
         }

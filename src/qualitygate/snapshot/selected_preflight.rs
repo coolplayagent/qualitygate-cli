@@ -163,7 +163,12 @@ async fn index(root: &Path, deadline: Instant) -> Result<Vec<Entry>> {
             .iter()
             .flat_map(|(_, oid)| oid.bytes().chain(*b"\n"))
             .collect();
-        let sizes = run_git(root, &["cat-file", "--batch-check"], Some(input)).await?;
+        let sizes = run_git(
+            root,
+            &["cat-file", "--batch-check", "--buffer"],
+            Some(input),
+        )
+        .await?;
         let sizes: Vec<_> = std::str::from_utf8(&sizes)?.lines().collect();
         ensure!(
             sizes.len() == chunk.len(),

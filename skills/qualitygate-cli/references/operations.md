@@ -198,6 +198,27 @@ project tools. Before running it, report the repository root, selector, profile,
 task, policy reference, and whether it can access networked tools. Use the [Skill workspace](#skill-workspace) for check evidence.
 Honor an explicitly requested output destination.
 
+### Measuring a slow full check
+
+Time the whole CLI process. Retain the JSON report and command logs from
+each run. Compare the same selector, base, profile, rules, command plan,
+snapshot budgets, CPU allocation and temporary filesystem. Include the first
+run and alternate version order on repeats. Check both snapshot digests,
+the required checks, exit status, diagnostics and raw evidence. The rules
+digest binds the engine version, so verify it against the matching engine
+and policy for each release.
+
+Inspect each command's `execution.duration_ms` and the probes under
+`metadata.tools`. The elapsed time also includes snapshot capture, input
+checks, built-in rules, reporting and final verification. These phases can
+overlap. Keep incomplete runs separate from complete checks with violations.
+
+Starting in v1.15.0, Linux can track accesses in large private command
+workspaces on ext filesystems and tmpfs. If kernel notification support or
+capacity is unavailable, the CLI directly verifies the inputs. Both paths
+run every planned command and probe, then verify all inputs at completion.
+Keep existing checks and timeouts when diagnosing a slow run.
+
 ## Tasks, trust, and manual evidence
 
 For a task that requires trusted policy or manual evidence, keep trust inputs

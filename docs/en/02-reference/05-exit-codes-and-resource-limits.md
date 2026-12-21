@@ -60,6 +60,19 @@ or a fact too large to retain causes normal parsing under the existing deadline;
 cache hits also obey that deadline. These retention limits do not bound total
 process memory or turn parse failures into successful evidence.
 
+Command input verification has a 30-second budget per boundary. Linux can
+observe private execution directories on ext-family filesystems and tmpfs
+starting at 1,024 inputs. Inode registration gets at most five seconds of
+the initial budget. Observation uses at most 16,384 directories, eight
+directory notification queues, 200,000 events per drain and a mount table
+smaller than 1 MiB. A handoff taking 50 ms or longer, including time waiting
+for the worker, requires another ordinary check. Unsupported filesystems,
+insufficient watch capacity, unexpected
+notifications and lost events force direct verification within the same
+budget. This feature needs no additional privileges or policy settings.
+Existing command timeouts still apply independently. Total runtime depends
+on the selected sources, storage, hardware and external commands.
+
 Snapshot capture and both budget preflights preserve whitespace in the repository
 root, removing only Git's output terminator. The same named ref resolves once per
 acquisition. The final source recheck resolves it anew. Equal resolved commit

@@ -54,6 +54,261 @@ async fn successful_process_and_nonzero_exit_have_distinct_verdicts_with_retaine
 }
 
 #[tokio::test]
+async fn adjacent_commands_share_frozen_dependencies_but_keep_their_own_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut selected = crate::application::test_support::snapshot(tmp.path());
+    for path in [
+        "Cargo.toml",
+        "src/artifact.rs",
+        "python/requirements.txt",
+        "java/pom.xml",
+    ] {
+        selected.files.insert(
+            path.to_owned(),
+            snapshot::File {
+                bytes: path.as_bytes().to_vec(),
+                executable: false,
+            },
+        );
+    }
+    selected.identity.content_digest = snapshot::content_digest(&selected.files);
+    let snapshot = Arc::new(selected);
+    let (workspace, guard) = snapshot::InputGuard::materialize(Arc::clone(&snapshot))
+        .await
+        .unwrap();
+    let mut commands = Sequence::new(&guard, workspace.path(), &snapshot);
+    let mut environments = Vec::new();
+    for argv in [
+        &["git", "--version"],
+        &["git", "--qualitygate-invalid-option"],
+    ] {
+        let artifacts = tempfile::tempdir().unwrap();
+        let outcome = commands
+            .run(&check(argv), artifacts.path(), None, None)
+            .await;
+        let result = outcome.check_result;
+        assert_eq!(result.execution.status, ExecutionStatus::Completed);
+        assert_eq!(result.execution.artifacts.len(), 2);
+        assert_eq!(result.execution.argv, argv);
+        assert!(commands.verified.is_some());
+        assert_eq!(result.metadata["input_integrity"]["before"], "verified");
+        assert_eq!(result.metadata["input_integrity"]["after"], "verified");
+        let environment = &result.metadata["environment"];
+        assert_eq!(
+            environment["dependency_inputs"].as_object().unwrap().len(),
+            3
+        );
+        assert_eq!(
+            environment["dependency_inputs"]["python/requirements.txt"],
+            snapshot::digest(b"python/requirements.txt")
+        );
+        environments.push(environment.clone());
+    }
+    assert_eq!(environments[0], environments[1]);
+    let mut missing = check(&["git", "--version"]);
+    missing.required_env = vec!["QUALITYGATE_SEQUENCE_MISSING=ENV".into()];
+    let blocked = commands
+        .run(&missing, tmp.path(), None, None)
+        .await
+        .check_result;
+    assert_eq!(blocked.execution.status, ExecutionStatus::Blocked);
+    assert!(commands.verified.is_none());
+    let source = workspace.path().join("Cargo.toml");
+    let original = std::fs::metadata(&source).unwrap().permissions();
+    let mut changed = original.clone();
+    changed.set_readonly(true);
+    std::fs::set_permissions(&source, changed).unwrap();
+    let blocked = commands
+        .run(&check(&["git", "--version"]), tmp.path(), None, None)
+        .await
+        .check_result;
+    std::fs::set_permissions(&source, original).unwrap();
+    assert_eq!(blocked.execution.status, ExecutionStatus::Blocked);
+    assert_eq!(blocked.metadata["input_integrity"]["before"], "invalid");
+    assert!(blocked.execution.started_at_ms.is_none());
+    assert!(guard.verify_all().await.is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn large_command_workspace_blocks_a_mutating_probe_and_all_followers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut selected = crate::application::test_support::snapshot(tmp.path());
+    for i in 0..1024 {
+        selected.files.insert(
+            format!("src/n{i}"),
+            snapshot::File {
+                bytes: b"initial\n".to_vec(),
+                executable: false,
+            },
+        );
+    }
+    selected.identity.content_digest = snapshot::content_digest(&selected.files);
+    let snapshot = Arc::new(selected);
+    let (workspace, guard) = snapshot::InputGuard::materialize(Arc::clone(&snapshot))
+        .await
+        .unwrap();
+    let mut commands = Sequence::new(&guard, workspace.path(), &snapshot);
+    let first = check(&["sh", "-c", "cat src/n1 > output"]);
+    let recorded = commands
+        .run(&first, tmp.path(), None, None)
+        .await
+        .check_result;
+    assert_eq!(recorded.verdict, Some(Verdict::Pass));
+    let mut changed = check(&["sh", "-c", "touch should-not-run"]);
+    changed.id = "mutating-probe".into();
+    changed.tools = vec![
+        serde_json::from_value(json!({
+            "id":"source-mutator",
+            "argv":["sh","-c","printf 'changed\\n' > src/n1023; printf 'fixture 1.0\\n'"]
+        }))
+        .unwrap(),
+    ];
+    let result = commands
+        .run(&changed, tmp.path(), None, None)
+        .await
+        .check_result;
+    assert_eq!(result.execution.status, ExecutionStatus::Blocked);
+    assert_eq!(result.metadata["input_integrity"]["after"], "invalid");
+    assert!(!workspace.path().join("should-not-run").exists());
+    std::fs::write(workspace.path().join("src/n1023"), "initial\n").unwrap();
+    let blocked = commands
+        .run(&first, tmp.path(), None, None)
+        .await
+        .check_result;
+    assert_eq!(blocked.metadata["input_integrity"]["before"], "invalid");
+    assert!(blocked.execution.started_at_ms.is_none());
+    assert!(guard.verify_all().await.is_err());
+}
+
+#[tokio::test]
+async fn adjacent_commands_must_reprobe_tool_pins_and_recheck_output_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut selected = crate::application::test_support::snapshot(tmp.path());
+    selected.files.insert(
+        "source.rs".into(),
+        snapshot::File {
+            bytes: b"fn main() {}\n".to_vec(),
+            executable: false,
+        },
+    );
+    selected.identity.content_digest = snapshot::content_digest(&selected.files);
+    let snapshot = Arc::new(selected);
+    let (workspace, guard) = snapshot::InputGuard::materialize(Arc::clone(&snapshot))
+        .await
+        .unwrap();
+    let mut sequence = Sequence::new(&guard, workspace.path(), &snapshot);
+    let probe =
+        |arg: &str| serde_json::from_value(json!([{"id":"producer","argv":["git",arg]}])).unwrap();
+    let mut first = check(&["git", "--version"]);
+    first.tools = probe("--version");
+    let result = sequence
+        .run(&first, tmp.path(), None, None)
+        .await
+        .check_result;
+    assert_eq!(result.verdict, Some(Verdict::Pass));
+    let pin = &result.metadata["tools"][0]["version"];
+    assert!(pin.as_str().unwrap().starts_with("git version "));
+
+    let mut inventory = first.clone();
+    inventory.id = "inventory".into();
+    inventory.tools = probe("--exec-path");
+    inventory.reports = serde_json::from_value(json!([{
+        "path":"result.xml", "format":"junit",
+        "inventory":{"runner":"google_test","tool_id":"producer","tool_version":pin,"paths":["source.rs"]}
+    }])).unwrap();
+    let mut facts = first.clone();
+    facts.id = "facts".into();
+    facts.tools = probe("--exec-path");
+    facts.tool_facts = Some(serde_json::from_value(json!({
+        "adapter":"tool_facts", "schema":"function_metric", "path":"facts.json",
+        "tool_id":"producer","tool_version":pin,"paths":["source.rs"],"scope":{"project":"sample"}
+    })).unwrap());
+    let mut collision = first;
+    collision.id = "collision".into();
+    collision.reports =
+        serde_json::from_value(json!([{"path":"source.rs","format":"diagnostics"}])).unwrap();
+    for (check, reason) in [
+        (inventory, "pinned test inventory"),
+        (facts, "pinned fact output"),
+        (collision, "overwrite a checked input"),
+    ] {
+        let result = sequence
+            .run(&check, tmp.path(), None, None)
+            .await
+            .check_result;
+        assert_eq!(result.execution.status, ExecutionStatus::ToolError);
+        assert_eq!(result.verdict, None);
+        assert!(result.execution.started_at_ms.is_none());
+        assert!(
+            result.execution.reason.as_deref().unwrap().contains(reason),
+            "{:?}",
+            result.execution.reason
+        );
+        assert_eq!(
+            &result.metadata["tools"][0]["version"] == pin,
+            check.id == "collision"
+        );
+        assert_eq!(result.metadata["input_integrity"]["after"], "verified");
+    }
+    guard.verify_all().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_commands_require_fresh_invocation_parser_and_coverage_evidence() {
+    let mut command = check(&["git", "--use-existing-coverage", "src/lib.rs"]);
+    command.tools =
+        serde_json::from_value(json!([{"id":"producer","argv":["sh","-c","printf fixture"]}]))
+            .unwrap();
+    command.tool_facts = Some(
+        serde_json::from_value(json!({
+            "adapter":"crapper","schema":"function_metric","path":"facts.edn",
+            "tool_id":"producer","tool_version":"fixture","paths":["src/lib.rs"],
+            "scope":{"project":"sample"},"coverage_producer":"coverage"
+        }))
+        .unwrap(),
+    );
+    let mut invalid = command.clone();
+    invalid.argv.pop();
+    let mut missing_coverage = command.clone();
+    missing_coverage.tools.push(
+        serde_json::from_value(json!({
+            "id":"tree-sitter-language-pack", "argv":["sh","-c",
+                format!("printf '%s' '{}'",crate::tool_evidence::contracts::LANGUAGE_PACK_VERSION)]
+        }))
+        .unwrap(),
+    );
+    for (check, expected, reason) in [
+        (
+            invalid,
+            ExecutionStatus::Blocked,
+            "Fact producer invocation is invalid",
+        ),
+        (
+            command,
+            ExecutionStatus::ToolError,
+            "language-pack version probe",
+        ),
+        (
+            missing_coverage,
+            ExecutionStatus::ToolError,
+            "independently validated coverage",
+        ),
+    ] {
+        let result = run(&check, None).await;
+        assert_eq!(result.execution.status, expected);
+        assert!(result.execution.started_at_ms.is_none());
+        assert_eq!(result.verdict, None);
+        assert!(
+            result.execution.reason.as_deref().unwrap().contains(reason),
+            "{:?}",
+            result.execution.reason
+        );
+    }
+}
+
+#[tokio::test]
 async fn missing_prerequisites_block_execution_instead_of_becoming_violations() {
     let mut missing_argument = check(&["git", "--version"]);
     missing_argument.required_args = vec!["--required".into()];

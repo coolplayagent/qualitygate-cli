@@ -4,6 +4,100 @@ use qualitygate::snapshot::{self, CaptureOptions, Selection};
 use std::time::{Duration, Instant};
 
 #[test]
+fn full_profile_keeps_each_probe_and_independent_log_for_many_inputs() {
+    use serde_json::json;
+    use std::{collections::BTreeSet, fs};
+
+    let directory = fixture();
+    let root = directory.path();
+    for module in 0..4 {
+        let dir = root.join(format!("module-{module}"));
+        fs::create_dir(&dir).unwrap();
+        for item in 0..256 {
+            fs::write(
+                dir.join(format!("file-{item}")),
+                format!("{module}-{item}\n"),
+            )
+            .unwrap();
+        }
+    }
+    let checks = (0..4)
+        .map(|module| {
+            json!({
+                "id":format!("read-{module}"),
+                "cwd":format!("module-{module}"),
+                "argv":["git","hash-object","--no-filters","--","file-17"],
+                "tools":[{"id":"git","argv":["git","--version"]}]
+            })
+        })
+        .collect::<Vec<_>>();
+    let config = json!({"schema_version":1,"checks":checks});
+    fs::write(
+        root.join("qualitygate.yaml"),
+        serde_norway::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("Cargo.lock"), b"locked\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "large command inputs"]);
+    fs::write(root.join("module-2/file-17"), b"changed\n").unwrap();
+    git(root, &["add", "module-2/file-17"]);
+    let mut previous = None;
+    let mut paths = BTreeSet::new();
+    for selection in ["--staged", "--worktree"] {
+        let value = report(
+            &cli(
+                root,
+                &["check", selection, "--profile", "full", "--format", "json"],
+            ),
+            0,
+        );
+        assert_eq!(value["gate"]["complete"], true);
+        assert_eq!(value["plan"]["pending_delivery_checks"], json!([]));
+        let digest = &value["snapshot"]["content_digest"];
+        assert!(digest.is_string());
+        let checks = value["checks"].as_array().unwrap();
+        assert_eq!(checks.len(), 4);
+        let mut outputs = BTreeSet::new();
+        for check in checks {
+            let meta = &check["metadata"];
+            assert_eq!(meta["execution_snapshot"], value["snapshot"]);
+            assert_eq!(
+                meta["input_integrity"],
+                json!({"snapshot_digest":digest,"before":"verified","after":"verified"})
+            );
+            assert_eq!(
+                meta["environment"]["dependency_inputs"]["Cargo.lock"],
+                snapshot::digest(b"locked\n")
+            );
+            let tools = meta["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 1);
+            let tool = &tools[0];
+            assert_eq!(tool["snapshot_digest"], *digest);
+            assert_eq!(tool["exit_code"], 0);
+            let logs = check["execution"]["artifacts"].as_array().unwrap();
+            assert_eq!(logs.len(), 2);
+            for log in logs.iter().chain([&tool["stdout"], &tool["stderr"]]) {
+                let path = log["path"].as_str().unwrap();
+                assert!(paths.insert(path.to_owned()));
+                let bytes = fs::read(path).unwrap();
+                assert_eq!(log["bytes"], bytes.len());
+                assert_eq!(log["digest"], snapshot::digest(&bytes));
+            }
+            let stdout = logs
+                .iter()
+                .find(|log| log["path"].as_str().unwrap().ends_with("-stdout.log"))
+                .unwrap();
+            assert!(outputs.insert(stdout["digest"].as_str().unwrap().to_owned()));
+        }
+        if let Some(pair) = previous.replace((digest.clone(), outputs.clone())) {
+            assert_eq!(pair, (digest.clone(), outputs));
+        }
+    }
+    assert_eq!(paths.len(), 32);
+}
+
+#[test]
 fn legacy_large_blobs_are_acquired_explicitly_without_hiding_policy_or_source_changes() {
     let directory = fixture();
     let root = directory.path();

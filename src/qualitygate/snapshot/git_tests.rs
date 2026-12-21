@@ -15,6 +15,43 @@ fn size_line(size: usize) -> String {
 }
 
 #[test]
+fn only_literal_bootstrap_names_narrow_the_git_inventory() {
+    let args = vec!["ls-files", "-z"];
+    let mut options = crate::snapshot::CaptureOptions::default();
+    assert_eq!(inventory_args(args.clone(), &options), args);
+    for names in [
+        vec![],
+        vec!["a", "b", "c"],
+        vec!["**/*.toml"],
+        vec!["a", "b?"],
+        vec![""],
+        vec!["./a"],
+        vec!["a//b"],
+        vec!["../file"],
+        vec![".git/config"],
+        vec![":(exclude)x"],
+        vec!["/etc/passwd"],
+        vec!["d/策略"],
+    ] {
+        options.include = Some(names.into_iter().map(String::from).collect());
+        assert_eq!(inventory_args(args.clone(), &options), args);
+    }
+    options.include = Some(vec!["a".repeat(1025)]);
+    assert_eq!(inventory_args(args.clone(), &options), args);
+    options.include = Some(vec!["qualitygate.yaml".into(), "-tasks/path_2.yaml".into()]);
+    assert_eq!(
+        inventory_args(args, &options),
+        [
+            "ls-files",
+            "-z",
+            "--",
+            "qualitygate.yaml",
+            "-tasks/path_2.yaml"
+        ]
+    );
+}
+
+#[test]
 fn preflight_bounds_bytes_and_file_counts_before_acquiring_content() {
     let planned = batches(
         (0..5).map(|_| entry(0)).collect(),

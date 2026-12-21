@@ -361,11 +361,17 @@ cache retains no default-specific targets.
 
 `source_analysis::syntax::Cache` retains complete review trees by path,
 content digest and language. Path distinguishes TSX from TypeScript.
-Structural facts, call sites, native locations and trees share 4,096 slots
+Structural facts, call sites, native locations, symbol inventories and trees share 4,096 slots
 and a 32 MiB estimated retention budget. Tree charges account for source length and descendant count. This
 estimate does not bound process RSS. Oversized entries are evaluated without
 retention. A failed parse or a recovered shell tree never satisfies another
 check. Only identical edit selections can reuse completed changed-call facts.
+For Python, Go and Java, a completed traversal can retain the set of
+grammar symbols it visited. An exact path, language and content match can
+prove that none of a rule's candidate kinds occur, even after tree eviction.
+Any candidate requires the usual rule analysis. Only error-free trees whose
+full descendant count fits two work steps per node qualify. Failed scans,
+partial traversals and expired lookups cannot supply negative evidence.
 Each rule enforces its scope, deadline and diagnostic limits. Sorted leaf positions allow
 one search per new changed row instead of a tree-set search for every token.
 For a rule with fixed node kinds, the matcher keeps only those nodes and

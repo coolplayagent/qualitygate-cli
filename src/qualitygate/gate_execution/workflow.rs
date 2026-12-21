@@ -248,21 +248,17 @@ async fn run_prepared(
     let command_selections =
         command_applicability::select(&plan, &snapshot, &protected_paths, !invalid.is_empty())
             .await?;
-    let workspace = if plan.commands.iter().any(|check| {
+    let (workspace, input_guard) = if plan.commands.iter().any(|check| {
         command_selections[&check.id].execute
             && check.kind == config::CheckKind::Command
             && check.compatibility.is_none()
             && check.test_effectiveness.is_none()
     }) && invalid.is_empty()
     {
-        Some(snapshot::materialize_shared(Arc::clone(&snapshot)).await?)
+        let (workspace, guard) = snapshot::InputGuard::materialize(Arc::clone(&snapshot)).await?;
+        (Some(workspace), Some(guard))
     } else {
-        None
-    };
-    let input_guard = if let Some(workspace) = &workspace {
-        Some(snapshot::InputGuard::for_snapshot(workspace.path(), Arc::clone(&snapshot)).await?)
-    } else {
-        None
+        (None, None)
     };
     let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
     let ledger_now = config::policy_store::now()?;
@@ -299,7 +295,9 @@ async fn run_prepared(
         .iter()
         .map(|command| (command.id.as_str(), command))
         .collect();
+    let mut sequence = None;
     for id in &plan.order {
+        let previous = sequence.take();
         let mut produced = super::execution_outcome::ProducedEvidence::default();
         if id == crate::domain::language::ALLOW_LIST_CHECK && !plan.languages.is_empty() {
             let snapshot = Arc::clone(&snapshot);
@@ -471,16 +469,10 @@ async fn run_prepared(
                 .as_ref()
                 .and_then(|spec| spec.coverage_producer.as_ref())
                 .and_then(|id| rule_context.coverage.get(id));
-            let outcome = commands::execute_outcome(
-                command,
-                workspace.path(),
-                &directory,
-                &snapshot,
-                inputs,
-                None,
-                coverage,
-            )
-            .await;
+            let mut adjacent = previous
+                .unwrap_or_else(|| commands::Sequence::new(inputs, workspace.path(), &snapshot));
+            let outcome = adjacent.run(command, &directory, None, coverage).await;
+            sequence = Some(adjacent);
             produced = outcome.evidence;
             outcome.check_result
         } else {
@@ -559,7 +551,7 @@ async fn run_prepared(
         results.push(result);
     }
     if let Some(inputs) = &input_guard
-        && let Err(error) = inputs.verify().await
+        && let Err(error) = inputs.verify_all().await
     {
         invalid.push(format!("Execution inputs are invalid: {error:#}"));
     }

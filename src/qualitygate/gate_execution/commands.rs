@@ -42,18 +42,58 @@ pub(crate) async fn execute_outcome(
     deadline: Option<std::time::Instant>,
     coverage: Option<&crate::tool_evidence::contracts::CoverageEvidence>,
 ) -> ExecutionOutcome {
-    let mut evidence = ProducedEvidence::default();
-    let context = ExecutionInputs {
-        check,
-        workspace,
-        artifacts,
-        snapshot,
-        inputs,
-        deadline,
-        coverage,
-    };
-    let result = execute_guarded(context, &mut evidence).await;
-    ExecutionOutcome::new(result, evidence)
+    Sequence::new(inputs, workspace, snapshot)
+        .run(check, artifacts, deadline, coverage)
+        .await
+}
+
+/// A command's successful postcondition can be the starting boundary of
+/// the immediately following command in the same sequential workspace.
+/// Drop this object across any intervening operation or other workspace.
+pub(crate) struct Sequence<'a> {
+    guard: &'a snapshot::InputGuard,
+    workspace: &'a Path,
+    snapshot: &'a Arc<snapshot::Snapshot>,
+    environment: tokio::sync::OnceCell<serde_json::Value>,
+    verified: Option<snapshot::CommandBoundary>,
+}
+
+impl<'a> Sequence<'a> {
+    pub(crate) fn new(
+        guard: &'a snapshot::InputGuard,
+        workspace: &'a Path,
+        snapshot: &'a Arc<snapshot::Snapshot>,
+    ) -> Self {
+        Self {
+            guard,
+            workspace,
+            snapshot,
+            environment: tokio::sync::OnceCell::new(),
+            verified: None,
+        }
+    }
+
+    pub(crate) async fn run(
+        &mut self,
+        check: &CommandCheck,
+        artifacts: &Path,
+        deadline: Option<std::time::Instant>,
+        coverage: Option<&crate::tool_evidence::contracts::CoverageEvidence>,
+    ) -> ExecutionOutcome {
+        let mut evidence = ProducedEvidence::default();
+        let context = ExecutionInputs {
+            check,
+            workspace: self.workspace,
+            artifacts,
+            snapshot: self.snapshot,
+            inputs: self.guard,
+            environment: &self.environment,
+            deadline,
+            coverage,
+        };
+        let result = execute_guarded(context, &mut evidence, &mut self.verified).await;
+        ExecutionOutcome::new(result, evidence)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +103,7 @@ struct ExecutionInputs<'a> {
     artifacts: &'a Path,
     snapshot: &'a Arc<snapshot::Snapshot>,
     inputs: &'a snapshot::InputGuard,
+    environment: &'a tokio::sync::OnceCell<serde_json::Value>,
     deadline: Option<std::time::Instant>,
     coverage: Option<&'a crate::tool_evidence::contracts::CoverageEvidence>,
 }
@@ -70,7 +111,9 @@ struct ExecutionInputs<'a> {
 async fn execute_guarded(
     context: ExecutionInputs<'_>,
     evidence: &mut ProducedEvidence,
+    verified: &mut Option<snapshot::CommandBoundary>,
 ) -> CheckResult {
+    let previous = verified.take();
     let ExecutionInputs { check, inputs, .. } = context;
     if let Some(spec) = &check.tool_facts
         && let Err(error) =
@@ -106,7 +149,7 @@ async fn execute_guarded(
             .insert("required_env_missing".into(), serde_json::json!(missing));
         return result;
     }
-    if let Err(error) = inputs.verify().await {
+    if let Err(error) = inputs.before_command(previous).await {
         let mut result = CheckResult::pending(
             &check.id,
             check.required,
@@ -120,8 +163,9 @@ async fn execute_guarded(
         return result;
     }
     let mut result = execute_checked(context, evidence).await;
-    match inputs.verify().await {
-        Ok(()) => {
+    match inputs.after_command().await {
+        Ok(boundary) => {
+            *verified = Some(boundary);
             result.metadata.insert("input_integrity".into(), serde_json::json!({"snapshot_digest":inputs.digest,"before":"verified","after":"verified"}));
         }
         Err(error) => {
@@ -141,6 +185,41 @@ async fn execute_guarded(
     result
 }
 
+/// Dependency digests belong to this immutable snapshot. Executables, tool
+/// probes and all mutable evidence are still checked for every invocation.
+fn command_environment(snapshot: &snapshot::Snapshot) -> serde_json::Value {
+    let (os, arch) = crate::env::platform();
+    let dependency_inputs: std::collections::BTreeMap<_, _> = snapshot
+        .files
+        .iter()
+        .filter(|(name, _)| {
+            Path::new(name).file_name().is_some_and(|name| {
+                [
+                    "Cargo.lock",
+                    "Cargo.toml",
+                    "pom.xml",
+                    "pyproject.toml",
+                    "requirements.txt",
+                    "poetry.lock",
+                    "uv.lock",
+                    "Pipfile.lock",
+                    "package.json",
+                    "package-lock.json",
+                    "yarn.lock",
+                    "pnpm-lock.yaml",
+                    "go.mod",
+                    "go.sum",
+                    "gradle.lockfile",
+                ]
+                .iter()
+                .any(|known| name == *known)
+            })
+        })
+        .map(|(name, file)| (name, snapshot::digest(&file.bytes)))
+        .collect();
+    serde_json::json!({"os":os,"architecture":arch,"qualitygate_version":env!("CARGO_PKG_VERSION"),"dependency_inputs":dependency_inputs})
+}
+
 async fn execute_checked(
     context: ExecutionInputs<'_>,
     evidence: &mut ProducedEvidence,
@@ -151,6 +230,7 @@ async fn execute_checked(
         artifacts,
         snapshot,
         inputs,
+        environment,
         deadline,
         coverage,
     } = context;
@@ -217,36 +297,24 @@ async fn execute_checked(
         "execution_snapshot".into(),
         serde_json::json!(snapshot.identity),
     );
-    let (os, arch) = crate::env::platform();
-    let dependency_inputs: std::collections::BTreeMap<_, _> = snapshot
-        .files
-        .iter()
-        .filter(|(name, _)| {
-            Path::new(name).file_name().is_some_and(|name| {
-                [
-                    "Cargo.lock",
-                    "Cargo.toml",
-                    "pom.xml",
-                    "pyproject.toml",
-                    "requirements.txt",
-                    "poetry.lock",
-                    "uv.lock",
-                    "Pipfile.lock",
-                    "package.json",
-                    "package-lock.json",
-                    "yarn.lock",
-                    "pnpm-lock.yaml",
-                    "go.mod",
-                    "go.sum",
-                    "gradle.lockfile",
-                ]
-                .iter()
-                .any(|known| name == *known)
-            })
+    let metadata = environment
+        .get_or_try_init(|| {
+            let snapshot = Arc::clone(snapshot);
+            tokio::task::spawn_blocking(move || command_environment(&snapshot))
         })
-        .map(|(name, file)| (name, snapshot::digest(&file.bytes)))
-        .collect();
-    result.metadata.insert("environment".into(), serde_json::json!({"os":os,"architecture":arch,"qualitygate_version":env!("CARGO_PKG_VERSION"),"dependency_inputs":dependency_inputs}));
+        .await;
+    match metadata {
+        Ok(value) => {
+            result.metadata.insert("environment".into(), value.clone());
+        }
+        Err(error) => {
+            result.block(
+                ExecutionStatus::ToolError,
+                format!("Cannot collect command environment: {error}"),
+            );
+            return result;
+        }
+    }
     let tools = match crate::gate_execution::tool_evidence::collect_until(
         check,
         workspace,

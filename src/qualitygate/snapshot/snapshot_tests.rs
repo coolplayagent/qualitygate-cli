@@ -1,6 +1,73 @@
 use super::*;
 use std::collections::BTreeSet;
 
+#[test]
+fn streamed_verification_matches_the_original_wire_identity() {
+    let changes = BTreeMap::from([
+        (
+            "src/引号\".go".to_owned(),
+            Change {
+                kind: "renamed".into(),
+                old_path: Some("source/old.go".into()),
+                added_lines: (1..=32_768).collect(),
+                removed_lines: BTreeSet::from([1, 9, 324]),
+            },
+        ),
+        (
+            "a.rs".to_owned(),
+            Change {
+                kind: "added".into(),
+                old_path: None,
+                added_lines: BTreeSet::from([2]),
+                removed_lines: BTreeSet::new(),
+            },
+        ),
+    ]);
+    let mut scope = crate::domain::check_scope::ScopeEvidence {
+        changed_lines: 32_769,
+        changed_files: changes.keys().cloned().collect(),
+        exclude: vec!["out/**".to_owned()],
+        excluded_paths: vec!["out/image.jpg".to_owned()],
+        execution_context_digest: digest(b"current"),
+        ..Default::default()
+    };
+    scope.resource_exclusions.record(
+        "out/image.jpg",
+        crate::domain::resource_exclusions::Reason::Explicit,
+        MAX_FILES,
+    );
+    let base_context = digest(b"base");
+    for mode in [
+        crate::domain::check_scope::CheckScope::Delivery,
+        crate::domain::check_scope::CheckScope::Repository,
+    ] {
+        scope.mode = mode;
+        for path_filter in [None, Some("src")] {
+            let context = &scope.execution_context_digest;
+            let original = serde_json::json!({
+                "context": context, "base_context": base_context,
+                "scope": scope, "path_filter": path_filter, "changes": changes,
+            });
+            let verification = Verification {
+                context,
+                base_context: &base_context,
+                scope: &scope,
+                path_filter,
+                changes: &changes,
+            };
+            assert_eq!(
+                verification.digest(None).unwrap(),
+                digest(&serde_json::to_vec(&original).unwrap())
+            );
+            assert!(
+                verification
+                    .digest(Some(std::time::Instant::now()))
+                    .is_err()
+            );
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn materialization_rejects_native_case_aliases_before_execution() {
@@ -315,6 +382,50 @@ async fn capture_and_preflights_preserve_whitespace_at_the_repository_boundary()
                 .all(|row| row.reference == expected && row.total_bytes == 4)
         );
     }
+}
+
+#[tokio::test]
+async fn literal_bootstrap_preserves_untracked_and_deleted_inputs_and_full_inventory() {
+    let root = repository().await;
+    let root = root.path();
+    std::fs::create_dir(root.join("meta")).unwrap();
+    std::fs::write(root.join("meta/task.yaml"), "local\n").unwrap();
+    std::fs::write(root.join("file.txt.other"), "other\n").unwrap();
+    std::fs::remove_file(root.join("file.txt")).unwrap();
+    let options = CaptureOptions {
+        include: Some(vec!["file.txt".into(), "meta/task.yaml".into()]),
+        ..Default::default()
+    };
+    let worktree = Selection::Worktree {
+        base: "HEAD".into(),
+    };
+    let boot = capture_with_options(root, &worktree, &options)
+        .await
+        .unwrap();
+    assert_eq!(boot.base_files["file.txt"].bytes, b"old\n");
+    assert_eq!(boot.changes["file.txt"].kind, "deleted");
+    assert_eq!(boot.files["meta/task.yaml"].bytes, b"local\n");
+    assert_eq!(boot.files.len(), 1);
+    assert!(boot.scope_evidence.excluded_paths.is_empty());
+    let staged = capture_with_options(root, &Selection::Staged, &options)
+        .await
+        .unwrap();
+    assert_eq!(staged.files.len(), 1);
+    assert_eq!(staged.files["file.txt"].bytes, b"old\n");
+    let full = capture(root, &worktree).await.unwrap();
+    assert_eq!(full.files["file.txt.other"].bytes, b"other\n");
+    let glob = capture_with_options(
+        root,
+        &worktree,
+        &CaptureOptions {
+            include: Some(vec!["**/*.yaml".into()]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(glob.base_files.is_empty());
+    assert_eq!(glob.identity.content_digest, boot.identity.content_digest);
 }
 
 #[tokio::test]

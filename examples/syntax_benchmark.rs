@@ -25,6 +25,14 @@ const NATIVE: &[&str] = &[
     "c-timer-missing-data",
 ];
 
+const GO_RULES: &[&str] = &[
+    "go-dot-import",
+    "go-import-alias",
+    "go-relative-import-path",
+    "go-unchecked-type-assertion",
+    "go-switch-missing-default",
+];
+
 fn measure<T: Eq>(name: &str, reference: &T, mut work: impl FnMut() -> T) {
     for _ in 0..3 {
         assert!(work() == *reference, "warmup changed {name}");
@@ -72,9 +80,20 @@ fn snapshot(count: usize, extension: &str, source: &str) -> Snapshot {
     }
 }
 
-/// Each file has one expected hit per selected rule. Time the complete
-/// diagnostic path and compare ordered fingerprints outside the timed region.
+/// Existing dense workloads require one hit per rule in every file.
 fn review(catalog: &Catalog, input: &Snapshot, ids: &[&str], share: bool) -> Vec<String> {
+    review_every(catalog, input, ids, share, 1)
+}
+
+/// Require exactly one finding per rule in every Nth file, starting with
+/// the first. Check the exact path order as well as the number of findings.
+fn review_every(
+    catalog: &Catalog,
+    input: &Snapshot,
+    ids: &[&str],
+    share: bool,
+    stride: usize,
+) -> Vec<String> {
     let cache = syntax::Cache::default();
     let facts = RuleFacts {
         syntax: share.then_some(&cache),
@@ -97,13 +116,49 @@ fn review(catalog: &Catalog, input: &Snapshot, ids: &[&str], share: bool) -> Vec
             "{id} {:?}",
             result.execution
         );
-        assert_eq!(result.diagnostics.len(), input.files.len(), "{id}");
-        for (row, file) in result.diagnostics.into_iter().zip(input.files.keys()) {
+        let expected = input.files.keys().step_by(stride);
+        assert_eq!(result.diagnostics.len(), expected.len(), "{id}");
+        for (row, file) in result.diagnostics.into_iter().zip(expected) {
             assert_eq!(row.file.as_ref(), Some(file));
             rows.push(row.fingerprint);
         }
     }
     rows
+}
+
+fn sparse_go() -> Snapshot {
+    let mut functions = String::new();
+    for n in 0..48 {
+        writeln!(functions, "func f{n}(n int) int {{ return n + {n} }}").unwrap();
+    }
+    let mut files = snapshot(64, "go", &format!("package sample\n{functions}"));
+    let sites = r#"package sample
+import . "fmt"
+import alias "strings"
+import "../other"
+func review(v any) {
+    s := v.(string)
+    switch s { case "": Println(alias.TrimSpace(other.Value)) }
+}
+"#;
+    for file in files.files.values_mut().step_by(8) {
+        file.bytes = format!("{sites}{functions}").into_bytes();
+    }
+    files.changes = compare_files(&files.base_files, &files.files);
+    files
+}
+
+#[test]
+fn sparse_go_reuse_preserves_every_finding_and_its_order() {
+    let config = Config {
+        rulesets: vec!["lang-go".into()],
+        ..Default::default()
+    };
+    let catalog = Catalog::load(&config, []).unwrap();
+    let files = sparse_go();
+    let expected = review_every(&catalog, &files, GO_RULES, false, 8);
+    assert_eq!(expected.len(), 40);
+    assert_eq!(review_every(&catalog, &files, GO_RULES, true, 8), expected);
 }
 
 fn main() {
@@ -165,4 +220,16 @@ fn main() {
     );
     measure("native-independent/24x11", &expected, independent);
     measure("native-shared/24x11", &expected, shared);
+
+    let go = sparse_go();
+    let independent = || review_every(&catalog, &go, GO_RULES, false, 8);
+    let shared = || review_every(&catalog, &go, GO_RULES, true, 8);
+    let expected = independent();
+    println!(
+        "go findings={} digest={}",
+        expected.len(),
+        digest(expected.join("\n").as_bytes())
+    );
+    measure("go-independent/64x5", &expected, independent);
+    measure("go-shared/64x5", &expected, shared);
 }

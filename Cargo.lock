@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "qualitygate-cli"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1495,6 +1495,7 @@ dependencies = [
  "globset",
  "ignore",
  "jsonschema",
+ "nix",
  "pep508_rs",
  "percent-encoding",
  "proc-macro2",
@@ -1503,6 +1504,7 @@ dependencies = [
  "regex",
  "reqwest",
  "roxmltree",
+ "rustix",
  "saphyr-parser",
  "semver",
  "serde",

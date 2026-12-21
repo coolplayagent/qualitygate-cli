@@ -63,6 +63,42 @@ worker. Both constructors inspect the materialized bytes, mode and file stamps
 before accepting the guard. Later verification still latches the first failure,
 even if a command restores the original content.
 
+The policy and task bootstrap can ask Git for one or two literal filenames.
+Globs and the delivery capture retain the full inventory. Buffered Git reads
+check every blob header, size and terminator under the original batch and
+stream limits. The verification digest streams the same JSON field order
+and line sets into SHA-256. The final source capture resolves the refs and
+reads both trees afresh.
+
+Materialization and direct input validation use at most four workers. They
+take batches of up to 128 files from the same ordered inventory, then join
+all workers and restore input order before accepting results or reporting a
+failure. Reusable paths hold only validated spellings. On Linux, `openat2`
+rejects symlinks in the lookup, including ancestor components. The portable
+path checks each component again. Reads verify the actual opened handle.
+
+Sequential commands share dependency digests from one immutable snapshot.
+Every command still collects its own executable identities, configured
+version probes, exit status, logs and report evidence. The end of one
+command can also serve as the start of the next when the same guard consumes
+its single-use proof immediately, with continuous observation. An intervening
+check, an invalid input, a delayed handoff or loss of observation prevents
+that reuse. Every probe phase and command is followed by input verification.
+
+On Linux, large private command workspaces can use kernel notifications.
+The CLI marks input inodes and parent directories with `fanotify` before
+establishing the initial byte, mode and identity baseline. It then starts
+`inotify` directory watches before exposing the workspace to any tool.
+An open may enable a writable mapping that outlives a process. Every opened
+input therefore stays in the byte comparison set through all later probe
+and command phases. Each verification also checks the workspace identity
+and mount table. A mutation notification, overflow, missing watch or
+ambiguous observation switches the current and all remaining checks to
+direct verification within the existing deadline. A final direct pass
+always covers every input. Caller-supplied directories use direct checks
+throughout. These protections assume a private workspace during setup and
+provide evidence at check boundaries. They do not isolate untrusted tools.
+
 On Windows the guard also retains handles that allow shared reads while denying
 data-write and delete/rename access. This prevents in-place writes from being
 hidden by restoring both bytes and modification time. Existing incompatible

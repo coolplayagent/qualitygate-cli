@@ -21,18 +21,17 @@ impl Drop for Cancel {
 }
 
 pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTreeMap<String, File>> {
-    let listing = run_git(
-        root,
-        &[
+    let args = super::git::inventory_args(
+        vec![
             "ls-files",
             "--cached",
             "--others",
             "--exclude-standard",
             "-z",
         ],
-        None,
-    )
-    .await?;
+        &acquisition.options,
+    );
+    let listing = run_git(root, &args, None).await?;
     let selected = acquisition.selector()?;
     let bootstrap = acquisition.options.include.is_some();
     let deadline = acquisition.deadline;
@@ -113,11 +112,17 @@ fn read_file(
     budget: usize,
     file_budget: usize,
 ) -> Result<Option<File>> {
-    let path = crate::paths::confined(root, Path::new(name))?;
-    let metadata = match std::fs::metadata(&path) {
+    let path = crate::paths::InputPath::new(root, name)?;
+    let metadata = match path.metadata() {
         Ok(value) => value,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
     };
     if !metadata.is_file() {
         bail!("Unsupported snapshot entry (including submodule): {name}");
@@ -133,10 +138,23 @@ fn read_file(
     if total.fetch_add(size, Ordering::Relaxed) + size > budget {
         bail!("Snapshot exceeds {budget} bytes at {name}; adjust --snapshot-max-mib");
     }
-    let mut bytes = Vec::with_capacity(size);
-    std::fs::File::open(&path)?
-        .take((size + 1) as u64)
-        .read_to_end(&mut bytes)?;
+    let (handle, opened) = path.open()?;
+    if opened.len() != metadata.len() || opened.modified().ok() != metadata.modified().ok() {
+        bail!("Snapshot input changed while opening: {name}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened.ino() != metadata.ino()
+            || opened.dev() != metadata.dev()
+            || opened.mode() != metadata.mode()
+        {
+            bail!("Snapshot input changed while opening: {name}");
+        }
+    }
+    // Leave room for the bounded EOF probe without doubling the allocation.
+    let mut bytes = Vec::with_capacity(size + 1);
+    handle.take((size + 1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() != size {
         bail!("Snapshot input changed while reading: {name}");
     }

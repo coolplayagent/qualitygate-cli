@@ -366,6 +366,10 @@ fn inspect_nodes(
         change,
     } = *source;
     let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+    let Some(scan) = syntax::NodeScan::prepare(cache, path, expected, bytes, deadline, kinds)?
+    else {
+        return Ok(());
+    };
     let mut work = 0;
     let parsed = syntax::review_tree(cache, path, expected, bytes, deadline, || {
         if matches!(
@@ -379,7 +383,7 @@ fn inspect_nodes(
             review::parse(bytes, expected, path, deadline)
         }
     })?;
-    let view = View::for_kinds(
+    let view = scan.view(
         &parsed.tree,
         bytes,
         &change.added_lines,

@@ -26,11 +26,13 @@ pub struct Cache {
 }
 
 type InputCache<T> = BTreeMap<(String, String), (Arc<T>, usize)>;
+type TreeKey = (String, String, &'static str);
 
 #[derive(Default)]
 struct State {
     entries: InputCache<Structure>,
-    trees: BTreeMap<(String, String, &'static str), (Parsed, usize)>,
+    trees: BTreeMap<TreeKey, (Parsed, usize)>,
+    symbols: BTreeMap<TreeKey, (Vec<&'static str>, usize)>,
     python: InputCache<[Call]>,
     changed: InputCache<[ChangedCall]>,
     native: InputCache<NativeFacts>,
@@ -283,6 +285,98 @@ fn derived_facts<T: Retained + ?Sized>(
     Ok(sites)
 }
 
+/// A complete grammar inventory can outlive its tree. Absence applies to
+/// every line selection. A possible match always needs the original analysis.
+pub(crate) struct NodeScan<'a> {
+    collect: Option<(&'a Cache, TreeKey)>,
+}
+
+impl<'a> NodeScan<'a> {
+    pub(crate) fn prepare(
+        cache: Option<&'a Cache>,
+        path: &str,
+        language: &'static str,
+        bytes: &[u8],
+        deadline: Instant,
+        kinds: &[&str],
+    ) -> Result<Option<Self>> {
+        let scan = Self { collect: None };
+        let Some(cache) =
+            cache.filter(|_| matches!(language, "go" | "python" | "java") && !kinds.is_empty())
+        else {
+            return Ok(Some(scan));
+        };
+        review::check_size(bytes, path)?;
+        check_deadline(path, deadline)?;
+        let key = (path.to_owned(), crate::snapshot::digest(bytes), language);
+        let state = cache
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Syntax cache state unavailable"))?;
+        check_deadline(path, deadline)?;
+        if let Some((symbols, _)) = state.symbols.get(&key) {
+            return Ok(kinds
+                .iter()
+                .any(|kind| symbols.contains(kind))
+                .then_some(scan));
+        }
+        Ok(Some(Self {
+            collect: Some((cache, key)),
+        }))
+    }
+
+    pub(crate) fn view<'t>(
+        self,
+        tree: &'t Tree,
+        bytes: &'t [u8],
+        lines: &BTreeSet<usize>,
+        deadline: Instant,
+        work: usize,
+        kinds: &[&str],
+    ) -> Result<review::View<'t>> {
+        let Some((cache, key)) = self.collect.filter(|_| {
+            // A later selection charges up to two steps for each visited
+            // symbol. Never use absence to satisfy an over-budget input.
+            work == 0
+                && !tree.root_node().has_error()
+                && tree.root_node().descendant_count() <= review::MAX_WORK / 2
+        }) else {
+            return review::View::for_kinds(tree, bytes, lines, deadline, work, kinds);
+        };
+        // Public symbols use 16-bit IDs. Unknown grammar IDs must not index
+        // outside a language table or establish a negative lookup.
+        let mut seen = vec![false; tree.language().node_kind_count()];
+        let mut complete = true;
+        let mut symbols = Vec::new();
+        let view =
+            review::View::scan_until(tree, bytes, lines, deadline, work, kinds, |node, _| {
+                let Some(known) = seen.get_mut(usize::from(node.kind_id())) else {
+                    complete = false;
+                    return false;
+                };
+                if !std::mem::replace(known, true) {
+                    symbols.push(node.kind());
+                }
+                false
+            })?;
+        check_deadline(&key.0, deadline)?;
+        if !complete {
+            return Ok(view);
+        }
+        let charge =
+            key.0.capacity() + key.1.capacity() + 512 + symbols.capacity() * size_of::<&str>();
+        let mut state = cache
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Syntax cache state unavailable"))?;
+        if !state.symbols.contains_key(&key) && reserve(&mut state, charge, MAX_ENTRIES, MAX_BYTES)
+        {
+            state.symbols.insert(key, (symbols, charge));
+        }
+        Ok(view)
+    }
+}
+
 /// Only immutable syntax is shared. Each evaluator checks its own selection,
 /// deadline and diagnostic budgets.
 pub(crate) fn review_tree(
@@ -365,6 +459,7 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
     // with the same syntax and deadline limits, never reported clean by default.
     while state.entries.len()
         + state.trees.len()
+        + state.symbols.len()
         + state.python.len()
         + state.changed.len()
         + state.native.len()
@@ -377,6 +472,7 @@ fn reserve(state: &mut State, charge: usize, max_entries: usize, max_bytes: usiz
             .trees
             .pop_first()
             .map(|(_, (_, size))| size)
+            .or_else(|| state.symbols.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.entries.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.python.pop_first().map(|(_, (_, size))| size))
             .or_else(|| state.changed.pop_first().map(|(_, (_, size))| size))
@@ -514,6 +610,56 @@ mod tests {
 
     fn deadline() -> Instant {
         Instant::now() + Duration::from_secs(10)
+    }
+
+    #[test]
+    fn complete_symbol_sets_only_prove_absence_on_exact_inputs() {
+        let cache = Cache::default();
+        let bytes = b"x = 1\n";
+        let tree = review::parse(bytes, "python", "a.py", deadline()).unwrap();
+        let scan = |path, language, bytes: &[u8], kinds: &[&str]| {
+            NodeScan::prepare(Some(&cache), path, language, bytes, deadline(), kinds).unwrap()
+        };
+        let missing = &["except_clause"];
+        let start = || scan("a.py", "python", bytes, missing);
+        let lines = BTreeSet::from([1]);
+        for (when, work) in [(Instant::now(), 0), (deadline(), review::MAX_WORK)] {
+            assert!(
+                start()
+                    .unwrap()
+                    .view(&tree, bytes, &lines, when, work, missing)
+                    .is_err()
+            );
+            assert!(cache.state.lock().unwrap().symbols.is_empty());
+        }
+        let view = start()
+            .unwrap()
+            .view(&tree, bytes, &lines, deadline(), 0, missing)
+            .unwrap();
+        assert!(view.nodes.is_empty());
+        assert!(start().is_none());
+        assert!(scan("a.py", "python", bytes, &["except_clause", "assignment"]).is_some());
+        assert!(scan("a.py", "python", b"x = 2\n", missing).is_some());
+        assert!(scan("b.py", "python", bytes, missing).is_some());
+        assert!(scan("a.py", "go", bytes, missing).is_some());
+        assert!(scan("a.py", "python", bytes, &[]).is_some());
+        assert!(
+            NodeScan::prepare(
+                Some(&cache),
+                "a.py",
+                "python",
+                bytes,
+                Instant::now(),
+                missing
+            )
+            .is_err()
+        );
+        let mut state = cache.state.lock().unwrap();
+        assert_eq!(state.symbols.len(), 1);
+        assert!(reserve(&mut state, MAX_BYTES, MAX_ENTRIES, MAX_BYTES));
+        assert!(state.symbols.is_empty());
+        drop(state);
+        assert!(start().is_some());
     }
 
     #[test]

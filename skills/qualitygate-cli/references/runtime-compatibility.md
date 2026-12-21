@@ -120,6 +120,7 @@ still needs a build that advertises it.
 | Python function-level `global` declarations | v1.12.0 | Use `rules describe py-no-global-in-function --format json` to confirm version 1 and the `language-syntax` implementation. Enable the rule explicitly in `lang-python`. |
 | Static field checks and Rust inventory validation | v1.13.0 | Run `rules validate` on project rules. V2–V4 reject `path` on commits. V4 requires source declarations for `target` and `configuration` and checks reported functions against captured Rust files. Existing schema versions stay valid. |
 | 22 additional opt-in syntax reviews and the built-in definition schema | v1.14.0 | Export `rules schema --builtin language-syntax --format json` and check the IDs in the [trial policy](examples/syntax-reviews.yaml). Set `shared_structs` and `protocol_fields` for the project before adopting those checks. |
+| Faster snapshot acquisition and command input verification | v1.15.0 | Keep the existing selection, profile and snapshot limits. Compare complete runs on the same inputs, including tool probes, command statuses and artifact digests. Linux filesystem observation is optional. The CLI uses direct verification when observation is unavailable. |
 
 From v0.5.9, default document/media exclusions also apply to existing policies.
 Compare `snapshot.unstructured-documents.v1` when relying on this behavior.
