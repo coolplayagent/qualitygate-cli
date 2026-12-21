@@ -607,3 +607,101 @@ fn exhausted_selection_is_not_partial_evidence_or_an_error_for_an_unrelated_rule
             .is_empty()
     );
 }
+
+#[test]
+fn dense_comments_preserve_native_counts_locations_and_exact_tree_identity() {
+    for language in ["c", "cpp"] {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let cache = syntax::Cache::default();
+        let docs = "// 例 goto misleading; /* utf-8 */\n".repeat(180);
+        let body = "void g(){goto done; done: return;}\n";
+        for source in [
+            format!("{docs}{body}"),
+            format!("{body}{docs}#define LIMIT 23\n"),
+            format!("{body}{}", docs.trim_end()),
+            format!("{docs}{body}{docs}"),
+            format!("{docs}{body}").replace('\n', "\r\n"),
+            docs.clone(),
+        ] {
+            let bytes = source.as_bytes();
+            let (small, omitted) =
+                native_tree(Some(&cache), "input.h", language, &source, deadline).unwrap();
+            assert_eq!(omitted, 178, "{language}");
+            let original =
+                syntax::review_tree(Some(&cache), "input.h", language, bytes, deadline, || {
+                    parse(bytes, language, deadline)
+                })
+                .unwrap();
+            let lines = (1..=source.lines().count()).collect();
+            let full = select_sites(&original, bytes, &lines, 0, deadline).unwrap();
+            let fast = select_sites(&small, bytes, &lines, omitted, deadline).unwrap();
+            assert_eq!(full.visited, fast.visited);
+            for (whole, compact) in full.groups.iter().zip(&fast.groups) {
+                assert_eq!(whole.token_steps, compact.token_steps);
+                assert_eq!(whole.sites.len(), compact.sites.len());
+                for (a, b) in whole.sites.iter().zip(&compact.sites) {
+                    assert_eq!(a.anchor, b.anchor);
+                    assert_eq!(a.lines, b.lines);
+                    assert_eq!(a.kind, b.kind);
+                    assert_eq!(a.anchor_kind, b.anchor_kind);
+                    assert_eq!(
+                        a.definition
+                            .as_ref()
+                            .map(|d| (&d.value, d.changed, d.token_steps)),
+                        b.definition
+                            .as_ref()
+                            .map(|d| (&d.value, d.changed, d.token_steps))
+                    );
+                }
+            }
+            let raw_count = original.tree.root_node().descendant_count();
+            assert_eq!(
+                raw_count,
+                small.tree.root_node().descendant_count() + omitted
+            );
+        }
+    }
+}
+
+#[test]
+fn native_comments_in_ambiguous_contexts_require_the_original_parse() {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let comments = "// text\n".repeat(160);
+    for source in [
+        format!("/*\n{comments}*/\n"),
+        format!("/*\n{comments}// */\n{comments}"),
+        format!("const char *s = R\"abc(\n{comments})abc\";\n"),
+        format!("#if ON\n{comments}#endif\n"),
+        format!("void f() {{\n{comments}}}\n"),
+        "// continues \\\n".repeat(160),
+        "// doc ??/\n".repeat(160),
+        "// doc \0\n".repeat(160),
+        "// doc \rint x;\n".repeat(160),
+    ] {
+        let expected = parse(source.as_bytes(), "cpp", deadline);
+        let actual = native_tree(None, "input.hpp", "cpp", &source, deadline);
+        assert_eq!(expected.is_ok(), actual.is_ok());
+        if let Ok((parsed, count)) = actual {
+            assert_eq!(count, 0);
+            assert_eq!(
+                parsed.tree.root_node().to_sexp(),
+                expected.unwrap().root_node().to_sexp()
+            );
+        }
+    }
+    for broken in [
+        format!("void bad( {{\n{comments}"),
+        format!("/*\n{comments}// */ void bad( {{\n{comments}*/\n"),
+    ] {
+        assert!(parse(broken.as_bytes(), "cpp", deadline).is_err());
+        assert!(native_tree(None, "input.hpp", "cpp", &broken, deadline).is_err());
+    }
+    assert!(native_tree(None, "input.hpp", "cpp", &comments, Instant::now()).is_err());
+    let over_budget = selected(
+        None,
+        "//\n".repeat(MAX_NODES).as_bytes(),
+        &[1],
+        "cpp-use-nullptr",
+    );
+    assert!(format!("{:#}", over_budget.unwrap_err()).contains("200000 nodes"));
+}

@@ -184,6 +184,16 @@ things in the two grammars. The walk counts each visited node, including the
 outer node of a skipped literal or comment. Only the grammar tables are global.
 Positions, selected lines and findings stay bound to the current inputs.
 
+For a long run of standalone `//` comments, the native selector can avoid
+allocating a syntax node per line. It considers the longest run of at least
+128 unescaped lines starting in column one. The parser sees spaces in place
+of the interior text, preserving byte offsets and line breaks. Both retained
+comments must be adjacent extra nodes at the translation-unit root with the
+exact expected spans. Otherwise the selector parses the original bytes within
+the same deadline. Each omitted comment still counts toward the 200,000-node
+limit before any rule selects tokens. Tree keys identify the exact parser
+input. Selected facts remain bound to the original input and changed lines.
+
 The rules inspect goto statements, direct calls, cast call nodes, delete/this,
 NULL expressions, explicit smart-pointer construction and using-directives.
 For a parenthesized C++ callee, the parser can emit a cast. The matcher

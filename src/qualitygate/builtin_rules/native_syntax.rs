@@ -150,7 +150,8 @@ fn inspect(
         bytes.len() <= MAX_BYTES,
         "Native source exceeds 4 MiB: {path}"
     );
-    std::str::from_utf8(bytes).with_context(|| format!("Native source is not UTF-8: {path}"))?;
+    let source = std::str::from_utf8(bytes)
+        .with_context(|| format!("Native source is not UTF-8: {path}"))?;
     let deadline = result
         .deadline()
         .min(Instant::now() + Duration::from_secs(2));
@@ -162,10 +163,8 @@ fn inspect(
         &change.added_lines,
         deadline,
         || {
-            let parsed = syntax::review_tree(cache, path, language, bytes, deadline, || {
-                parse(bytes, language, deadline)
-            })?;
-            select_sites(&parsed, bytes, &change.added_lines, deadline)
+            let (parsed, comments) = native_tree(cache, path, language, source, deadline)?;
+            select_sites(&parsed, bytes, &change.added_lines, comments, deadline)
         },
     )
     .with_context(|| format!("Native syntax evidence incomplete: {path}"))?;
@@ -218,17 +217,126 @@ fn inspect(
     Ok(findings)
 }
 
+/// Consecutive, unescaped // lines are independent extra tokens at file scope.
+/// Retain both ends so the grammar can prove their context. A string, block
+/// comment or directive can contain identical-looking lines.
+struct CommentRun {
+    first: usize,
+    interior: std::ops::Range<usize>,
+    end: usize,
+    omitted: usize,
+}
+
+impl CommentRun {
+    fn longest(source: &str, deadline: Instant) -> Result<Option<Self>> {
+        // Avoid a second buffer for ordinary short comments. Consider just
+        // one run, so checking its syntax boundaries cannot become quadratic.
+        const MIN_LINES: usize = 128;
+        if source.len() < 3 * MIN_LINES - 1 {
+            return Ok(None);
+        }
+        let mut best: Option<Self> = None;
+        let (mut first, mut interior, mut count, mut offset) = (0, 0, 0, 0);
+        for line in source.split('\n') {
+            ensure!(
+                Instant::now() < deadline,
+                "Native syntax parsing exceeded its budget"
+            );
+            let end = offset + line.len();
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.starts_with("//")
+                && !line.as_bytes().contains(&b'\\')
+                && !line.as_bytes().contains(&0)
+                && !line.as_bytes().contains(&b'\r')
+                && !line.ends_with("??/")
+            {
+                if count == 0 {
+                    first = offset;
+                    interior = end + 1;
+                }
+                count += 1;
+                if count >= MIN_LINES && best.as_ref().is_none_or(|run| count - 2 > run.omitted) {
+                    best = Some(Self {
+                        first,
+                        interior: interior..offset,
+                        end,
+                        omitted: count - 2,
+                    });
+                }
+            } else {
+                count = 0;
+            }
+            offset = end + 1;
+        }
+        Ok(best)
+    }
+
+    fn at_file_scope(&self, root: Node<'_>) -> bool {
+        let Some(first) = root.descendant_for_byte_range(self.first, self.first + 2) else {
+            return false;
+        };
+        let Some(last) = first.next_sibling() else {
+            return false;
+        };
+        first.parent() == Some(root)
+            && first.kind() == "comment"
+            && first.is_extra()
+            && first.byte_range() == (self.first..self.interior.start - 1)
+            && last.kind() == "comment"
+            && last.is_extra()
+            && last.byte_range() == (self.interior.end..self.end)
+    }
+}
+
+fn native_tree(
+    cache: Option<&syntax::Cache>,
+    path: &str,
+    language: &'static str,
+    source: &str,
+    deadline: Instant,
+) -> Result<(review::Parsed, usize)> {
+    let bytes = source.as_bytes();
+    let review = |input: &[u8]| {
+        syntax::review_tree(cache, path, language, input, deadline, || {
+            parse(input, language, deadline)
+        })
+    };
+    if let Some(run) = CommentRun::longest(source, deadline)? {
+        // Preserve every offset and line break. The shared tree key always
+        // identifies the actual parser input. Facts use the original key.
+        let mut projected = bytes.to_vec();
+        for byte in &mut projected[run.interior.clone()] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        if let Ok(parsed) = review(&projected)
+            && run.at_file_scope(parsed.tree.root_node())
+        {
+            return Ok((parsed, run.omitted));
+        }
+        // A projection is speculative. Only an ordinary complete parse may
+        // decide an ambiguous case, within the same absolute deadline.
+    }
+    Ok((review(bytes)?, 0))
+}
+
 fn select_sites(
     parsed: &review::Parsed,
     bytes: &[u8],
     lines: &std::collections::BTreeSet<usize>,
+    comments: usize,
     deadline: Instant,
 ) -> Result<NativeFacts> {
     let positions = parsed.native_positions(deadline)?;
     let mut facts = NativeFacts {
-        visited: positions.visited,
+        visited: positions.visited + comments,
         ..Default::default()
     };
+    ensure!(
+        facts.visited <= MAX_NODES,
+        "Native syntax exceeds {MAX_NODES} nodes"
+    );
     let mut cursor = parsed.tree.walk();
     // Each syntax form has exactly one group. Visiting each group in
     // preorder preserves diagnostic order even for nested calls.
