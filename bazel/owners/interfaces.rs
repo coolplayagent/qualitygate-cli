@@ -45,8 +45,16 @@ pub mod check_planning {
 
 #[path = "../../src/qualitygate/cli_dispatch"]
 pub mod cli_dispatch {
-    #[path = "cli/mod.rs"]
+    #[path = "check.rs"]
+    pub mod check;
+    #[path = "cli.rs"]
     pub mod cli;
+    #[path = "output.rs"]
+    pub mod output;
+    #[path = "rule_commands.rs"]
+    pub mod rule_commands;
+    #[path = "schema_commands.rs"]
+    pub mod schema_commands;
     #[path = "value_parsers.rs"]
     pub mod value_parsers;
 }
@@ -103,6 +111,8 @@ pub mod gate_execution {
 
 #[path = "../../src/qualitygate/judgment_review"]
 pub mod judgment_review {
+    #[path = "judgment_commands.rs"]
+    pub mod judgment_commands;
     pub use qualitygate_application::judgment_review::assessment_workflow;
     pub use qualitygate_config::judgment_review::policy_loading;
     pub use qualitygate_domain::judgment_review::assessment_contracts;

@@ -11,7 +11,7 @@ use crate::{
 use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Policy {
@@ -213,73 +213,125 @@ pub(crate) enum CandidateRules {
     },
 }
 
+impl Policy {
+    pub(crate) fn supports_envelope(&self) -> bool {
+        matches!(
+            self,
+            Policy::Rollback { .. }
+                | Policy::Candidate {
+                    command: Candidate::Promote { .. }
+                        | Candidate::Approve { .. }
+                        | Candidate::Validate { .. }
+                        | Candidate::Reject { .. }
+                        | Candidate::Abandon { .. }
+                        | Candidate::Create { .. }
+                        | Candidate::Rules { .. }
+                }
+        )
+    }
+}
+
 pub(crate) async fn run(
     root: PathBuf,
     config_path: String,
     command: Policy,
 ) -> Result<(Value, u8)> {
-    if matches!(
-        command,
+    let result = match command {
         Policy::Exceptions {
-            command: Exceptions::List
-        }
-    ) {
-        return Ok((application::ledger::list(root, config_path).await?, 0));
-    }
-    match command {
+            command: Exceptions::List,
+        } => application::ledger::list(root, config_path).await?,
         Policy::RollbackSubject {
             to,
             trust_store,
             attribution,
         } => {
-            return Ok((
-                application::policy_rollback::subject(
-                    root,
-                    to,
-                    trust_store,
-                    attribution.into_actor(),
-                )
-                .await?,
-                0,
-            ));
+            application::policy_rollback::subject(root, to, trust_store, attribution.into_actor())
+                .await?
         }
         Policy::Rollback {
             to,
             trust_store,
             approval,
-        } => {
-            return Ok((
-                application::policy_rollback::rollback(root, to, trust_store, approval).await?,
-                0,
-            ));
+        } => application::policy_rollback::rollback(root, to, trust_store, approval).await?,
+        Policy::Evaluator => application::policy_validation::evaluator().await?,
+        Policy::Candidate { command } => return command.run(root, config_path).await,
+        Policy::Effectiveness { policy_ref, page } => {
+            with_archive(root, move |root| {
+                crate::config::policy_effectiveness::report(
+                    root,
+                    policy_ref.as_deref(),
+                    page.offset,
+                    page.limit.into(),
+                )
+            })
+            .await?
         }
-        Policy::Candidate {
-            command: Candidate::ApprovalSubject { id, trust_store },
-        } => {
-            return Ok((
-                application::policy_promotion::subject(root, id, trust_store).await?,
-                0,
-            ));
+        Policy::Record { reference, kind } => {
+            with_archive(root, move |root| {
+                crate::config::policy_effectiveness::record(root, &reference, &kind)
+            })
+            .await?
         }
-        Policy::Candidate {
-            command:
-                Candidate::Approve {
-                    id,
-                    approval,
-                    trust_store,
-                },
-        } => return application::policy_promotion::approve(root, id, approval, trust_store).await,
-        Policy::Candidate {
-            command: Candidate::Promote { id },
-        } => return Ok((application::policy_promotion::promote(root, id).await?, 0)),
-        _ => {}
+        Policy::Evaluation { reference } => {
+            with_archive(root, move |root| {
+                crate::config::policy_validation::evaluation(root, &reference)
+            })
+            .await?
+        }
+        Policy::Evidence { command } => with_archive(root, move |root| command.run(root)).await?,
+        Policy::Show { digest } => {
+            with_archive(root, move |root| {
+                policy_candidates::show(root, "policy", &digest)
+            })
+            .await?
+        }
+        Policy::History { cursor, limit } => {
+            with_archive(root, move |root| {
+                policy_candidates::history(root, cursor.as_deref(), limit.into())
+            })
+            .await?
+        }
+    };
+    Ok((result, 0))
+}
+
+async fn with_archive(
+    root: PathBuf,
+    operation: impl FnOnce(&Path) -> Result<Value> + Send + 'static,
+) -> Result<Value> {
+    tokio::task::spawn_blocking(move || operation(&root)).await?
+}
+
+impl Evidence {
+    fn run(self, root: &Path) -> Result<Value> {
+        match self {
+            Self::Add { input, source } => {
+                policy_candidates::retain_from_files(root, &input, &source)
+            }
+            Self::Show { reference } => policy_candidates::show(root, "evidence", &reference),
+            Self::List(page) => {
+                policy_candidates::list(root, "evidence", page.offset, page.limit.into())
+            }
+        }
     }
-    if let Policy::Evaluator = command {
-        return Ok((application::policy_validation::evaluator().await?, 0));
-    }
-    if let Policy::Candidate {
-        command:
-            Candidate::Validate {
+}
+
+impl Candidate {
+    async fn run(self, root: PathBuf, config_path: String) -> Result<(Value, u8)> {
+        let result = match self {
+            Self::ApprovalSubject { id, trust_store } => {
+                application::policy_promotion::subject(root, id, trust_store).await?
+            }
+            Self::Approve {
+                id,
+                approval,
+                trust_store,
+            } => {
+                return application::policy_promotion::approve(root, id, approval, trust_store)
+                    .await;
+            }
+            Self::Promote { id } => application::policy_promotion::promote(root, id).await?,
+            Self::Validate {
                 id,
                 baseline,
                 task,
@@ -287,168 +339,115 @@ pub(crate) async fn run(
                 evidence_dir,
                 jobs,
                 attribution,
-            },
-    } = command
-    {
-        return application::policy_validation::validate(
-            application::policy_validation::ValidateOptions {
-                root,
-                candidate_id: id,
-                baseline,
-                task,
-                trust_store,
-                evidence_dir,
-                jobs,
-                actor: attribution.into_actor(),
-            },
-        )
-        .await;
-    }
-    if let Policy::Candidate {
-        command:
-            Candidate::Create {
+            } => {
+                return application::policy_validation::validate(
+                    application::policy_validation::ValidateOptions {
+                        root,
+                        candidate_id: id,
+                        baseline,
+                        task,
+                        trust_store,
+                        evidence_dir,
+                        jobs,
+                        actor: attribution.into_actor(),
+                    },
+                )
+                .await;
+            }
+            Self::Create {
                 from_policy_ref,
                 evidence,
                 reason,
                 attribution,
-            },
-    } = command
-    {
-        return Ok((
-            application::policy_candidates::create(
-                root,
-                config_path,
-                from_policy_ref,
-                policy_candidates::Proposal {
-                    actor: attribution.into_actor(),
-                    reason,
-                    evidence,
-                },
-            )
-            .await?,
-            0,
-        ));
-    }
-    tokio::task::spawn_blocking(move || {
-        let result = match command {
-            Policy::Exceptions { .. } => unreachable!("policy selection runs asynchronously"),
-
-            Policy::RollbackSubject { .. } | Policy::Rollback { .. } => {
-                unreachable!("rollback authorization runs asynchronously")
-            }
-            Policy::Effectiveness { policy_ref, page } => {
-                crate::config::policy_effectiveness::report(
-                    &root,
-                    policy_ref.as_deref(),
-                    page.offset,
-                    page.limit.into(),
-                )?
-            }
-            Policy::Record { reference, kind } => {
-                crate::config::policy_effectiveness::record(&root, &reference, &kind)?
-            }
-            Policy::Candidate {
-                command:
-                    Candidate::ApprovalSubject { .. }
-                    | Candidate::Approve { .. }
-                    | Candidate::Promote { .. },
-            } => unreachable!("trusted approval is orchestrated asynchronously"),
-            Policy::Evaluator
-            | Policy::Candidate {
-                command: Candidate::Validate { .. },
-            } => unreachable!("evaluation runs asynchronously"),
-            Policy::Evaluation { reference } => {
-                crate::config::policy_validation::evaluation(&root, &reference)?
-            }
-            Policy::Candidate {
-                command:
-                    Candidate::Abandon {
-                        id,
-                        reason,
-                        attribution,
-                    },
-            } => crate::config::policy_validation::abandon(
-                &root,
-                &id,
-                attribution.into_actor(),
-                &reason,
-            )?,
-            Policy::Candidate {
-                command: Candidate::Create { .. },
-            } => unreachable!("parent snapshot acquisition is asynchronous"),
-            Policy::Evidence {
-                command: Evidence::Add { input, source },
-            } => policy_candidates::retain_from_files(&root, &input, &source)?,
-            Policy::Evidence {
-                command: Evidence::Show { reference },
-            } => policy_candidates::show(&root, "evidence", &reference)?,
-            Policy::Evidence {
-                command: Evidence::List(page),
-            } => policy_candidates::list(&root, "evidence", page.offset, page.limit.into())?,
-            Policy::Candidate {
-                command: Candidate::Show { id },
-            } => policy_candidates::show(&root, "candidate", &id)?,
-            Policy::Candidate {
-                command: Candidate::List(page),
-            } => policy_candidates::list(&root, "candidate", page.offset, page.limit.into())?,
-            Policy::Candidate {
-                command:
-                    Candidate::Reject {
-                        id,
-                        reason,
-                        attribution,
-                    },
-            } => policy_candidates::reject(&root, &id, attribution.into_actor(), &reason)?,
-            Policy::Candidate {
-                command: Candidate::Rules { command },
             } => {
-                let (id, actor, mutation) = match command {
-                    CandidateRules::Enable {
-                        candidate_id,
-                        rule_id,
-                        attribution,
-                    } => (
-                        candidate_id,
-                        attribution.into_actor(),
-                        Mutation::Enable(rule_id),
-                    ),
-                    CandidateRules::Disable {
-                        candidate_id,
-                        rule_id,
-                        attribution,
-                    } => (
-                        candidate_id,
-                        attribution.into_actor(),
-                        Mutation::Disable(rule_id),
-                    ),
-                    CandidateRules::Configure {
-                        candidate_id,
-                        rule_id,
-                        parameters,
-                        severity,
-                        required,
-                        attribution,
-                    } => (
-                        candidate_id,
-                        attribution.into_actor(),
-                        Mutation::Configure {
-                            id: rule_id,
-                            parameters,
-                            severity,
-                            required,
-                        },
-                    ),
-                };
-                policy_candidates::mutate(&root, &id, actor, mutation)?
+                application::policy_candidates::create(
+                    root,
+                    config_path,
+                    from_policy_ref,
+                    policy_candidates::Proposal {
+                        actor: attribution.into_actor(),
+                        reason,
+                        evidence,
+                    },
+                )
+                .await?
             }
-            Policy::Show { digest } => policy_candidates::show(&root, "policy", &digest)?,
-            Policy::History { cursor, limit } => {
-                policy_candidates::history(&root, cursor.as_deref(), limit.into())?
+            Self::Abandon {
+                id,
+                reason,
+                attribution,
+            } => {
+                with_archive(root, move |root| {
+                    crate::config::policy_validation::abandon(
+                        root,
+                        &id,
+                        attribution.into_actor(),
+                        &reason,
+                    )
+                })
+                .await?
             }
+            Self::Reject {
+                id,
+                reason,
+                attribution,
+            } => {
+                with_archive(root, move |root| {
+                    policy_candidates::reject(root, &id, attribution.into_actor(), &reason)
+                })
+                .await?
+            }
+            Self::Show { id } => {
+                with_archive(root, move |root| {
+                    policy_candidates::show(root, "candidate", &id)
+                })
+                .await?
+            }
+            Self::List(page) => {
+                with_archive(root, move |root| {
+                    policy_candidates::list(root, "candidate", page.offset, page.limit.into())
+                })
+                .await?
+            }
+            Self::Rules { command } => with_archive(root, move |root| command.apply(root)).await?,
         };
         Ok((result, 0))
-    })
-    .await?
+    }
+}
+
+impl CandidateRules {
+    fn apply(self, root: &Path) -> Result<Value> {
+        let (id, attribution, mutation) = match self {
+            Self::Enable {
+                candidate_id,
+                rule_id,
+                attribution,
+            } => (candidate_id, attribution, Mutation::Enable(rule_id)),
+            Self::Disable {
+                candidate_id,
+                rule_id,
+                attribution,
+            } => (candidate_id, attribution, Mutation::Disable(rule_id)),
+            Self::Configure {
+                candidate_id,
+                rule_id,
+                parameters,
+                severity,
+                required,
+                attribution,
+            } => (
+                candidate_id,
+                attribution,
+                Mutation::Configure {
+                    id: rule_id,
+                    parameters,
+                    severity,
+                    required,
+                },
+            ),
+        };
+        policy_candidates::mutate(root, &id, attribution.into_actor(), mutation)
+    }
 }
 
 #[cfg(test)]

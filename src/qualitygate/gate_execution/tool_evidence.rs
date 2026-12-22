@@ -74,7 +74,7 @@ pub(crate) async fn collect_until(
     baseline: bool,
     deadline: Option<std::time::Instant>,
 ) -> Result<Vec<ToolEvidence>> {
-    let cwd = paths::confined(workspace, Path::new(&check.cwd))?;
+    let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
     let mut evidence = Vec::new();
     for (index, tool) in check.tools.iter().enumerate() {
         let mut inputs = BTreeMap::new();
@@ -197,12 +197,42 @@ pub(crate) async fn collect_until(
     Ok(evidence)
 }
 
+/// Match observed versions against each contract before executing the producer.
+pub(crate) fn validate_pins(check: &CommandCheck, tools: &[ToolEvidence]) -> Result<()> {
+    use crate::tool_evidence::contracts::{LANGUAGE_PACK_VERSION, ToolFormat};
+    let matches = |id: &str, version: &str| {
+        tools
+            .iter()
+            .any(|tool| tool.id == id && tool.version == version)
+    };
+    for inventory in check
+        .reports
+        .iter()
+        .filter_map(|report| report.inventory.as_ref())
+    {
+        if !matches(&inventory.tool_id, &inventory.tool_version) {
+            bail!("Tool version probe does not match the pinned test inventory contract");
+        }
+    }
+    if let Some(spec) = &check.tool_facts {
+        if !matches(&spec.tool_id, &spec.tool_version) {
+            bail!("Tool version probe does not match the pinned fact output contract");
+        }
+        if spec.adapter != ToolFormat::ToolFacts
+            && !matches("tree-sitter-language-pack", LANGUAGE_PACK_VERSION)
+        {
+            bail!("Native language-pack version probe does not match the audited runtime");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn verify(
     check: &CommandCheck,
     workspace: &Path,
     evidence: &[ToolEvidence],
 ) -> Result<()> {
-    let cwd = paths::confined(workspace, Path::new(&check.cwd))?;
+    let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
     for tool in evidence {
         let current = runner::identity::executable(&tool.argv[0], &cwd).await?;
         if current.path != tool.executable.path || current.digest != tool.executable.digest {

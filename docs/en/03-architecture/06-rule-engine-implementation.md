@@ -24,6 +24,16 @@ build rule diagnostics with the existing fingerprint format.
 | Fact binding and evaluator dispatch | [Rule dispatch](../../../src/qualitygate/gate_execution/rule_dispatch.rs) |
 | Diagnostic construction | [Shared report model](../../../src/qualitygate/report_evidence/report.rs) |
 
+For a built-in rule, `rules describe` reads each parameter's type from its
+schema. The `import-boundary` and `dependency-graph` exports use the same
+descriptions and constraints. A missing default and an explicit `null` both
+display as `null`. Check `has_default` to distinguish them.
+
+When several settings are invalid, the catalog reports the first error. For
+example, `source-pattern` requires a pattern map before comparing its keys
+with the language scope. For `file-pattern`, a mismatched language list
+takes precedence over a missing pattern.
+
 Operator composition and consuming-agent contracts extend this evidence model.
 See [rule capabilities and Agent behavior contracts](07-rule-capabilities-and-agent-contracts.md)
 for their implemented boundaries and host responsibilities.
@@ -218,8 +228,10 @@ identifies the diagnostic and its fingerprint.
 
 `builtin_rules::language_syntax` evaluates 58 Java, Python, Go, Shell, TypeScript,
 C, C++ and YAML reviews against immutable snapshot bytes. `syntax::review` owns bounded parsing
-and changed-token traversal. `language_bindings` owns file-local Go imports,
-Java receivers and TypeScript scopes. `language_shell` decodes static command
+and changed-token traversal. `go_bindings` resolves package imports, `java_bindings`
+resolves JDK receivers and `typescript_bindings` handles lexical scopes and
+destructuring. They share the declaration index in `language_bindings`.
+`language_shell` decodes static command
 operands without executing expansions. Comments and literal examples are skipped.
 Executable interpolations, format operands, single-quoted Shell arguments
 and trap actions retain their own syntax. Evidence records language, node

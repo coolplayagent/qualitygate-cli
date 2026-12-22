@@ -1,12 +1,14 @@
 //! Validated candidate-policy transactions with atomic publication and conflict detection.
 
 use crate::config::Config;
-use crate::rule_catalog::categories;
+use crate::rule_catalog::catalog::Entry;
+use crate::rule_catalog::categories::{self, Category};
 use crate::rule_catalog::rule_query::Inventory;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -100,30 +102,61 @@ pub fn update(root: &Path, path: &Path, mutation: Mutation) -> Result<Value> {
     let original =
         crate::rule_catalog::rule_authoring::read_file(&root, &crate::paths::from_native(path)?)?;
     let yaml: serde_norway::Value = crate::config::parse_yaml(&original)?;
-    let mut value = serde_json::to_value(yaml)?;
+    let value = serde_json::to_value(yaml)?;
     let config = typed(&value)?;
-    // Load every package once so a discovered, unselected built-in can be managed.
-    // Project definitions remain explicitly selected through custom_rules.
-    let inventory = Inventory::for_policy(&root, Some(config.clone()), true)?;
-    let result = edit_value(&mut value, &config, &inventory, &mutation)?;
+    // Discover unselected rules as well so an edit can enable their packages.
+    let inventory = Inventory::for_policy(&root, Some(config), true)?;
+    let edit = prepare_edit(value, &inventory, &mutation)?;
+    if edit.bytes.len() > crate::config::MAX_CONFIG_BYTES {
+        bail!("Configuration exceeds 1 MiB");
+    }
+    let before = digest(&original);
+    let after = if edit.changed {
+        publish(&root, path, &target, &original, &edit.bytes)?;
+        digest(&edit.bytes)
+    } else {
+        before.clone()
+    };
+    Ok(json!({
+        "schema_version": 1,
+        "status": "candidate",
+        "changed": edit.changed,
+        "mutation": mutation,
+        "before_digest": before,
+        "after_digest": after,
+        "result": edit.result,
+        "review_trust": "local_candidate",
+    }))
+}
+
+pub(crate) struct PreparedEdit {
+    pub bytes: Vec<u8>,
+    pub changed: bool,
+    pub result: Value,
+}
+
+/// Both local and archived policies must resolve the edited configuration
+/// before their respective transactions can publish it.
+pub(crate) fn prepare_edit(
+    original: Value,
+    inventory: &Inventory,
+    mutation: &Mutation,
+) -> Result<PreparedEdit> {
+    let config = inventory
+        .policy
+        .as_ref()
+        .context("Editing rules requires a policy")?;
+    let mut value = original.clone();
+    let result = edit_value(&mut value, config, inventory, mutation)?;
     let candidate = typed(&value)?;
     inventory.selected(&candidate).resolve(&candidate)?;
     let bytes = serde_norway::to_string(&value)?.into_bytes();
-    if bytes.len() > crate::config::MAX_CONFIG_BYTES {
-        bail!("Configuration exceeds 1 MiB");
-    }
-    // Retain exact bytes on semantic no-ops, including comments and formatting.
-    let changed =
-        serde_json::to_value(crate::config::parse_yaml::<serde_norway::Value>(&original)?)?
-            != value;
-    if changed {
-        publish(&root, path, &target, &original, &bytes)?;
-    }
-    Ok(
-        json!({"schema_version":1,"status":"candidate","changed":changed,"mutation":mutation,
-        "before_digest":digest(&original),"after_digest":digest(if changed { &bytes } else { &original }),
-        "result":result,"review_trust":"local_candidate"}),
-    )
+    // Preserve original bytes and revision identity on semantic no-ops.
+    Ok(PreparedEdit {
+        bytes,
+        changed: value != original,
+        result,
+    })
 }
 
 fn publish(root: &Path, path: &Path, target: &Path, original: &[u8], bytes: &[u8]) -> Result<()> {
@@ -158,50 +191,31 @@ fn object<'a>(value: &'a mut Value, name: &str) -> Result<&'a mut serde_json::Ma
         .with_context(|| format!("{name} must be a mapping"))
 }
 
-pub(crate) fn edit_value(
+fn edit_value(
     value: &mut Value,
     config: &Config,
     inventory: &Inventory,
     mutation: &Mutation,
 ) -> Result<Value> {
-    let mut registry = categories::registry(config);
     match mutation {
         Mutation::Create { name, description } => {
-            if registry.contains_key(name) {
-                bail!("Category already exists: {name}");
-            }
-            registry.insert(
-                name.clone(),
-                categories::Category {
-                    description: description.clone(),
-                    origin: None,
-                },
-            );
+            let registry = registry_for_insert(config, name)?;
+            let category = Category {
+                description: description.clone(),
+                origin: None,
+            };
+            add_category(value, registry, name, category)
         }
         Mutation::Rename { name, new_name } => {
-            if registry.contains_key(new_name) {
-                bail!("Category already exists: {new_name}");
-            }
+            let mut registry = registry_for_insert(config, new_name)?;
             let category = registry
                 .remove(name)
                 .with_context(|| format!("Unknown category: {name}"))?;
-            registry.insert(new_name.clone(), category);
-            for (id, membership) in &config.rule_categories {
-                let names: Vec<_> = membership
-                    .names()
-                    .iter()
-                    .map(|current| {
-                        if current == name {
-                            new_name.clone()
-                        } else {
-                            current.clone()
-                        }
-                    })
-                    .collect();
-                object(value, "rule_categories")?.insert(id.clone(), membership_value(names));
-            }
+            rewrite_memberships(value, config, name, Some(new_name))?;
+            add_category(value, registry, new_name, category)
         }
         Mutation::Delete { name, force } => {
+            let mut registry = categories::registry(config);
             if registry.remove(name).is_none() {
                 bail!("Unknown category: {name}");
             }
@@ -213,101 +227,20 @@ pub(crate) fn edit_value(
             {
                 bail!("Category {name} has explicit assignments; use --force to restore defaults");
             }
-            for (id, membership) in &config.rule_categories {
-                let names: Vec<_> = membership
-                    .names()
-                    .iter()
-                    .filter(|current| *current != name)
-                    .cloned()
-                    .collect();
-                if names.is_empty() {
-                    object(value, "rule_categories")?.remove(id);
-                } else {
-                    object(value, "rule_categories")?.insert(id.clone(), membership_value(names));
-                }
-            }
+            rewrite_memberships(value, config, name, None)?;
+            value["categories"] = serde_json::to_value(registry)?;
+            Ok(json!({"deleted": name, "force": force}))
         }
         Mutation::Assign { id, category } | Mutation::Unassign { id, category } => {
-            if !inventory.builtins.entries.contains_key(id) && !inventory.projects.contains_key(id)
-            {
-                bail!("Unknown rule: {id}");
-            }
-            if !registry.contains_key(category) {
-                bail!("Unknown category: {category}");
-            }
-            let mut names = config
-                .rule_categories
-                .get(id)
-                .map(|membership| membership.names().to_vec())
-                .unwrap_or_default();
-            if matches!(mutation, Mutation::Unassign { .. }) {
-                if !names.contains(category) {
-                    bail!("Rule {id} has no explicit membership in {category}");
-                }
-                names.retain(|name| name != category);
-            } else if !names.contains(category) {
-                names.push(category.clone());
-            }
-            if names.is_empty() {
-                object(value, "rule_categories")?.remove(id);
-            } else {
-                object(value, "rule_categories")?
-                    .insert(id.clone(), membership_value(names.clone()));
-            }
-            return Ok(json!({"id":id,"categories":names}));
+            inventory.editable_entry(id)?;
+            let remove = matches!(mutation, Mutation::Unassign { .. });
+            edit_membership(value, config, id, category, remove)
         }
-        Mutation::Lifecycle { id, record } => {
-            use crate::domain::rule_lifecycle::RuleState;
-            record.validate().map_err(anyhow::Error::msg)?;
-            let change = match record.state {
-                RuleState::Revalidate => Mutation::Enable(id.clone()),
-                RuleState::Demoted => Mutation::Configure {
-                    id: id.clone(),
-                    parameters: Vec::new(),
-                    severity: Some(crate::domain::Severity::Warning),
-                    required: Some(false),
-                },
-                RuleState::Deprecated => Mutation::Configure {
-                    id: id.clone(),
-                    parameters: Vec::new(),
-                    severity: None,
-                    required: Some(
-                        inventory
-                            .selected(config)
-                            .resolve(config)?
-                            .rules
-                            .get(id)
-                            .with_context(|| format!("Unknown selected rule: {id}"))?
-                            .required,
-                    ),
-                },
-                RuleState::Retired | RuleState::Revoked => Mutation::Disable(id.clone()),
-            };
-            let result = edit_value(value, config, inventory, &change)?;
-            object(value, "rule_lifecycle")?.insert(id.clone(), serde_json::to_value(record)?);
-            return Ok(json!({"id":id,"lifecycle":record,"configuration":result["configuration"]}));
-        }
+        Mutation::Lifecycle { id, record } => apply_lifecycle(value, config, inventory, id, record),
         Mutation::Enable(id) | Mutation::Disable(id) | Mutation::Configure { id, .. } => {
-            let active = inventory.selected(config);
-            let entry = active
-                .entries
-                .get(id)
-                .or_else(|| inventory.projects.get(id))
-                .or_else(|| inventory.builtins.entries.get(id))
-                .with_context(|| format!("Unknown rule: {id}"))?;
-            if entry.custom.is_some() && config.custom_rules.is_none() {
-                value["custom_rules"] = json!(crate::rule_catalog::catalog::PROJECT_RULES_DIR);
-            }
-            if !["core", "shared", "custom"].contains(&entry.package.as_str())
-                && !config.rulesets.contains(&entry.package)
-            {
-                let mut packages = config.rulesets.clone();
-                packages.push(entry.package.clone());
-                value["rulesets"] = json!(packages);
-            }
-            let rule = object(value, "rules")?
-                .entry(id)
-                .or_insert_with(|| json!({"enabled":false}));
+            let entry = inventory.editable_entry(id)?;
+            let rule = rule_settings(value, config, id, entry)?;
+            let enable = matches!(mutation, Mutation::Enable(_));
             if let Mutation::Configure {
                 parameters,
                 severity,
@@ -315,80 +248,215 @@ pub(crate) fn edit_value(
                 ..
             } = mutation
             {
-                if parameters.is_empty() && severity.is_none() && required.is_none() {
-                    bail!("Configure needs --param, --severity or --required");
-                }
-                if !parameters.is_empty() {
-                    let builtin = entry.builtin.as_ref().context("Project rules declare assertions in their definition; parameters are unsupported")?;
-                    let mut settings = serde_json::to_value(entry.defaults().parameters)?;
-                    if let Some(current) = rule["parameters"].as_object() {
-                        settings
-                            .as_object_mut()
-                            .expect("parameter defaults map")
-                            .extend(current.clone());
-                    }
-                    crate::rule_catalog::parameters::apply(
-                        &mut settings,
-                        parameters,
-                        &builtin.implementation,
-                        &builtin.id,
-                    )?;
-                    // Persist only touched top-level parameters; keep inherited defaults live.
-                    for edit in parameters {
-                        let name = edit
-                            .split_once('=')
-                            .expect("validated edit")
-                            .0
-                            .split('.')
-                            .next()
-                            .expect("parameter key");
-                        object(rule, "parameters")?.insert(name.into(), settings[name].clone());
-                    }
-                }
-                if let Some(severity) = severity {
-                    rule["severity"] = json!(severity);
-                }
-                if let Some(required) = required {
-                    rule["required"] = json!(required);
-                }
+                configure_rule(rule, entry, parameters, *severity, *required)?;
             } else {
-                rule["enabled"] = json!(matches!(mutation, Mutation::Enable(_)));
+                rule["enabled"] = json!(enable);
             }
-            let result = rule.clone();
-            if matches!(mutation, Mutation::Enable(_))
-                && let Some(profiles) = value.get_mut("profiles").and_then(Value::as_object_mut)
-            {
-                for profile in profiles.values_mut() {
-                    let include = profile["include"]
-                        .as_array_mut()
-                        .context("Profile include must be an array")?;
-                    if !include.iter().any(|included| included == id) {
-                        include.push(json!(id));
-                    }
-                }
+            let result = json!({"id": id, "configuration": rule});
+            if enable {
+                include_in_profiles(value, id)?;
             }
-            return Ok(json!({"id":id,"configuration":result}));
+            Ok(result)
         }
-    }
-    value["categories"] = serde_json::to_value(&registry)?;
-    match mutation {
-        Mutation::Create { name, .. } | Mutation::Rename { new_name: name, .. } => {
-            let category = &registry[name];
-            Ok(
-                json!({"name":name,"description":category.description,"custom":category.origin.is_none()}),
-            )
-        }
-        Mutation::Delete { name, force } => Ok(json!({"deleted":name,"force":force})),
-        _ => unreachable!("rule mutations return their own result"),
     }
 }
 
-fn membership_value(names: Vec<String>) -> Value {
-    if names.len() == 1 {
-        json!(names[0])
-    } else {
-        json!(names)
+fn registry_for_insert(config: &Config, name: &str) -> Result<BTreeMap<String, Category>> {
+    let registry = categories::registry(config);
+    if registry.contains_key(name) {
+        bail!("Category already exists: {name}");
     }
+    Ok(registry)
+}
+
+fn add_category(
+    value: &mut Value,
+    mut registry: BTreeMap<String, Category>,
+    name: &str,
+    category: Category,
+) -> Result<Value> {
+    let result = json!({
+        "name": name,
+        "description": category.description,
+        "custom": category.origin.is_none(),
+    });
+    registry.insert(name.to_owned(), category);
+    value["categories"] = serde_json::to_value(registry)?;
+    Ok(result)
+}
+
+fn rewrite_memberships(
+    value: &mut Value,
+    config: &Config,
+    name: &str,
+    replacement: Option<&str>,
+) -> Result<()> {
+    for (id, membership) in &config.rule_categories {
+        let names: Vec<_> = membership
+            .names()
+            .iter()
+            .filter_map(|current| {
+                if current == name {
+                    replacement.map(str::to_owned)
+                } else {
+                    Some(current.clone())
+                }
+            })
+            .collect();
+        set_membership(value, id, &names)?;
+    }
+    Ok(())
+}
+
+fn edit_membership(
+    value: &mut Value,
+    config: &Config,
+    id: &str,
+    category: &str,
+    remove: bool,
+) -> Result<Value> {
+    if !categories::registry(config).contains_key(category) {
+        bail!("Unknown category: {category}");
+    }
+    let mut names = config
+        .rule_categories
+        .get(id)
+        .map(|membership| membership.names().to_vec())
+        .unwrap_or_default();
+    let present = names.iter().any(|name| name == category);
+    if remove {
+        if !present {
+            bail!("Rule {id} has no explicit membership in {category}");
+        }
+        names.retain(|name| name != category);
+    } else if !present {
+        names.push(category.to_owned());
+    }
+    set_membership(value, id, &names)?;
+    Ok(json!({"id": id, "categories": names}))
+}
+
+fn set_membership(value: &mut Value, id: &str, names: &[String]) -> Result<()> {
+    let memberships = object(value, "rule_categories")?;
+    match names {
+        [] => memberships.remove(id),
+        [name] => memberships.insert(id.to_owned(), json!(name)),
+        _ => memberships.insert(id.to_owned(), json!(names)),
+    };
+    Ok(())
+}
+
+fn apply_lifecycle(
+    value: &mut Value,
+    config: &Config,
+    inventory: &Inventory,
+    id: &str,
+    record: &crate::domain::rule_lifecycle::RuleLifecycle,
+) -> Result<Value> {
+    use crate::domain::rule_lifecycle::RuleState;
+    record.validate().map_err(anyhow::Error::msg)?;
+    let change = match record.state {
+        RuleState::Revalidate => Mutation::Enable(id.to_owned()),
+        RuleState::Demoted => Mutation::Configure {
+            id: id.to_owned(),
+            parameters: Vec::new(),
+            severity: Some(crate::domain::Severity::Warning),
+            required: Some(false),
+        },
+        RuleState::Deprecated => Mutation::Configure {
+            id: id.to_owned(),
+            parameters: Vec::new(),
+            severity: None,
+            required: Some(
+                inventory
+                    .selected_setting(id)
+                    .with_context(|| format!("Unknown selected rule: {id}"))?
+                    .required,
+            ),
+        },
+        RuleState::Retired | RuleState::Revoked => Mutation::Disable(id.to_owned()),
+    };
+    let result = edit_value(value, config, inventory, &change)?;
+    object(value, "rule_lifecycle")?.insert(id.to_owned(), serde_json::to_value(record)?);
+    Ok(json!({"id": id, "lifecycle": record, "configuration": result["configuration"]}))
+}
+
+fn rule_settings<'a>(
+    value: &'a mut Value,
+    config: &Config,
+    id: &str,
+    entry: &Entry,
+) -> Result<&'a mut Value> {
+    if entry.custom.is_some() && config.custom_rules.is_none() {
+        value["custom_rules"] = json!(crate::rule_catalog::catalog::PROJECT_RULES_DIR);
+    }
+    if !["core", "shared", "custom"].contains(&entry.package.as_str())
+        && !config.rulesets.contains(&entry.package)
+    {
+        let mut packages = config.rulesets.clone();
+        packages.push(entry.package.clone());
+        value["rulesets"] = json!(packages);
+    }
+    Ok(object(value, "rules")?
+        .entry(id)
+        .or_insert_with(|| json!({"enabled": false})))
+}
+
+fn configure_rule(
+    rule: &mut Value,
+    entry: &Entry,
+    parameters: &[String],
+    severity: Option<crate::domain::Severity>,
+    required: Option<bool>,
+) -> Result<()> {
+    if parameters.is_empty() && severity.is_none() && required.is_none() {
+        bail!("Configure needs --param, --severity or --required");
+    }
+    if !parameters.is_empty() {
+        let builtin = entry.builtin.as_ref().context(
+            "Project rules declare assertions in their definition; parameters are unsupported",
+        )?;
+        let mut settings = serde_json::to_value(&builtin.defaults.parameters)?;
+        if let Some(current) = rule["parameters"].as_object() {
+            settings
+                .as_object_mut()
+                .context("Parameter defaults must be a mapping")?
+                .extend(current.clone());
+        }
+        let edited = crate::rule_catalog::parameters::apply(
+            &mut settings,
+            parameters,
+            &builtin.implementation,
+            &builtin.id,
+        )?;
+        // Keep untouched defaults inherited from the selected package.
+        let overrides = object(rule, "parameters")?;
+        for name in edited {
+            overrides.insert(name.into(), settings[name].clone());
+        }
+    }
+    if let Some(severity) = severity {
+        rule["severity"] = json!(severity);
+    }
+    if let Some(required) = required {
+        rule["required"] = json!(required);
+    }
+    Ok(())
+}
+
+fn include_in_profiles(value: &mut Value, id: &str) -> Result<()> {
+    let Some(profiles) = value.get_mut("profiles").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    for profile in profiles.values_mut() {
+        let include = profile["include"]
+            .as_array_mut()
+            .context("Profile include must be an array")?;
+        if !include.iter().any(|included| included == id) {
+            include.push(json!(id));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

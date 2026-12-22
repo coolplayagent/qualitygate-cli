@@ -1,10 +1,12 @@
 //! JavaScript global calls. Resolve values in this file only.
 //! A type assertion does not change the runtime value of its operand.
 use super::{
-    language_bindings::{TS_FUNCTIONS, TypeScript, ts_binding_scope, ts_pattern, ts_value_pattern},
     syntax::{
         review::{self, CallTarget, ChangedCall, View},
         ts_destructured_key, ts_member,
+    },
+    typescript_bindings::{
+        TS_FUNCTIONS, TypeScript, ts_binding_scope, ts_pattern, ts_value_pattern,
     },
 };
 use anyhow::{Context, Result};

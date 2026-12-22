@@ -180,7 +180,7 @@ pub(crate) async fn prepare_context(
         bytes.len() <= crate::config::MAX_CONFIG_BYTES,
         "Fact execution context exceeds configuration budget"
     );
-    let destination = crate::paths::confined(workspace, Path::new(path))?;
+    let destination = crate::paths::confined_async(workspace, Path::new(path)).await?;
     tokio::fs::create_dir_all(destination.parent().context("Context has no parent")?).await?;
     match tokio::fs::remove_file(&destination).await {
         Ok(()) => {}

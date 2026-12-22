@@ -67,14 +67,16 @@ async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high
             "{:?}",
             outcome.check_result.execution.reason
         );
-        let facts = outcome.evidence.tool_facts.as_ref().unwrap();
+        let (result, prerequisite) = outcome.into_result_and_prerequisite();
+        let evidence = prerequisite.expect("a completed producer satisfies its dependents");
+        let facts = evidence.tool_facts.as_ref().unwrap();
         assert!(facts.complete);
         assert_eq!(facts.records.len(), 1);
         assert_eq!(
             facts.artifact_digest,
             snapshot::digest(&serde_json::to_vec(&raw(&snapshot)).unwrap())
         );
-        assert!(outcome.evidence.receipt.is_some());
+        assert!(evidence.receipt.is_some());
         let context: serde_json::Value = serde_json::from_slice(
             &std::fs::read(workspace.path().join("run/context.json")).unwrap(),
         )
@@ -89,9 +91,9 @@ async fn actual_capture_publishes_complete_typed_metrics_without_failing_on_high
         let plan = crate::config::Plan::build(&config, None, "full").unwrap();
         let mut consumer = CheckResult::pending("consumer", true, Severity::Error);
         consumer.complete();
-        let mut results = vec![outcome.check_result.clone(), consumer];
+        let mut results = vec![result, consumer];
         let mut context = super::super::rule_dispatch::Context::new(snapshot.clone());
-        context.publish("metrics", outcome.evidence);
+        context.publish("metrics", evidence);
         super::super::fact_revalidation::finalize(
             &plan,
             &context,
@@ -186,10 +188,12 @@ async fn declared_findings_exit_can_publish_facts_but_error_timeout_or_stale_evi
             "{script}: {:?}",
             outcome.check_result.execution.reason
         );
-        assert_eq!(
-            outcome.evidence.tool_facts.is_some(),
-            expected == ExecutionStatus::Completed
-        );
+        let (_, prerequisite) = outcome.into_result_and_prerequisite();
+        if expected == ExecutionStatus::Completed {
+            assert!(prerequisite.unwrap().tool_facts.is_some());
+        } else {
+            assert!(prerequisite.is_none(), "{script}");
+        }
     }
 }
 

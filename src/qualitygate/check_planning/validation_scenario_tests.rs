@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::{Acceptance, Plan};
 use serde_json::json;
 
 #[test]

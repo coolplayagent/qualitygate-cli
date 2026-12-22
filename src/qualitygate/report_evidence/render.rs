@@ -1,6 +1,15 @@
 use crate::domain::{Report, Severity};
 use std::{borrow::Cow, fmt::Write};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Format {
+    Json,
+    #[default]
+    Table,
+    Markdown,
+    Sarif,
+}
+
 pub(crate) fn escape_controls(text: &str) -> Cow<'_, str> {
     display_text(text, false)
 }
@@ -74,10 +83,9 @@ fn observed_tests(check: &crate::domain::CheckResult, details: &mut String) {
 /// Render the standalone adapter matrix alongside runtime identity in JSON.
 pub(crate) fn capabilities(
     runtime: &crate::domain::runtime::Capabilities,
-    format: crate::interfaces::cli::Format,
+    format: Format,
 ) -> anyhow::Result<String> {
     use crate::domain::language::{LANGUAGES, Language};
-    use crate::interfaces::cli::Format;
     use std::fmt::Write;
 
     #[derive(serde::Serialize)]
@@ -110,11 +118,7 @@ pub(crate) fn capabilities(
     metadata(&serde_json::to_value(report)?, format)
 }
 
-pub(crate) fn metadata(
-    value: &serde_json::Value,
-    format: crate::interfaces::cli::Format,
-) -> anyhow::Result<String> {
-    use crate::interfaces::cli::Format;
+pub(crate) fn metadata(value: &serde_json::Value, format: Format) -> anyhow::Result<String> {
     if format == Format::Json {
         return Ok(serde_json::to_string_pretty(value)?);
     }
@@ -220,7 +224,7 @@ pub(crate) fn metadata(
 
 pub(crate) fn report(
     mut report: Report,
-    format: crate::interfaces::cli::Format,
+    format: Format,
     severity: Option<Severity>,
 ) -> anyhow::Result<String> {
     if let Some(severity) = severity {
@@ -232,10 +236,10 @@ pub(crate) fn report(
             report.summary.diagnostics_filtered += before - check.diagnostics.len();
         }
     }
-    if format == crate::interfaces::cli::Format::Sarif {
+    if format == Format::Sarif {
         return super::sarif_output::render(&report);
     }
-    if format == crate::interfaces::cli::Format::Json {
+    if format == Format::Json {
         return Ok(serde_json::to_string_pretty(&report)?);
     }
     let mut out = format!(
@@ -287,7 +291,7 @@ pub(crate) fn report(
             comparison.merge_base
         ));
     }
-    if format == crate::interfaces::cli::Format::Markdown {
+    if format == Format::Markdown {
         out.push_str("\n| Check | Execution | Verdict | Details |\n|---|---|---|---|\n");
     }
     for check in &report.checks {
@@ -322,7 +326,7 @@ pub(crate) fn report(
             }
         }
         let details = display_text(&details, true);
-        if format == crate::interfaces::cli::Format::Markdown {
+        if format == Format::Markdown {
             writeln!(
                 out,
                 "| {} | {:?} | {:?} | {} |",
@@ -378,9 +382,9 @@ fn render_boundary(out: &mut String, boundary: &crate::domain::VerificationBound
 
 pub(crate) fn selfcheck(
     report: &crate::domain::selfcheck::SelfcheckReport,
-    format: crate::interfaces::cli::Format,
+    format: Format,
 ) -> anyhow::Result<String> {
-    if format == crate::interfaces::cli::Format::Json {
+    if format == Format::Json {
         return Ok(serde_json::to_string_pretty(report)?);
     }
     let mut out = format!(
@@ -417,11 +421,7 @@ pub(crate) fn selfcheck(
     Ok(out)
 }
 
-pub(crate) fn rule_health(
-    report: &serde_json::Value,
-    format: crate::interfaces::cli::Format,
-) -> anyhow::Result<String> {
-    use crate::interfaces::cli::Format;
+pub(crate) fn rule_health(report: &serde_json::Value, format: Format) -> anyhow::Result<String> {
     if format == Format::Json {
         return Ok(serde_json::to_string_pretty(report)?);
     }
@@ -477,8 +477,8 @@ pub(crate) fn rule_health(
 
 #[cfg(test)]
 mod tests {
+    use super::Format;
     use crate::domain::{CheckResult, Diagnostic, Report, Severity, Summary, evaluate};
-    use crate::interfaces::cli::Format;
 
     fn sample_report() -> Report {
         let mut report: Report = serde_json::from_value(serde_json::json!({

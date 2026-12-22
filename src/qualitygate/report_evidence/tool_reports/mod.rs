@@ -9,7 +9,6 @@ mod golangci_json;
 mod google_test;
 mod jacoco;
 mod javac;
-mod json_budget;
 mod junit_inventory;
 mod junit_validation;
 mod lcov;
@@ -21,6 +20,7 @@ mod sarif_locations;
 mod xml_header;
 mod xml_reports;
 
+use super::json_budget;
 use crate::config::{ExpectedJUnitCase, ReportFormat};
 use anyhow::{Result, bail};
 pub use expected_cases::ExpectedCases;

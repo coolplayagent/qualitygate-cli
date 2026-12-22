@@ -1,7 +1,7 @@
 use super::rows::{Row, diagnostics, row};
 use super::*;
 use crate::domain::Report;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -259,144 +259,41 @@ pub fn summarize_with_authorization(
     now: u64,
     authorization: Option<&VerifiedPlanAuthorization>,
 ) -> Result<Value> {
-    validate(manifest)?;
+    let index = validation::validated_assignments(manifest)?;
     if let Some(value) = authorization
         && value.record.subject != authorization_subject(manifest)?
     {
         anyhow::bail!("Verified pilot authorization does not match the summarized plan");
     }
-    let observed: BTreeMap<_, _> = manifest
-        .observations
-        .iter()
-        .map(|o| (o.assignment_id.as_str(), o))
-        .collect();
-    let mut buckets = BTreeMap::new();
-    for a in &manifest.assignments {
-        buckets
-            .entry((&a.origin, &a.task_kind, &a.cohort))
-            .or_insert_with(Vec::new)
-            .push(row(
-                a,
-                observed.get(a.id.as_str()).copied(),
-                reports,
-                &manifest.protocol,
-            )?);
-    }
+    let (groups, rows_complete) = summarize_groups(manifest, reports)?;
     let attempt_audit =
         (manifest.schema_version >= 6).then(|| super::attempt_audit::audit(manifest, reports));
     let execution_audit =
         (manifest.schema_version >= 9).then(|| super::execution_audit::audit(manifest));
-    let model_missing = match manifest.schema_version {
-        7 => manifest
-            .observations
-            .iter()
-            .any(|observation| observation.model_evidence.is_none()),
-        8..=10 => manifest.observations.iter().any(|observation| {
-            observation
-                .attempts
-                .iter()
-                .any(|attempt| attempt.model_evidence.is_none())
-        }),
-        _ => false,
-    };
-    let model_drift = manifest.schema_version >= 8
-        && manifest.observations.iter().any(|observation| {
-            observation
-                .attempts
-                .iter()
-                .filter_map(|attempt| attempt.model_evidence.as_ref())
-                .filter_map(|evidence| evidence.capture.actual_model.as_deref())
-                .collect::<BTreeSet<_>>()
-                .len()
-                > 1
-        });
+    let models = ModelAudit::collect(manifest, &index.by_id)?;
     let complete = !manifest.assignments.is_empty()
-        && buckets.values().flatten().all(|r| r.gaps.is_empty())
-        && !model_missing
+        && rows_complete
+        && models.missing == 0
         && execution_audit
             .as_ref()
             .is_none_or(|audit| audit.evidence_complete)
         && attempt_audit
             .as_ref()
             .is_none_or(|audit| audit.evidence_complete);
-    let groups: Vec<_> = buckets
-        .values()
-        .map(|rows| group(rows, &manifest.protocol))
-        .collect::<Result<_>>()?;
     let comparisons =
         super::comparison::compare(&groups, &manifest.assignments, &manifest.protocol);
-    let p = &manifest.protocol;
-    let mut limits = Vec::new();
-    if manifest.plan_seal.is_none() {
-        limits.push("The pre-observation pilot plan has no digest-verified integrity seal");
-    }
-    if authorization.is_none() {
-        limits.push("Pilot start has no authenticated owner authorization");
-    }
-    if [&p.owner, &p.reviewer, &p.archive]
-        .iter()
-        .any(|v| v.is_none())
-        || (manifest.schema_version == 1 && p.monetary_cap.is_none())
-        || ((2..=9).contains(&manifest.schema_version) && p.budget.is_none())
-    {
-        limits.push(
-            "Owner, reviewer, durable archive or version-required monetary budget is undeclared",
-        );
-    }
-    if p.sealed_at
-        .zip(p.start_at)
-        .zip(p.end_at)
-        .is_none_or(|((sealed, start), end)| {
-            sealed > start || end > now || end - start < u64::from(p.days) * 86400
-        })
-    {
-        limits.push("The sealed observation period has not been demonstrated");
-    }
-    if manifest
-        .assignments
-        .iter()
-        .map(|a| &a.input_id)
-        .collect::<BTreeSet<_>>()
-        .len()
-        != p.task_count
-    {
-        limits.push("Assigned distinct tasks differ from the declared sample size");
-    }
-    if manifest.observations.iter().any(|o| {
-        o.observed_at > now
-            || p.start_at.is_none_or(|v| o.observed_at < v)
-            || p.end_at.is_none_or(|v| o.observed_at > v)
-    }) {
-        limits.push("Observations lack a valid sealed time window");
-    }
-    if manifest.schema_version < 7
-        && manifest
-            .assignments
-            .iter()
-            .any(|a| a.cohort.actual_model.is_none())
-    {
-        limits.push("Actual model identity is unknown for at least one assigned run");
-    }
-    if manifest
-        .assignments
-        .iter()
-        .any(|a| a.origin != Origin::Real)
-    {
-        limits.push(
-            "Historical, injected and extracted-module samples do not establish real pilot benefit",
-        );
-    }
+    let mut limits = protocol_limits(manifest, now, authorization.is_some(), index.by_input.len());
     if !complete {
         limits.push("Execution/report evidence is incomplete; assigned failures and missing runs remain in denominators");
     }
-    if model_missing {
+    if models.missing > 0 {
         limits.push(if manifest.schema_version >= 8 {
             "Observed attempts lack archived model capture evidence"
         } else {
             "Observed runs lack archived model capture evidence"
         });
     }
-    if model_drift {
+    if !models.drifted.is_empty() {
         limits.push("Reported actual model changed across attempts in one assigned run");
     }
     if let Some(audit) = &execution_audit {
@@ -423,25 +320,134 @@ pub fn summarize_with_authorization(
             limits.push("Initial or attempt reports do not establish complete progress evidence");
         }
     }
-    let mut summary = json!({"schema_version":1,"id":manifest.id,"evaluated_at":now,"complete":complete,
-        "authority":"descriptive_only","trial_acceptance":"requires_external_review",
+    let mut summary = json!({
+        "schema_version":1,
+        "id":manifest.id,
+        "evaluated_at":now,
+        "complete":complete,
+        "authority":"descriptive_only",
+        "trial_acceptance":"requires_external_review",
         "declarations":"A verified plan authorization authenticates the configured owner and exact sealed subject, but does not provide an independent trusted timestamp. Canonical issue labels, reviewers, costs, tools, permissions and external archive authority remain caller declarations; report bindings are verified.",
-        "protocol":p,"plan_seal":manifest.plan_seal,
+        "protocol":manifest.protocol,
+        "plan_seal":manifest.plan_seal,
         "plan_authorization":authorization.map_or_else(
             || json!({"status":"absent","required":true}),
             |value| json!({"status":"authenticated","method":"ed25519_dsse","evidence":value})
         ),
         "trial_acceptance_evidence":{"status":"pending","required":true},
-        "protocol_ready":limits.is_empty(),"limitations":limits,
-        "groups":groups,"comparisons":comparisons});
+        "protocol_ready":limits.is_empty(),
+        "limitations":limits,
+        "groups":groups,
+        "comparisons":comparisons,
+    });
     if let Some(budget) = super::budget::assess(manifest)? {
         summary["budget"] = serde_json::to_value(budget)?;
     }
-    if let Some(declared) = &p.task_mix {
-        let mut roster = BTreeMap::<&str, &Assignment>::new();
-        for assignment in &manifest.assignments {
-            roster.entry(&assignment.input_id).or_insert(assignment);
-        }
+    attach_sampling(manifest, &index.by_input, &mut summary);
+    if let Some((audit, _)) = schedule_audit {
+        summary["schedule_audit"] = audit;
+    }
+    if let Some(audit) = attempt_audit {
+        summary["attempt_audit"] = audit.value;
+    }
+    if let Some(audit) = execution_audit {
+        summary["execution_audit"] = audit.value;
+    }
+    models.attach(manifest, &mut summary);
+    Ok(summary)
+}
+
+fn summarize_groups(manifest: &Manifest, reports: &Reports) -> Result<(Vec<Value>, bool)> {
+    let observed: BTreeMap<_, _> = manifest
+        .observations
+        .iter()
+        .map(|o| (o.assignment_id.as_str(), o))
+        .collect();
+    let mut buckets = BTreeMap::new();
+    for a in &manifest.assignments {
+        buckets
+            .entry((&a.origin, &a.task_kind, &a.cohort))
+            .or_insert_with(Vec::new)
+            .push(row(
+                a,
+                observed.get(a.id.as_str()).copied(),
+                reports,
+                &manifest.protocol,
+            )?);
+    }
+    let complete = buckets.values().flatten().all(|row| row.gaps.is_empty());
+    let groups = buckets
+        .values()
+        .map(|rows| group(rows, &manifest.protocol))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((groups, complete))
+}
+
+fn protocol_limits(
+    manifest: &Manifest,
+    now: u64,
+    authorized: bool,
+    input_count: usize,
+) -> Vec<&'static str> {
+    let p = &manifest.protocol;
+    let mut limits = Vec::new();
+    if manifest.plan_seal.is_none() {
+        limits.push("The pre-observation pilot plan has no digest-verified integrity seal");
+    }
+    if !authorized {
+        limits.push("Pilot start has no authenticated owner authorization");
+    }
+    if [&p.owner, &p.reviewer, &p.archive]
+        .iter()
+        .any(|v| v.is_none())
+        || (manifest.schema_version == 1 && p.monetary_cap.is_none())
+        || ((2..=9).contains(&manifest.schema_version) && p.budget.is_none())
+    {
+        limits.push(
+            "Owner, reviewer, durable archive or version-required monetary budget is undeclared",
+        );
+    }
+    if p.sealed_at
+        .zip(p.start_at)
+        .zip(p.end_at)
+        .is_none_or(|((sealed, start), end)| {
+            sealed > start || end > now || end - start < u64::from(p.days) * 86400
+        })
+    {
+        limits.push("The sealed observation period has not been demonstrated");
+    }
+    if input_count != p.task_count {
+        limits.push("Assigned distinct tasks differ from the declared sample size");
+    }
+    if manifest.observations.iter().any(|o| {
+        o.observed_at > now
+            || p.start_at.is_none_or(|v| o.observed_at < v)
+            || p.end_at.is_none_or(|v| o.observed_at > v)
+    }) {
+        limits.push("Observations lack a valid sealed time window");
+    }
+    if manifest.schema_version < 7
+        && manifest
+            .assignments
+            .iter()
+            .any(|a| a.cohort.actual_model.is_none())
+    {
+        limits.push("Actual model identity is unknown for at least one assigned run");
+    }
+    if manifest
+        .assignments
+        .iter()
+        .any(|a| a.origin != Origin::Real)
+    {
+        limits.push(
+            "Historical, injected and extracted-module samples do not establish real pilot benefit",
+        );
+    }
+    limits
+}
+
+fn attach_sampling(manifest: &Manifest, roster: &validation::Assignments<'_>, summary: &mut Value) {
+    if let Some(declared) = &manifest.protocol.task_mix {
         let mut observed = BTreeMap::<TaskKind, usize>::new();
         for assignment in roster.values() {
             *observed.entry(assignment.task_kind.clone()).or_default() += 1;
@@ -462,106 +468,102 @@ pub fn summarize_with_authorization(
             })).collect::<Vec<_>>()
         });
     }
-    if let Some((audit, _)) = schedule_audit {
-        summary["schedule_audit"] = audit;
+}
+
+#[derive(Default)]
+struct ModelAudit<'a> {
+    records: Vec<Value>,
+    unknown: usize,
+    missing: usize,
+    drifted: Vec<&'a str>,
+}
+
+impl<'a> ModelAudit<'a> {
+    /// V7 records one model per observation. Later versions record every attempt,
+    /// including missing evidence and attempts where the provider did not report a model.
+    fn collect(manifest: &'a Manifest, assigned: &validation::Assignments<'a>) -> Result<Self> {
+        let mut audit = Self::default();
+        for observation in &manifest.observations {
+            let id = observation.assignment_id.as_str();
+            if manifest.schema_version == 7 {
+                let mut record = json!({"assignment_id":id,"status":"missing"});
+                audit.record(&mut record, observation.model_evidence.as_ref());
+                audit.records.push(record);
+            } else if manifest.schema_version >= 8 {
+                let assignment = assigned
+                    .get(id)
+                    .context("Missing validated pilot assignment")?;
+                let mut first = None;
+                let mut drifted = false;
+                for attempt in &observation.attempts {
+                    let mut record = json!({
+                        "assignment_id":id,
+                        "attempt_number":attempt.number,
+                        "attempt_status":attempt.status,
+                        "status":"missing",
+                        "requested_model":assignment.cohort.requested_model,
+                        "actual_model":null,
+                        "unknown_reason":null,
+                        "captured_at":null,
+                        "artifact_digest":null,
+                    });
+                    if let Some(actual) = audit.record(&mut record, attempt.model_evidence.as_ref())
+                    {
+                        drifted |= *first.get_or_insert(actual) != actual;
+                    }
+                    audit.records.push(record);
+                }
+                if drifted {
+                    audit.drifted.push(id);
+                }
+            }
+        }
+        Ok(audit)
     }
-    if let Some(audit) = attempt_audit {
-        summary["attempt_audit"] = audit.value;
+
+    fn record(
+        &mut self,
+        record: &mut Value,
+        evidence: Option<&'a ModelEvidence>,
+    ) -> Option<&'a str> {
+        let Some(evidence) = evidence else {
+            self.missing += 1;
+            return None;
+        };
+        let capture = &evidence.capture;
+        self.unknown += usize::from(capture.status == ModelIdentityStatus::Unknown);
+        record["status"] = json!(capture.status);
+        record["requested_model"] = json!(capture.requested_model);
+        record["actual_model"] = json!(capture.actual_model);
+        record["unknown_reason"] = json!(capture.unknown_reason);
+        record["captured_at"] = json!(capture.captured_at);
+        record["artifact_digest"] = json!(evidence.artifact.digest);
+        capture.actual_model.as_deref()
     }
-    if let Some(audit) = execution_audit {
-        summary["execution_audit"] = audit.value;
-    }
-    if manifest.schema_version == 7 {
-        let records: Vec<_> = manifest
-            .observations
-            .iter()
-            .map(|observation| {
-                observation.model_evidence.as_ref().map_or_else(
-                    || json!({"assignment_id":observation.assignment_id,"status":"missing"}),
-                    |evidence| {
-                        json!({"assignment_id":observation.assignment_id,
-                    "status":evidence.capture.status,
-                    "requested_model":evidence.capture.requested_model,
-                    "actual_model":evidence.capture.actual_model,
-                    "unknown_reason":evidence.capture.unknown_reason,
-                    "captured_at":evidence.capture.captured_at,
-                    "artifact_digest":evidence.artifact.digest})
-                    },
-                )
-            })
-            .collect();
-        summary["model_audit"] = json!({
+
+    fn attach(self, manifest: &Manifest, summary: &mut Value) {
+        if manifest.schema_version < 7 {
+            return;
+        }
+        let mut audit = json!({
             "comparison_scope":"requested_model_configuration",
-            "actual_identity_unknown":manifest.observations.iter().filter(|o|
-                o.model_evidence.as_ref().is_some_and(|e|e.capture.status == ModelIdentityStatus::Unknown)).count(),
+            "actual_identity_unknown":self.unknown,
             "unobserved":manifest.assignments.len()-manifest.observations.len(),
-            "records":records,
-            "note":"Archived records bind declared model metadata, but do not authenticate provider routing or capture time"
         });
-    } else if manifest.schema_version >= 8 {
-        let records: Vec<_> = manifest
-            .observations
-            .iter()
-            .flat_map(|observation| {
-                let requested_model = &manifest
-                    .assignments
-                    .iter()
-                    .find(|assignment| assignment.id == observation.assignment_id)
-                    .expect("validated assignment")
-                    .cohort
-                    .requested_model;
-                observation.attempts.iter().map(move |attempt| {
-                    attempt.model_evidence.as_ref().map_or_else(
-                        || {
-                            json!({"assignment_id":observation.assignment_id,
-                            "attempt_number":attempt.number,"attempt_status":attempt.status,
-                            "status":"missing","requested_model":requested_model,
-                            "actual_model":null,"unknown_reason":null,
-                            "captured_at":null,"artifact_digest":null})
-                        },
-                        |evidence| {
-                            json!({"assignment_id":observation.assignment_id,
-                            "attempt_number":attempt.number,"attempt_status":attempt.status,
-                            "status":evidence.capture.status,
-                            "requested_model":evidence.capture.requested_model,
-                            "actual_model":evidence.capture.actual_model,
-                            "unknown_reason":evidence.capture.unknown_reason,
-                            "captured_at":evidence.capture.captured_at,
-                            "artifact_digest":evidence.artifact.digest})
-                        },
-                    )
-                })
-            })
-            .collect();
-        let drifted_assignments: Vec<_> = manifest
-            .observations
-            .iter()
-            .filter(|observation| {
-                observation
-                    .attempts
-                    .iter()
-                    .filter_map(|attempt| attempt.model_evidence.as_ref())
-                    .filter_map(|evidence| evidence.capture.actual_model.as_deref())
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    > 1
-            })
-            .map(|observation| &observation.assignment_id)
-            .collect();
-        summary["model_audit"] = json!({
-            "comparison_scope":"requested_model_configuration",
-            "actual_identity_unknown":manifest.observations.iter().flat_map(|o|&o.attempts)
-                .filter(|a|a.model_evidence.as_ref().is_some_and(|e|
-                    e.capture.status == ModelIdentityStatus::Unknown)).count(),
-            "missing_attempts":manifest.observations.iter().flat_map(|o|&o.attempts)
-                .filter(|a|a.model_evidence.is_none()).count(),
-            "unobserved":manifest.assignments.len()-manifest.observations.len(),
-            "drifted_assignments":drifted_assignments,
-            "records":records,
-            "note":"Archived attempt records bind declared model metadata, but do not authenticate provider routing or capture time"
-        });
+        if manifest.schema_version >= 8 {
+            audit["missing_attempts"] = json!(self.missing);
+            audit["drifted_assignments"] = json!(self.drifted);
+            audit["note"] = json!(
+                "Archived attempt records bind declared model metadata, but do not authenticate provider routing or capture time"
+            );
+        } else {
+            audit["note"] = json!(
+                "Archived records bind declared model metadata, but do not authenticate provider routing or capture time"
+            );
+        }
+        audit["records"] = Value::Array(self.records);
+        summary["model_audit"] = audit;
     }
-    Ok(summary)
 }
 
 pub fn summarize_with_acceptance(

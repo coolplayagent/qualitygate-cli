@@ -24,18 +24,19 @@ Rust crate 使用显式顶层 owner 和无环依赖图。crate root 只声明 ow
 | 诊断检查就绪状态 | `check_preflight` | `doctor` 检查所选策略、计划、工作区、采集预算及可选工具探针。 |
 | 确定快照范围 | `snapshot_scope` | 定义文件排除、采集预算和受保护输入。 |
 | 捕获快照 | `snapshot` | 检查 Git 元数据，捕获并物化不可变输入。 |
-| 规划检查 | `check_planning` | 根据有效策略、任务和 profile 生成按依赖排序的计划，再按快照变更、`when_changed` 和命令依赖确定适用的检查。 |
-| 分派规则 | `gate_execution` | `workflow.rs` 调度检查，`rule_dispatch.rs` 准备规则事实并调用求值入口，`gate.rs` 作出最终门禁裁决。 |
+| 规划检查 | `check_planning` | `validation.rs` 分别校验命令、项目、工具、报告和依赖。规划器按依赖排序，再根据快照变更、`when_changed` 和命令依赖选择检查。 |
+| 执行检查并生成报告 | `gate_execution` | `workflow.rs` 准备输入并复核证据。`plan_execution.rs` 调度检查。生产者执行完成后，若仅有覆盖率目标警告，仍保留诊断并向依赖方提供证据。阻断性问题或执行不完整都会阻止发布。`rule_dispatch.rs` 求值并应用交付范围。`check_report.rs` 绑定重放命令、求值约束条款并保存 `gate.rs` 作出的门禁裁决。 |
+| 复核命令执行 | `gate_execution` | `commands.rs` 检查工作区输入、工具身份和截止时间。`command_output.rs` 先保存两个输出流的日志，再解读退出码、测试计数和报告。 |
 | 求值自定义规则 | `rule_engine` | 应用选择器和声明，求值版本化算子及断言，维护两类规则共用的求值输入。 |
 | 执行内置规则 | `builtin_rules` | `dispatch.rs` 根据 implementation ID 选择算法，各实现模块检查文本、语言语法或项目事实。 |
-| 提取事实 | `source_analysis`、`maven_analysis`、`python_analysis` | 提取语法、语言绑定、变更实体与生态事实。 |
-| 收集与呈现证据 | `tool_evidence`、`tool_bridge`、`report_evidence` | 归一化工具事实、桥接外部工具，构造诊断和验证报告。 |
+| 提取事实 | `source_analysis`、`maven_analysis`、`python_analysis` | 提取语法、语言绑定、变更实体与项目事实。`python_analysis::project_model` 将项目声明与 pip 安装记录逐项比对，并检查依赖闭包。 |
+| 收集与呈现证据 | `tool_evidence`、`tool_bridge`、`report_evidence` | 归一化工具事实并对接外部工具。`report_gate.rs` 先记录测试和覆盖率数据，再按增量策略筛选诊断。 |
 | 生成修复反馈 | `repair_feedback` | 从验证报告提取可执行的修复反馈。 |
 | 导出已验证的交付物 | `delivery_export`、`snapshot::delivery` | 运行完整且无路径过滤的检查，门禁通过且证据完整时归档同一快照。`snapshot::delivery` 负责写入归档。 |
 | 治理策略与约束 | `policy_lifecycle`、`constraint_coverage`、`architecture_model` | 将仓库路径映射到已声明的架构元素。验证、激活、提升和回滚策略版本，将约束条款绑定到执行证据。 |
 | 审查与验收 | `external_acceptance`、`pilot_acceptance`、`judgment_review` | 认证证明和人工证据，验证试点记录，获取咨询判断。 |
 | 验证行为 | `compatibility_verification`、`test_effectiveness`、`selfcheck` | 对照生产者与消费者，验证当前及先前代码上的测试反例，检查内置评估器语料。 |
-| 运行 CLI 与 Agent | `cli_dispatch`、`agent_runtime` | 解析和分派 CLI 命令，投影 Agent 义务并运行有界宿主。 |
+| 运行 CLI 与 Agent | `cli_dispatch`、`agent_runtime` | `cli.rs` 根据子命令选择并等待对应的 Future。`check.rs` 选择快照并处理导出和反馈。`rule_commands.rs` 分派规则操作。`schema_commands.rs` 离线导出 Schema。`agent_runtime` 投影义务并运行有界宿主。 |
 | 提供有界能力 | `runner`、`env`、`paths`、`net`、`content_digest`、`xml_parsing` | 负责进程执行、环境读取、路径限制、网络访问、摘要计算与 XML 工作预算。 |
 
 顶层 `rule_evaluation.rs` 重导出既有规则 API。兼容导出还保留旧的 `snapshot_preflight`、
@@ -46,12 +47,17 @@ Rust crate 使用显式顶层 owner 和无环依赖图。crate root 只声明 ow
 并覆盖经由旧规则导出的引用。
 `source_analysis::declaration_fields` 负责解析规则声明和 Git trailer 共用的字段。
 
+`policy_lifecycle::policy_commands` 负责分派策略命令，并将同步归档操作交给阻塞线程。
+本地配置和归档候选策略都通过 `rule_catalog::rule_management::prepare_edit` 验证修改后的配置并解析所选规则。
+如果配置语义不变，本地文件保留原始字节，候选策略沿用原有版本。
+
 `check_planning::snapshot_inputs` 从配置和规则定义解析必需路径。检查输入准备和策略验证共同调用
 `snapshot_scope`，保护这些路径免受排除规则影响。架构门禁同时检查这些模块的依赖方向及能力归属图。
 
 V4 表达式类型、类型化记录与断言求值归 domain。适配器从执行证据中选择记录，并向求值器提供截止时间检查。应用按规则声明的生产者 ID 查找并共享不可变集合，项目清单保持发布顺序。每个消费者独立计算运算、扫描及物化预算。
 
-下图描述能力归属的依赖关系，不依赖物理目录层次。架构门禁把每个 `feature::module`
+下图列出 `tests/quality/architecture.rs` 中 `OWNERS` 允许的全部依赖方向。
+当前源码实际引用的依赖见 `target/architecture/graph.dot`。架构门禁把每个 `feature::module`
 映射到已审查的能力归属，并把旧兼容路径解析为相同归属，拒绝未登记模块。
 领域根模块只能声明 `tests/quality/architecture_owners.rs` 中登记的具体模块，不能隐藏
 实现或宽泛重导出。例如 `agent_runtime::host_decisions` 保持纯计算，
@@ -70,12 +76,16 @@ flowchart TD
     application --> snapshot
     application --> runner
     application --> net
+    application --> env
+    application --> paths
     adapters --> config
+    adapters --> paths
     adapters --> snapshot
     snapshot --> net
     snapshot --> paths
     snapshot --> runner
     config --> paths
+    config --> env
     paths --> env
     net --> env
     runner --> env
@@ -129,10 +139,13 @@ interfaces 调用 application 用例，application 不解析 CLI 参数。
 栈并检查算术。XML token 化、树解析和各 profile 的错误语义仍归各自的消费层负责。
 
 `report_evidence::tool_reports::sarif_locations` 负责引用步骤、文本工作量和保留位置预算，解析表引用时借用
-逻辑名称，位置保留前先计量。`report_evidence::tool_reports::json_budget` 用无文件系统访问的计数器测量
-紧凑 JSON；归一化结果在追加前复用该计数器，避免仅为测量序列化大小而分配 JSON 副本。
-普通静态检查和测试诊断复用其有界追加操作，同一报告内的所有文件共享预算；计数器不改变
-生产者校验、源路径映射和执行的职责归属。
+逻辑名称，位置保留前先计量。`report_evidence::json_budget` 在序列化时累计紧凑 JSON 的字节数。
+同一份报告内的所有文件共享预算，适配器先检查每条诊断的大小，再保留诊断。
+
+`generated_reports.rs` 先保存原始报告，再交给阻塞线程解析并归一化源码位置。
+`coverage_observation.rs` 对多份报告的类型化覆盖率使用独立的 32 MiB 总预算。
+每次合并前直接计算转义后的字节数，无需创建 JSON 副本。若覆盖范围重叠或预算耗尽，
+后续检查无法使用这份覆盖率证据，常规报告门禁仍会继续执行。
 
 `report_evidence::report_sources` 负责诊断、受影响范围和覆盖率路径对捕获输入的解析。完整路径直接查询
 快照映射；简写路径为当前版本和基线版本分别按需建立索引，借用原有字符串并按反向字节顺序排序。

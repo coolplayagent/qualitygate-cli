@@ -67,6 +67,13 @@ pub fn confined(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(result)
 }
 
+/// Check the current directory entries without blocking an async command worker.
+pub async fn confined_async(root: &Path, path: &Path) -> Result<PathBuf> {
+    let root = root.to_owned();
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || confined(&root, &path)).await?
+}
+
 /// A normalized input name. Only the spelling is reusable. Every open must
 /// resolve the current directory entries and reject symlinks afresh.
 #[derive(Debug)]

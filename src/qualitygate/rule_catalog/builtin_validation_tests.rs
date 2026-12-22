@@ -420,3 +420,49 @@ fn fixed_language_scopes_and_rule_specific_parameters_are_not_interchangeable() 
         assert!(validate("py-unsafe-tar-extractall", "language-syntax", python, &bad).is_err());
     }
 }
+
+#[test]
+fn invalid_builtin_settings_report_the_first_actionable_problem_in_order() {
+    for (id, implementation, parameters, expected) in [
+        (
+            "no-print",
+            "file-syntax",
+            json!({"languages": 0}),
+            r#"no-print requires languages: ["python"]"#,
+        ),
+        (
+            "c-shared-struct-layout",
+            "language-syntax",
+            json!({"languages": 0}),
+            "c-shared-struct-layout requires shared_structs when enabled",
+        ),
+        (
+            "fixture",
+            "source-pattern",
+            json!({"languages": 0, "unknown": true}),
+            "languages must be an array",
+        ),
+        (
+            "fixture",
+            "source-pattern",
+            json!({"languages": ["rust"]}),
+            "source-pattern requires prohibited_patterns",
+        ),
+        (
+            "fixture",
+            "file-pattern",
+            json!({"languages": ["rust"]}),
+            r#"fixture requires languages: ["java"]"#,
+        ),
+        (
+            "fixture",
+            "file-pattern",
+            json!({"languages": ["java"]}),
+            "file-pattern requires pattern",
+        ),
+    ] {
+        let error =
+            validate(id, implementation, &["java".into()], &setting(parameters)).unwrap_err();
+        assert_eq!(error.to_string(), expected, "{id} ({implementation})");
+    }
+}

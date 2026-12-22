@@ -9,6 +9,7 @@ pub mod decision_schema;
 pub mod diagnostic_budget;
 pub(crate) mod failure;
 pub(crate) mod generated_reports;
+pub(crate) mod json_budget;
 pub(crate) mod project_reports;
 pub mod ratchet;
 pub(crate) mod render;

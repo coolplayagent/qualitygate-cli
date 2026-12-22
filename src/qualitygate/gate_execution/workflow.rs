@@ -4,21 +4,26 @@
 #[path = "fact_workflow_tests.rs"]
 mod fact_workflow_tests;
 
-use super::rule_dispatch;
-use crate::application::*;
-use crate::architecture_model::{coverage, model as architecture};
-use crate::external_acceptance::provenance_preparation as provenance;
-use crate::test_effectiveness::paired_execution as test_effectiveness;
+pub use super::check_report::PersistedCheck;
+pub(crate) use super::check_report::Replay;
+#[cfg(test)]
+pub(crate) use super::check_report::recheck;
+use super::{
+    check_report::ReportTarget,
+    plan_execution::{Execution, Schedule},
+    rule_dispatch,
+};
 use crate::{
+    application::{external, git_trailers, manual, policy, policy_active},
     check_inputs,
-    check_planning::{check_request::CheckOptions, command_applicability},
+    check_planning::check_request::CheckOptions,
+    config::Plan,
+    domain::{ExecutionStatus, Report, SnapshotIdentity},
+    external_acceptance::provenance_preparation as provenance,
+    rule_engine::evaluation_facts::{ArchitectureFacts, LocalGraphPolicy},
+    snapshot::{self, Snapshot},
 };
-
-use crate::{
-    config::{self},
-    snapshot::{self, Selection},
-};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::sync::Arc;
 
 /// Persist the requested SARIF projection next to this run's retained report.
@@ -56,13 +61,6 @@ pub async fn check_with_expected_content(
     )
 }
 
-/// The unfiltered report and its exact representation written by this run.
-/// Consumers can emit the JSON directly or bind feedback to these same bytes.
-pub struct PersistedCheck {
-    pub report: Report,
-    pub json: String,
-}
-
 pub async fn check_persisted(
     options: CheckOptions,
     expected_base: Option<&str>,
@@ -79,7 +77,7 @@ pub(crate) async fn check_and_snapshot(
     mut options: CheckOptions,
     expected_base: Option<&str>,
     expected_content_digest: Option<&str>,
-) -> Result<(PersistedCheck, Arc<snapshot::Snapshot>)> {
+) -> Result<(PersistedCheck, Arc<Snapshot>)> {
     if let Some(expected) = expected_content_digest {
         anyhow::ensure!(
             crate::domain::digest::is_sha256(expected),
@@ -145,7 +143,7 @@ pub(crate) async fn check_and_snapshot(
         invalid,
         true,
         active,
-        expected_content_digest.map(Replay::ContentDigest),
+        expected_content_digest.map(|digest| Replay::ContentDigest(digest.to_owned())),
     ))
     .await?;
     Ok((checked, snapshot))
@@ -161,19 +159,14 @@ pub(crate) async fn evaluator_digest() -> Result<String> {
         .clone())
 }
 
-pub(crate) enum Replay<'a> {
-    ContentDigest(&'a str),
-    Command(Vec<String>),
-}
-
 pub(crate) async fn check_prepared(
     options: CheckOptions,
-    snapshot: Arc<snapshot::Snapshot>,
+    snapshot: Arc<Snapshot>,
     loaded: policy::Loaded,
     invalid: Vec<String>,
     revalidate_source: bool,
     active: Option<policy_active::Authenticated>,
-    replay: Option<Replay<'_>>,
+    replay: Option<Replay>,
 ) -> Result<Report> {
     Ok(run_prepared(
         options,
@@ -190,32 +183,113 @@ pub(crate) async fn check_prepared(
 
 async fn run_prepared(
     options: CheckOptions,
-    snapshot: Arc<snapshot::Snapshot>,
-    loaded: policy::Loaded,
+    snapshot: Arc<Snapshot>,
+    mut loaded: policy::Loaded,
     mut invalid: Vec<String>,
     revalidate_source: bool,
     active: Option<policy_active::Authenticated>,
-    replay: Option<Replay<'_>>,
+    replay: Option<Replay>,
 ) -> Result<PersistedCheck> {
     let evaluator_digest = evaluator_digest().await?;
     let environment_digest = crate::env::environment_digest()?;
-    let policy::Loaded {
-        catalog,
-        architecture,
-        evidence: policy,
-        plan,
-        protected_paths,
-        constraint_bindings,
-        agent_bindings: _,
-    } = loaded;
-    let git_facts = git_trailers::load(&plan, &catalog, &snapshot, &options.snapshot_options).await;
-    let external = match (&options.trust_store, &options.evidence_dir) {
+    let git_facts = git_trailers::load(
+        &loaded.plan,
+        &loaded.catalog,
+        &snapshot,
+        &options.snapshot_options,
+    )
+    .await;
+    let external = load_external(&options, &loaded.plan, &mut invalid).await?;
+    let output = options.output_dir.clone();
+    let directory =
+        tokio::task::spawn_blocking(move || crate::paths::run_directory(output.as_deref()))
+            .await??;
+
+    let mut facts = rule_dispatch::Context::new(Arc::clone(&snapshot));
+    facts.architecture = loaded.architecture.take().map(|model| {
+        Arc::new(ArchitectureFacts {
+            model,
+            local_config: (loaded.evidence.trust == "local_candidate").then(|| LocalGraphPolicy {
+                path: options.config.clone(),
+                digest: loaded.evidence.config_digest.clone(),
+                profile: options.profile.clone(),
+            }),
+        })
+    });
+    let mut execution = Schedule {
+        options: &options,
+        snapshot: &snapshot,
+        loaded: &loaded,
+        directory: &directory,
+        external: external.as_ref(),
+        git_facts: git_facts.as_ref(),
+        policy_valid: invalid.is_empty(),
+    }
+    .run(facts)
+    .await?;
+
+    if let Some((_, guard)) = &execution.workspace
+        && let Err(error) = guard.verify_all().await
+    {
+        invalid.push(format!("Execution inputs are invalid: {error:#}"));
+    }
+    if let Some(inputs) = external {
+        revalidate_external(inputs, &loaded, &snapshot, &mut execution, &mut invalid).await;
+    }
+    if revalidate_source {
+        revalidate_snapshot(&options, &snapshot.identity, &mut invalid).await;
+    }
+    if crate::env::environment_digest()? != environment_digest {
+        invalid.push("Process environment changed during evaluation".into());
+    }
+    if let Some(active) = active
+        && let Err(error) = policy_active::revalidate(options.root.clone(), active).await
+    {
+        invalid.push(format!("Active policy authorization is invalid: {error:#}"));
+    }
+    super::fact_revalidation::finalize(
+        &loaded.plan,
+        &execution.facts,
+        execution
+            .workspace
+            .as_ref()
+            .map(|(workspace, _)| workspace.path()),
+        &mut execution.checks,
+        !invalid.is_empty(),
+    )
+    .await;
+
+    let target = ReportTarget {
+        options,
+        directory,
+        evaluator_digest,
+        environment_digest,
+    };
+    tokio::task::spawn_blocking(move || {
+        target.persist(
+            &snapshot,
+            loaded,
+            replay,
+            execution.checks,
+            invalid,
+            execution.expiries,
+        )
+    })
+    .await?
+}
+
+async fn load_external(
+    options: &CheckOptions,
+    plan: &Plan,
+    invalid: &mut Vec<String>,
+) -> Result<Option<Arc<external::Inputs>>> {
+    Ok(match (&options.trust_store, &options.evidence_dir) {
         (Some(store), Some(directory)) => {
             let (root, store, directory, requests) = (
                 options.root.clone(),
                 store.clone(),
                 directory.clone(),
-                external::requests(&plan),
+                external::requests(plan),
             );
             match tokio::task::spawn_blocking(move || {
                 external::load(&root, &store, &directory, &requests)
@@ -234,622 +308,78 @@ async fn run_prepared(
             invalid.push("External acceptance requires both trust_store and evidence_dir".into());
             None
         }
+    })
+}
+
+async fn revalidate_external(
+    inputs: Arc<external::Inputs>,
+    loaded: &policy::Loaded,
+    snapshot: &Snapshot,
+    execution: &mut Execution,
+    invalid: &mut Vec<String>,
+) {
+    let verified = manual::revalidate(
+        Arc::clone(&inputs),
+        &loaded.plan,
+        snapshot,
+        &loaded.evidence,
+        &mut execution.checks,
+    )
+    .await
+    .and_then(|()| provenance::revalidate(&inputs, &execution.proofs, &mut execution.checks));
+    let Err(error) = verified else {
+        return;
     };
-    let directory = crate::paths::run_directory(options.output_dir.as_deref())?;
-    let run_id = directory
-        .file_name()
-        .context("Missing run directory name")?
-        .to_string_lossy()
-        .to_string();
-    let mut results: Vec<CheckResult> = Vec::new();
-    let mut passing = std::collections::BTreeSet::new();
-    let scope = snapshot.scope_index();
-    let mut provenance_proofs = std::collections::BTreeMap::new();
-    let command_selections =
-        command_applicability::select(&plan, &snapshot, &protected_paths, !invalid.is_empty())
-            .await?;
-    let (workspace, input_guard) = if plan.commands.iter().any(|check| {
-        command_selections[&check.id].execute
-            && check.kind == config::CheckKind::Command
-            && check.compatibility.is_none()
-            && check.test_effectiveness.is_none()
-    }) && invalid.is_empty()
-    {
-        let (workspace, guard) = snapshot::InputGuard::materialize(Arc::clone(&snapshot)).await?;
-        (Some(workspace), Some(guard))
-    } else {
-        (None, None)
-    };
-    let mut rule_context = rule_dispatch::Context::new(Arc::clone(&snapshot));
-    let ledger_now = config::policy_store::now()?;
-    let mut ledger_gaps = Vec::new();
-    let mut exception_expiries = Vec::new();
-    let mut suppressions = std::collections::BTreeMap::<_, Vec<_>>::new();
-    for entry in &plan.suppressions {
-        suppressions
-            .entry(entry.rule_id.as_str())
-            .or_default()
-            .push(entry);
-    }
-    let mut exceptions = std::collections::BTreeMap::<_, Vec<_>>::new();
-    for entry in &plan.exceptions {
-        exceptions
-            .entry(entry.rule_id.clone())
-            .or_default()
-            .push(entry.clone());
-    }
-    rule_context.architecture = architecture.map(|model| {
-        Arc::new(crate::rule_engine::evaluation_facts::ArchitectureFacts {
-            model,
-            local_config: (policy.trust == "local_candidate").then(|| {
-                crate::rule_engine::evaluation_facts::LocalGraphPolicy {
-                    path: options.config.clone(),
-                    digest: policy.config_digest.clone(),
-                    profile: options.profile.clone(),
-                }
-            }),
-        })
-    });
-    let commands: std::collections::BTreeMap<_, _> = plan
-        .commands
-        .iter()
-        .map(|command| (command.id.as_str(), command))
-        .collect();
-    let mut sequence = None;
-    for id in &plan.order {
-        let previous = sequence.take();
-        let mut produced = super::execution_outcome::ProducedEvidence::default();
-        if id == crate::domain::language::ALLOW_LIST_CHECK && !plan.languages.is_empty() {
-            let snapshot = Arc::clone(&snapshot);
-            let languages = plan.languages.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                crate::builtin_rules::language_allow_list::evaluate(&snapshot, &languages)
-            })
-            .await?;
-            results.push(result);
-            continue;
+    invalid.push(format!(
+        "External acceptance evidence is invalid: {error:#}"
+    ));
+    for result in &mut execution.checks {
+        let mut affected = false;
+        for name in ["manual_acceptance", "external_provenance"] {
+            if let Some(evidence) = result.metadata.get_mut(name) {
+                evidence["valid_at_completion"] = serde_json::json!(false);
+                affected = true;
+            }
         }
-        if id == constraint::CHECK_ID {
-            // Aggregate after final external-evidence revalidation can block producers.
-            continue;
-        }
-        if id == architecture::CHECK_ID
-            && let Some(facts) = rule_context.architecture.clone()
-        {
-            let snapshot = Arc::clone(&snapshot);
-            let result =
-                tokio::task::spawn_blocking(move || coverage::evaluate(&facts.model, &snapshot))
-                    .await?;
-            results.push(result);
-            continue;
-        }
-        let rule = plan.rules.get(id);
-        let command = commands.get(id.as_str()).copied();
-        let operation = command.map(|command| command.operation());
-        let (required, severity, dependencies) = if let Some(rule) = rule {
-            (rule.required, rule.severity, &rule.depends_on)
-        } else {
-            let command = command.expect("planned command");
-            (
-                command.required,
-                command.severity.unwrap_or_default(),
-                &command.depends_on,
-            )
-        };
-        let dependency_failure = dependencies.iter().find(|id| !passing.contains(*id));
-        let missing_env = command
-            .map(|check| crate::env::missing_required(&check.required_env))
-            .unwrap_or_default();
-        let mut decision = CheckResult::pending(id, required, severity);
-        let exception = if let Some(entries) = exceptions.remove(id) {
-            let entry = catalog.entries[id].clone();
-            let setting = rule
-                .context("Exception requires a configured rule")?
-                .clone();
-            let snapshot = Arc::clone(&snapshot);
-            Some(
-                tokio::task::spawn_blocking(move || {
-                    crate::quality_ledger::evaluation::coverage(
-                        &entries, &entry, &setting, &snapshot, ledger_now,
-                    )
-                    .unwrap_or_else(crate::quality_ledger::evaluation::Coverage::incomplete)
-                })
-                .await?,
-            )
-        } else {
-            None
-        };
-        let mut result = if exception
-            .as_ref()
-            .is_some_and(|coverage| coverage.outcome(&mut decision))
-        {
-            rule_dispatch::validate_sources(
-                &mut decision,
-                &plan.rules[id],
-                &catalog.entries[id],
-                &snapshot,
-            );
-            decision
-        } else if let Some(selection) = command_selections.get(id)
-            && !selection.execute
-        {
-            let mut result = CheckResult::pending(id, required, severity);
-            result.skip(&selection.reason);
-            result
-        } else if !missing_env.is_empty() {
-            let mut result = CheckResult::pending(id, required, severity);
+        if affected {
             result.block(
                 ExecutionStatus::Blocked,
                 format!(
-                    "Required environment variables are missing or empty: {}",
-                    missing_env.join(", ")
+                    "External acceptance evidence changed or could not be revalidated: {error:#}"
                 ),
             );
-            result.metadata.insert(
-                "required_env_missing".into(),
-                serde_json::json!(missing_env),
-            );
-            result
-        } else if let Some(dependency) = dependency_failure {
-            let mut result = CheckResult::pending(id, required, severity);
-            result.block(
-                ExecutionStatus::Blocked,
-                format!("Prerequisite {dependency} did not pass"),
-            );
-            result
-        } else if let Some(rule) = rule {
-            match provenance::prepare(
-                id,
-                rule,
-                &catalog.entries[id],
-                &snapshot,
-                &policy,
-                external.as_ref(),
-                &directory,
-            )
-            .await
-            {
-                Ok(proof) => {
-                    let mut result = rule_dispatch::execute(
-                        id,
-                        rule,
-                        &catalog,
-                        &rule_context,
-                        proof.as_ref().map(|proof| &proof.facts),
-                        git_facts.as_ref(),
-                    )
-                    .await?;
-                    if let Some(proof) = proof {
-                        result.execution.artifacts.extend(proof.artifacts);
-                        result
-                            .metadata
-                            .insert("external_provenance".into(), proof.metadata);
-                        provenance_proofs.insert(id.clone(), proof.facts);
-                    }
-                    result
-                }
-                Err(result) => *result,
-            }
-        } else if let Some(command) = command
-            && operation == Some(config::PlannedOperation::Manual)
-            && invalid.is_empty()
-        {
-            manual::execute(
-                command,
-                &plan,
-                &snapshot,
-                &policy,
-                external.as_ref(),
-                &directory,
-            )
-            .await
-        } else if let Some(command) = command
-            && operation == Some(config::PlannedOperation::Compatibility)
-            && invalid.is_empty()
-        {
-            compatibility::execute(command, &directory, &snapshot).await
-        } else if let Some(command) = command
-            && operation == Some(config::PlannedOperation::TestEffectiveness)
-            && invalid.is_empty()
-        {
-            test_effectiveness::execute(
-                command,
-                &directory,
-                &snapshot,
-                &protected_paths,
-                options.snapshot_options.max_bytes,
-                options.snapshot_options.max_file_bytes,
-            )
-            .await
-        } else if let (Some(command), Some(workspace), Some(inputs)) =
-            (command, &workspace, &input_guard)
-        {
-            let coverage = command
-                .tool_facts
-                .as_ref()
-                .and_then(|spec| spec.coverage_producer.as_ref())
-                .and_then(|id| rule_context.coverage.get(id));
-            let mut adjacent = previous
-                .unwrap_or_else(|| commands::Sequence::new(inputs, workspace.path(), &snapshot));
-            let outcome = adjacent.run(command, &directory, None, coverage).await;
-            sequence = Some(adjacent);
-            produced = outcome.evidence;
-            outcome.check_result
-        } else {
-            let mut result = CheckResult::pending(id, required, severity);
-            result.block(
-                ExecutionStatus::Blocked,
-                "Policy validation did not complete",
-            );
-            result
-        };
-        result
-            .metadata
-            .insert("depends_on".into(), serde_json::json!(dependencies));
-        if let Some(command) = command {
-            result.metadata.insert(
-                "change_selection".into(),
-                serde_json::to_value(&command_selections[id])?,
-            );
-            result
-                .metadata
-                .insert("command_definition".into(), serde_json::to_value(command)?);
-        }
-        if rule.is_some() {
-            if snapshot.delivery()
-                && (result.execution.status == ExecutionStatus::Completed
-                    || result.independent_findings)
-            {
-                let before = result.diagnostics.len();
-                result.diagnostics.retain(|diagnostic| {
-                    scope.selects_diagnostic(diagnostic.file.as_deref(), diagnostic.range.as_ref())
-                });
-                result.metadata.insert(
-                    "delivery_filtered".into(),
-                    (before - result.diagnostics.len()).into(),
-                );
-                if result.execution.status == ExecutionStatus::Completed
-                    && result.verdict != Some(Verdict::Skipped)
-                {
-                    result.complete();
-                } else if result.diagnostics.is_empty() {
-                    result.independent_findings = false;
-                }
-            }
-            let entry = &catalog.entries[id];
-            result.rule_version = entry.version();
-            result
-                .metadata
-                .insert("rule_definition".into(), serde_json::json!(entry));
-            if let Some(review) = policy.source_reviews.get(id) {
-                result.metadata.insert("source_review".into(), serde_json::json!({"binding":review,"policy_source":policy.source,"policy_trust":policy.trust}));
-                if review.status != ReviewStatus::Bound {
-                    let earlier = result
-                        .execution
-                        .reason
-                        .as_ref()
-                        .map(|reason| format!("{reason}; "))
-                        .unwrap_or_default();
-                    result.block(ExecutionStatus::Blocked, format!("{earlier}Rule source review is missing or stale; inspect rules list and record a review in the selected policy"));
-                }
-            }
-        }
-        if let Some(coverage) = exception {
-            coverage.annotate(&mut result);
-            if let Some(reason) = coverage.blocker() {
-                ledger_gaps.push(reason.to_owned());
-            }
-            exception_expiries.extend(coverage.into_expiries());
-        }
-        if let Some(entries) = suppressions.remove(id.as_str()) {
-            crate::quality_ledger::evaluation::suppress(&mut result, &entries, ledger_now);
-        }
-        if result.satisfies_prerequisite() {
-            passing.insert(result.id.clone());
-            rule_context.publish(&result.id, produced);
-        }
-        results.push(result);
-    }
-    if let Some(inputs) = &input_guard
-        && let Err(error) = inputs.verify_all().await
-    {
-        invalid.push(format!("Execution inputs are invalid: {error:#}"));
-    }
-    if let Some(external) = external
-        && let Err(error) =
-            manual::revalidate(external.clone(), &plan, &snapshot, &policy, &mut results)
-                .await
-                .and_then(|()| provenance::revalidate(&external, &provenance_proofs, &mut results))
-    {
-        invalid.push(format!(
-            "External acceptance evidence is invalid: {error:#}"
-        ));
-        for result in &mut results {
-            if result.metadata.contains_key("manual_acceptance")
-                || result.metadata.contains_key("external_provenance")
-            {
-                result.block(ExecutionStatus::Blocked, format!("External acceptance evidence changed or could not be revalidated: {error:#}"));
-                for name in ["manual_acceptance", "external_provenance"] {
-                    if let Some(evidence) = result.metadata.get_mut(name) {
-                        evidence["valid_at_completion"] = serde_json::json!(false);
-                    }
-                }
-            }
         }
     }
-    if revalidate_source {
-        match snapshot::capture_with_options(
-            &options.root,
-            &options.selection,
-            &options.snapshot_options,
-        )
-        .await
-        {
-            Ok(current)
-                if current.identity.verification_digest
-                    != snapshot.identity.verification_digest
-                    || current.identity.content_digest != snapshot.identity.content_digest
-                    || current.identity.base != snapshot.identity.base
-                    || current.identity.head != snapshot.identity.head
-                    || match (
-                        &current.identity.merge_request,
-                        &snapshot.identity.merge_request,
-                    ) {
-                        (Some(current), Some(previous)) => !current.same_comparison(previous),
-                        (None, None) => false,
-                        _ => true,
-                    } =>
-            {
-                invalid
-                    .push("Source snapshot changed during checks; recheck the final state".into())
-            }
-            Ok(_) => {}
-            Err(error) => invalid.push(format!("Cannot revalidate the source snapshot: {error:#}")),
-        }
-    }
-    if crate::env::environment_digest()? != environment_digest {
-        invalid.push("Process environment changed during evaluation".into());
-    }
-    if let Some(active) = active
-        && let Err(error) = policy_active::revalidate(options.root.clone(), active).await
-    {
-        invalid.push(format!("Active policy authorization is invalid: {error:#}"));
-    }
-    super::fact_revalidation::finalize(
-        &plan,
-        &rule_context,
-        workspace.as_ref().map(|workspace| workspace.path()),
-        &mut results,
-        !invalid.is_empty(),
-    )
-    .await;
-    let (expected_content_digest, command) = match replay {
-        Some(Replay::ContentDigest(digest)) => (Some(digest), None),
-        Some(Replay::Command(argv)) => (None, Some(argv)),
-        None => (None, None),
-    };
-    let policy_commit = if policy.trust == "signed_active_policy" {
-        Some(policy.source.as_str())
-    } else {
-        policy.resolved_commit.as_deref()
-    };
-    let replay_check = |options: &CheckOptions| {
-        recheck(
-            options,
-            &snapshot.identity.base,
-            policy_commit,
-            expected_content_digest,
-        )
-    };
-    let recheck = command.unwrap_or_else(|| replay_check(&options));
-    let diagnostic_recheck = recheck.clone();
-    results = tokio::task::spawn_blocking(move || {
-        for result in &mut results {
-            let graph = catalog
-                .entries
-                .get(&result.id)
-                .and_then(|entry| entry.builtin.as_ref())
-                .is_some_and(|builtin| builtin.implementation == "dependency-graph");
-            if graph {
-                crate::adapters::diagnostic_budget::attach_atomic_recheck(
-                    result,
-                    &diagnostic_recheck,
-                );
-            } else {
-                crate::adapters::diagnostic_budget::attach_recheck(result, &diagnostic_recheck);
-            }
-        }
-        results
-    })
-    .await?;
-    // Clause evidence must observe any incompleteness introduced by output bounds.
-    if !plan.constraints.is_empty() {
-        let (constraints, snapshot, policy, recheck) = (
-            plan.constraints.clone(),
-            Arc::clone(&snapshot),
-            policy.clone(),
-            recheck.clone(),
-        );
-        results = tokio::task::spawn_blocking(move || {
-            let mut coverage = constraint_coverage::evaluate(
-                &constraints,
-                &constraint_bindings,
-                &snapshot,
-                &policy,
-                &results,
-            )?;
-            crate::adapters::diagnostic_budget::attach_recheck(&mut coverage, &recheck);
-            results.push(coverage);
-            Ok::<_, anyhow::Error>(results)
-        })
-        .await??;
-    }
-    if !plan.suppressions.is_empty() {
-        for result in &mut results {
-            result.suppressed_diagnostics.get_or_insert_with(Vec::new);
-        }
-    }
-    if !plan.suppressions.is_empty() || !exception_expiries.is_empty() {
-        let completed_at = config::policy_store::now()?.max(ledger_now);
-        ledger_gaps.extend(
-            plan.suppressions
-                .iter()
-                .filter_map(|entry| entry.expired_reason(completed_at)),
-        );
-        for (expiry, reason) in exception_expiries {
-            if expiry.expired(completed_at) {
-                ledger_gaps.push(format!("expired {reason} during the check"));
-            }
-        }
-    }
-    invalid.extend(ledger_gaps);
-    let summary = Summary::from_checks(&results);
-    let gate = evaluate(&results, &plan.required, &invalid);
-    let mut delivery_options = options.clone();
-    delivery_options.snapshot_options.scope = check_scope::CheckScope::Delivery;
-    delivery_options.profile = "full".into();
-    delivery_options.snapshot_options.path_filter = None;
-    if let Selection::Path { base, .. } = &options.selection {
-        delivery_options.selection = Selection::Worktree { base: base.clone() };
-    }
-    let delivery_recheck = replay_check(&delivery_options);
-    let mut report = Report {
-        selection: Some(snapshot.scope_evidence.clone()),
-        context: Some(ReportContext {
-            report_path: directory.join("report.json").display().to_string(),
-            recheck: Recheck { argv: recheck },
-            delivery_recheck: Recheck {
-                argv: delivery_recheck,
-            },
-        }),
-        verification: VerificationBoundary::for_check(
-            &gate,
-            &results,
-            &options.profile,
-            snapshot.path_filter.is_some(),
-        ),
-        schema_version: 1,
-        run_id,
-        scope: if snapshot.path_filter.is_some() {
-            "path"
-        } else if plan.task_id.is_some() {
-            "task"
-        } else {
-            options.snapshot_options.scope.as_str()
-        }
-        .into(),
-        profile: options.profile,
-        evaluator_digest,
-        environment_digest,
-        snapshot: snapshot.identity.clone(),
-        policy,
-        plan: PlanSummary {
-            task_id: plan.task_id,
-            execution_order: plan.order,
-            required_checks: plan.required,
-            pending_delivery_checks: plan.pending_delivery,
-            acceptance: plan.acceptance,
-            acceptance_descriptions: plan.acceptance_descriptions,
-        },
-        gate,
-        checks: results,
-        summary,
-    };
-    if !plan.agent_obligations.is_empty() {
-        report.verification.known_limits.push("Agent obligations require a current agent-contract projection and consuming-host evidence; this code check does not establish instruction delivery or behavioral compliance.".into());
-    }
-    let project_reports = plan.commands.iter().any(|check| {
-        check
-            .reports
-            .iter()
-            .any(|spec| spec.mode == config::IncrementMode::Project)
-    });
-    report
-        .verification
-        .record_selection(&snapshot.scope_evidence, project_reports);
-    // Serialize once for persistence, unfiltered JSON and feedback identity.
-    tokio::task::spawn_blocking(move || -> Result<_> {
-        let json = serde_json::to_string_pretty(&report)?;
-        let path = directory.join("report.json");
-        std::fs::write(&path, json.as_bytes())
-            .with_context(|| format!("Cannot persist check report at {}", path.display()))?;
-        Ok(PersistedCheck { report, json })
-    })
-    .await?
 }
 
-pub(crate) fn recheck(
+async fn revalidate_snapshot(
     options: &CheckOptions,
-    base: &str,
-    policy_commit: Option<&str>,
-    expected_content_digest: Option<&str>,
-) -> Vec<String> {
-    // Repository-wide core evaluations cannot be replayed by the delivery-only CLI.
-    // Protected callers may supply their own replay command to check_prepared.
-    if options.snapshot_options.scope == check_scope::CheckScope::Repository {
-        return Vec::new();
-    }
-    let mut argv = vec![
-        "qualitygate".into(),
-        "--root".into(),
-        options.root.display().to_string(),
-        "check".into(),
-    ];
-    match &options.selection {
-        Selection::Worktree { .. } => {
-            argv.extend(["--worktree".into(), "--base".into(), base.into()])
+    expected: &SnapshotIdentity,
+    invalid: &mut Vec<String>,
+) {
+    match snapshot::capture_with_options(
+        &options.root,
+        &options.selection,
+        &options.snapshot_options,
+    )
+    .await
+    {
+        Ok(current) if !same_snapshot(&current.identity, expected) => {
+            invalid.push("Source snapshot changed during checks; recheck the final state".into())
         }
-        Selection::Staged => argv.push("--staged".into()),
-        Selection::Diff { head, .. } => argv.extend(["--diff".into(), format!("{base}..{head}")]),
-        Selection::Path { path, .. } => {
-            argv.extend(["--path".into(), path.clone(), "--base".into(), base.into()])
+        Ok(_) => {}
+        Err(error) => invalid.push(format!("Cannot revalidate the source snapshot: {error:#}")),
+    }
+}
+
+fn same_snapshot(current: &SnapshotIdentity, expected: &SnapshotIdentity) -> bool {
+    current.verification_digest == expected.verification_digest
+        && current.content_digest == expected.content_digest
+        && current.base == expected.base
+        && current.head == expected.head
+        && match (&current.merge_request, &expected.merge_request) {
+            (Some(current), Some(previous)) => current.same_comparison(previous),
+            (None, None) => true,
+            _ => false,
         }
-        Selection::MergeRequest { url, api_base } => {
-            argv.extend(["--mr".into(), url.clone()]);
-            if let Some(base) = api_base {
-                argv.extend(["--mr-api-base".into(), base.clone()]);
-            }
-        }
-    }
-    argv.extend([
-        "--expect-base".into(),
-        base.into(),
-        "--snapshot-max-mib".into(),
-        (options.snapshot_options.max_bytes / (1024 * 1024)).to_string(),
-        "--snapshot-max-file-mib".into(),
-        options
-            .snapshot_options
-            .max_file_bytes
-            .div_ceil(1024 * 1024)
-            .to_string(),
-        "--snapshot-jobs".into(),
-        options.snapshot_options.jobs.to_string(),
-        "--snapshot-timeout-secs".into(),
-        options.snapshot_options.timeout.as_secs().to_string(),
-        "--config".into(),
-        options.config.clone(),
-        "--profile".into(),
-        options.profile.clone(),
-        "--format".into(),
-        "json".into(),
-    ]);
-    if let Some(expected) = expected_content_digest {
-        argv.extend(["--expect-content-digest".into(), expected.into()]);
-    }
-    if let Some(path) = &options.snapshot_options.path_filter {
-        argv.extend(["--path".into(), path.clone()]);
-    }
-    if let Some(task) = &options.task {
-        argv.extend(["--task".into(), task.clone()]);
-    }
-    if let Some(reference) = policy_commit.or(options.policy_ref.as_deref()) {
-        argv.extend(["--policy-ref".into(), reference.into()]);
-    }
-    if let Some(path) = &options.trust_store {
-        argv.extend(["--trust-store".into(), path.display().to_string()]);
-    }
-    if let Some(path) = &options.evidence_dir {
-        argv.extend(["--evidence-dir".into(), path.display().to_string()]);
-    }
-    argv
 }

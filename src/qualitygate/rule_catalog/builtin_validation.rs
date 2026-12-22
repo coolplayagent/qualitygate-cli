@@ -1,10 +1,15 @@
-use crate::config::Marker;
-use crate::config::RuleSetting;
-use crate::domain::rule_parameters::{
-    self, ArtifactHygieneParameters, LanguageContract, LanguageScope, PatternLanguages,
-    UndeclaredImports,
+//! Check each built-in rule in declaration, parameter, scope and cross-field order.
+
+use crate::{
+    config::{Marker, RuleSetting},
+    domain::rule_parameters::{
+        self, ArtifactHygieneParameters, LanguageContract, LanguageScope, PatternLanguages,
+        UndeclaredImports,
+    },
+    rule_catalog::{parameters, project_rules},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::Value;
 
 pub(crate) fn validate_with_scope(
     builtin_id: &str,
@@ -13,189 +18,234 @@ pub(crate) fn validate_with_scope(
     language_scope: Option<LanguageScope>,
     rule: &RuleSetting,
 ) -> Result<()> {
-    let id = implementation;
-    if id == "dependency-graph" {
-        rule_parameters::DependencyGraphParameters::from_parameters(&rule.parameters)?;
-        return Ok(());
-    }
-    if id == "used-undeclared" {
-        crate::rule_catalog::project_rules::used_undeclared(rule)?;
-        return Ok(());
-    }
-    if id == "module-boundary" {
-        crate::rule_catalog::project_rules::module_boundary(rule)?;
-        return Ok(());
-    }
-    if id == "artifact-hygiene" {
-        let parameters = ArtifactHygieneParameters::from_parameters(&rule.parameters)?;
-        if rule.enabled && !parameters.has_detector() {
-            bail!("artifact-hygiene requires at least one enabled detector");
+    // These implementations validate the entire settings map in their own parser.
+    match implementation {
+        "dependency-graph" => {
+            return rule_parameters::DependencyGraphParameters::from_parameters(&rule.parameters)
+                .map(|_| ());
         }
-        return Ok(());
-    }
-    if id == "file-syntax" {
-        let expected: &[&str] = match builtin_id {
-            "no-test-sleep" => &[],
-            "no-print" | "no-os-path" | "no-bare-except" => &["python"],
-            _ => bail!("Unsupported added-file syntax rule: {builtin_id}"),
-        };
-        if builtin_languages != expected {
-            bail!("{builtin_id} requires languages: {expected:?}");
+        "used-undeclared" => return project_rules::used_undeclared(rule).map(|_| ()),
+        "module-boundary" => return project_rules::module_boundary(rule).map(|_| ()),
+        "artifact-hygiene" => {
+            let options = ArtifactHygieneParameters::from_parameters(&rule.parameters)?;
+            ensure!(
+                !rule.enabled || options.has_detector(),
+                "artifact-hygiene requires at least one enabled detector"
+            );
+            return Ok(());
         }
+        "file-syntax" => validate_syntax_languages(builtin_id, builtin_languages)?,
+        _ => {}
     }
-    let specific = crate::rule_catalog::parameters::names_for(id, builtin_id)?;
-    for key in ["shared_structs", "protocol_fields"] {
-        if rule.enabled && specific.contains(&key) && !rule.parameters.contains_key(key) {
-            bail!("{builtin_id} requires {key} when enabled");
-        }
-    }
-    for (key, value) in &rule.parameters {
-        if !specific.contains(&key.as_str()) {
-            bail!("Unsupported {id} parameter: {key}");
-        }
-        match key.as_str() {
-            "shared_structs" | "protocol_fields" => {
-                rule_parameters::review_identifiers(key, value)?;
-            }
-            "pattern" => {
-                let pattern = value.as_str().context("pattern must be a string")?;
-                if pattern.is_empty() || pattern.len() > 512 {
-                    bail!("pattern must contain 1..512 bytes");
-                }
-                regex::Regex::new(pattern)?;
-            }
-            "annotation" => {
-                let name = value.as_str().context("annotation must be a string")?;
-                if name.is_empty()
-                    || name.len() > 128
-                    || !name.bytes().next().is_some_and(|byte| {
-                        byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$'
-                    })
-                    || !name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
-                {
-                    bail!("annotation must be a simple Java annotation name of 1..128 bytes");
-                }
-            }
-            "group" | "artifact" => {
-                let text = value
-                    .as_str()
-                    .context("Maven coordinate must be a string")?;
-                if text.is_empty()
-                    || text.len() > 128
-                    || !text.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-                    })
-                {
-                    bail!("{key} must be a Maven coordinate component of 1..128 bytes");
-                }
-            }
-            "patterns" => {
-                for value in value
-                    .as_object()
-                    .context("patterns must map languages to regex strings")?
-                    .values()
-                {
-                    regex::Regex::new(value.as_str().context("patterns values must be strings")?)?;
-                }
-            }
-            "prohibited_patterns" | "forbidden_imports" => {
-                rule_parameters::compile_patterns(
-                    key,
-                    value,
-                    PatternLanguages::for_implementation(id),
-                )?;
-            }
-            "declared_imports" => {
-                rule_parameters::compile_patterns(key, value, PatternLanguages::Imports)?;
-            }
-            "undeclared" => {
-                UndeclaredImports::parse(value)?;
-            }
-            "paths" | "exempt_patterns" | "languages" => {
-                for value in value
-                    .as_array()
-                    .with_context(|| format!("{key} must be an array"))?
-                {
-                    let text = value
-                        .as_str()
-                        .with_context(|| format!("{key} values must be strings"))?;
-                    if key == "paths" {
-                        if text.is_empty() {
-                            bail!("paths values must be nonempty globs");
-                        }
-                        globset::Glob::new(text)?;
-                    } else if key == "exempt_patterns" {
-                        regex::Regex::new(text)?;
-                    } else if !PatternLanguages::for_implementation(id).supports(text) {
-                        bail!("Unsupported rule language: {text}");
-                    }
-                }
-            }
-            "max_added_lines" | "minimum_similar" => {
-                let minimum = if key == "minimum_similar" { 2 } else { 1 };
-                if value.as_u64().is_none_or(|number| number < minimum) {
-                    bail!("{key} must be an integer >= {minimum}");
-                }
-            }
-            "language" => {
-                if value
-                    .as_str()
-                    .is_none_or(|value| !["chinese", "english", "bilingual"].contains(&value))
-                {
-                    bail!("comment-language requires chinese, english or bilingual");
-                }
-            }
-            "provenance_scope" => {
-                if value
-                    .as_str()
-                    .is_none_or(|value| !["all_added_tests", "ai_only"].contains(&value))
-                {
-                    bail!("provenance_scope requires all_added_tests or ai_only");
-                }
-            }
-            "marker" => {
-                let marker: Marker = serde_json::from_value(value.clone())?;
-                if !["annotation", "comment", "git_trailer"].contains(&marker.kind.as_str())
-                    || marker.name.trim().is_empty()
-                {
-                    bail!("Invalid marker binding");
-                }
-                for field in &marker.fields {
-                    crate::config::constraints::id(field)?;
-                }
-            }
-            _ => unreachable!("validated parameter key"),
-        }
-    }
-    if id == "source-pattern" && !rule.parameters.contains_key("prohibited_patterns") {
+
+    validate_parameters(builtin_id, implementation, rule)?;
+    // A missing pattern map precedes errors about the language keys in that map.
+    if implementation == "source-pattern" && !rule.parameters.contains_key("prohibited_patterns") {
         bail!("source-pattern requires prohibited_patterns");
     }
     LanguageContract::builtin(implementation, builtin_languages, language_scope)?
         .validate(builtin_id, &rule.parameters)?;
+    validate_required_combinations(builtin_id, implementation, rule)
+}
+
+fn validate_syntax_languages(builtin_id: &str, languages: &[String]) -> Result<()> {
+    let expected: &[&str] = match builtin_id {
+        "no-test-sleep" => &[],
+        "no-print" | "no-os-path" | "no-bare-except" => &["python"],
+        _ => bail!("Unsupported added-file syntax rule: {builtin_id}"),
+    };
+    ensure!(
+        languages == expected,
+        "{builtin_id} requires languages: {expected:?}"
+    );
+    Ok(())
+}
+
+fn validate_parameters(builtin_id: &str, implementation: &str, rule: &RuleSetting) -> Result<()> {
+    let allowed = parameters::names_for(implementation, builtin_id)?;
+    for key in ["shared_structs", "protocol_fields"] {
+        if rule.enabled && allowed.contains(&key) && !rule.parameters.contains_key(key) {
+            bail!("{builtin_id} requires {key} when enabled");
+        }
+    }
+    for (key, value) in &rule.parameters {
+        ensure!(
+            allowed.contains(&key.as_str()),
+            "Unsupported {implementation} parameter: {key}"
+        );
+        validate_value(implementation, key, value)?;
+    }
+    Ok(())
+}
+
+fn validate_value(implementation: &str, key: &str, value: &Value) -> Result<()> {
+    match key {
+        "shared_structs" | "protocol_fields" => {
+            rule_parameters::review_identifiers(key, value)?;
+        }
+        "pattern" => {
+            let pattern = value.as_str().context("pattern must be a string")?;
+            if pattern.is_empty() || pattern.len() > 512 {
+                bail!("pattern must contain 1..512 bytes");
+            }
+            regex::Regex::new(pattern)?;
+        }
+        "annotation" => validate_annotation(value)?,
+        "group" | "artifact" => validate_coordinate(key, value)?,
+        "patterns" => {
+            for value in value
+                .as_object()
+                .context("patterns must map languages to regex strings")?
+                .values()
+            {
+                regex::Regex::new(value.as_str().context("patterns values must be strings")?)?;
+            }
+        }
+        "prohibited_patterns" | "forbidden_imports" => {
+            rule_parameters::compile_patterns(
+                key,
+                value,
+                PatternLanguages::for_implementation(implementation),
+            )?;
+        }
+        "declared_imports" => {
+            rule_parameters::compile_patterns(key, value, PatternLanguages::Imports)?;
+        }
+        "undeclared" => {
+            UndeclaredImports::parse(value)?;
+        }
+        "paths" => validate_items(key, value, |glob| {
+            ensure!(!glob.is_empty(), "paths values must be nonempty globs");
+            globset::Glob::new(glob)?;
+            Ok(())
+        })?,
+        "exempt_patterns" => validate_items(key, value, |pattern| {
+            regex::Regex::new(pattern)?;
+            Ok(())
+        })?,
+        "languages" => {
+            let supported = PatternLanguages::for_implementation(implementation);
+            validate_items(key, value, |language| {
+                ensure!(
+                    supported.supports(language),
+                    "Unsupported rule language: {language}"
+                );
+                Ok(())
+            })?;
+        }
+        "max_added_lines" | "minimum_similar" => {
+            let minimum = if key == "minimum_similar" { 2 } else { 1 };
+            if value.as_u64().is_none_or(|number| number < minimum) {
+                bail!("{key} must be an integer >= {minimum}");
+            }
+        }
+        "language" => {
+            if value
+                .as_str()
+                .is_none_or(|value| !["chinese", "english", "bilingual"].contains(&value))
+            {
+                bail!("comment-language requires chinese, english or bilingual");
+            }
+        }
+        "provenance_scope" => {
+            if value
+                .as_str()
+                .is_none_or(|value| !["all_added_tests", "ai_only"].contains(&value))
+            {
+                bail!("provenance_scope requires all_added_tests or ai_only");
+            }
+        }
+        "marker" => validate_marker(value)?,
+        _ => bail!("Missing validator for {implementation} parameter: {key}"),
+    }
+    Ok(())
+}
+
+fn validate_annotation(value: &Value) -> Result<()> {
+    let name = value.as_str().context("annotation must be a string")?;
+    if name.is_empty()
+        || name.len() > 128
+        || !name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
+    {
+        bail!("annotation must be a simple Java annotation name of 1..128 bytes");
+    }
+    Ok(())
+}
+
+fn validate_coordinate(key: &str, value: &Value) -> Result<()> {
+    let text = value
+        .as_str()
+        .context("Maven coordinate must be a string")?;
+    if text.is_empty()
+        || text.len() > 128
+        || !text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        bail!("{key} must be a Maven coordinate component of 1..128 bytes");
+    }
+    Ok(())
+}
+
+fn validate_items(key: &str, value: &Value, validate: impl Fn(&str) -> Result<()>) -> Result<()> {
+    let items = value
+        .as_array()
+        .with_context(|| format!("{key} must be an array"))?;
+    for item in items {
+        let text = item
+            .as_str()
+            .with_context(|| format!("{key} values must be strings"))?;
+        validate(text)?;
+    }
+    Ok(())
+}
+
+fn validate_marker(value: &Value) -> Result<()> {
+    let marker: Marker = serde_json::from_value(value.clone())?;
+    if !["annotation", "comment", "git_trailer"].contains(&marker.kind.as_str())
+        || marker.name.trim().is_empty()
+    {
+        bail!("Invalid marker binding");
+    }
+    for field in &marker.fields {
+        crate::config::constraints::id(field)?;
+    }
+    Ok(())
+}
+
+fn validate_required_combinations(
+    builtin_id: &str,
+    implementation: &str,
+    rule: &RuleSetting,
+) -> Result<()> {
     if builtin_id == "no-test-sleep"
         && rule
             .parameters
             .get("paths")
-            .and_then(serde_json::Value::as_array)
+            .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     {
         bail!("no-test-sleep requires at least one test path glob");
     }
-    if id == "test-annotation-dependency"
+    if implementation == "test-annotation-dependency"
         && ["annotation", "group", "artifact"]
             .iter()
             .any(|key| !rule.parameters.contains_key(*key))
     {
         bail!("test-annotation-dependency requires annotation, group and artifact");
     }
-    if id == "file-pattern" && !rule.parameters.contains_key("pattern") {
+    if implementation == "file-pattern" && !rule.parameters.contains_key("pattern") {
         bail!("file-pattern requires pattern");
     }
-    if id == "import-boundary"
+    if implementation == "import-boundary"
         && rule.enabled
-        && !crate::rule_catalog::parameters::IMPORT_BOUNDARY_MAPS
+        && !parameters::IMPORT_BOUNDARY_MAPS
             .iter()
             .any(|key| rule.parameters.contains_key(*key))
     {
@@ -215,7 +265,7 @@ fn validate(
 }
 
 #[cfg(test)]
-fn pattern_map(key: &str, value: &serde_json::Value, text_source: bool) -> Result<()> {
+fn pattern_map(key: &str, value: &Value, text_source: bool) -> Result<()> {
     rule_parameters::compile_patterns(
         key,
         value,

@@ -1,7 +1,7 @@
 //! Apply policy decisions to immutable changed paths or to individual findings.
 use crate::{
     config::{
-        RuleSetting,
+        Plan, RuleSetting,
         catalog::Entry,
         ledger::{Exception, Expiry, Suppression},
     },
@@ -13,8 +13,113 @@ use globset::{Glob, GlobSetBuilder};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
+
+/// Per-run indexes keep exceptions and suppressions tied to their own rule.
+/// Check expiry again after the last producer and diagnostic have been verified.
+pub(crate) struct RunLedger<'a> {
+    exceptions: BTreeMap<&'a str, Vec<Exception>>,
+    suppressions: BTreeMap<&'a str, Vec<&'a Suppression>>,
+    pub(crate) pending: PendingExpiries,
+}
+
+pub(crate) struct PendingExpiries {
+    started_at: u64,
+    exceptions: Vec<(Expiry, String)>,
+    gaps: Vec<String>,
+}
+
+impl<'a> RunLedger<'a> {
+    pub(crate) fn new(plan: &'a Plan) -> Result<Self> {
+        let mut ledger = Self {
+            exceptions: BTreeMap::new(),
+            suppressions: BTreeMap::new(),
+            pending: PendingExpiries {
+                started_at: crate::config::policy_store::now()?,
+                exceptions: Vec::new(),
+                gaps: Vec::new(),
+            },
+        };
+        for entry in &plan.suppressions {
+            ledger
+                .suppressions
+                .entry(&entry.rule_id)
+                .or_default()
+                .push(entry);
+        }
+        for entry in &plan.exceptions {
+            ledger
+                .exceptions
+                .entry(&entry.rule_id)
+                .or_default()
+                .push(entry.clone());
+        }
+        Ok(ledger)
+    }
+
+    pub(crate) async fn exception(
+        &mut self,
+        id: &str,
+        entry: &Entry,
+        setting: &RuleSetting,
+        snapshot: &Arc<Snapshot>,
+    ) -> Result<Coverage> {
+        let Some(entries) = self.exceptions.remove(id) else {
+            return Ok(Coverage::default());
+        };
+        let now = self.pending.started_at;
+        let entry = entry.clone();
+        let setting = setting.clone();
+        let snapshot = Arc::clone(snapshot);
+        Ok(tokio::task::spawn_blocking(move || {
+            coverage(&entries, &entry, &setting, &snapshot, now)
+                .unwrap_or_else(Coverage::incomplete)
+        })
+        .await?)
+    }
+
+    pub(crate) fn apply(&mut self, result: &mut CheckResult, coverage: Coverage) {
+        coverage.annotate(result);
+        if let Some(reason) = coverage.blocker {
+            self.pending.gaps.push(reason);
+        }
+        self.pending.exceptions.extend(coverage.full);
+        if let Some(entries) = self.suppressions.remove(result.id.as_str()) {
+            suppress(result, &entries, self.pending.started_at);
+        }
+    }
+}
+
+impl PendingExpiries {
+    pub(crate) fn finish(
+        mut self,
+        suppressions: &[Suppression],
+        results: &mut [CheckResult],
+    ) -> Result<Vec<String>> {
+        if !suppressions.is_empty() {
+            for result in results {
+                result.suppressed_diagnostics.get_or_insert_with(Vec::new);
+            }
+        }
+        if suppressions.is_empty() && self.exceptions.is_empty() {
+            return Ok(self.gaps);
+        }
+        let completed_at = crate::config::policy_store::now()?.max(self.started_at);
+        self.gaps.extend(
+            suppressions
+                .iter()
+                .filter_map(|entry| entry.expired_reason(completed_at)),
+        );
+        for (expiry, reason) in self.exceptions {
+            if expiry.expired(completed_at) {
+                self.gaps.push(format!("expired {reason} during the check"));
+            }
+        }
+        Ok(self.gaps)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Coverage {
@@ -23,7 +128,7 @@ pub(crate) struct Coverage {
     blocker: Option<String>,
 }
 impl Coverage {
-    pub(crate) fn incomplete(error: anyhow::Error) -> Self {
+    fn incomplete(error: anyhow::Error) -> Self {
         Self {
             blocker: Some(format!("Cannot evaluate exception coverage: {error:#}")),
             ..Self::default()
@@ -40,19 +145,12 @@ impl Coverage {
         }
         true
     }
-    pub(crate) fn annotate(&self, result: &mut CheckResult) {
+    fn annotate(&self, result: &mut CheckResult) {
         if !self.partial.is_empty() {
             result
                 .metadata
                 .insert("exceptions".into(), json!({"partial":self.partial}));
         }
-    }
-    pub(crate) fn into_expiries(self) -> Vec<(Expiry, String)> {
-        self.full
-    }
-
-    pub(crate) fn blocker(&self) -> Option<&str> {
-        self.blocker.as_deref()
     }
 }
 

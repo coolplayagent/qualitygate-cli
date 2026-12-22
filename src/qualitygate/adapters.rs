@@ -21,7 +21,6 @@ pub use crate::rule_engine::operators_v2 as operators;
 pub use crate::rule_engine::operators_v3;
 pub(crate) use crate::source_analysis::analysis_workers as parallel;
 pub(crate) use crate::source_analysis::entity_changes;
-pub(crate) use crate::source_analysis::language_bindings;
 pub(crate) use crate::source_analysis::language_shell;
 pub use crate::source_analysis::syntax;
 pub(crate) use crate::xml_parsing::document as xml_document;

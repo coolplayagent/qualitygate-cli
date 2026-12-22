@@ -2,7 +2,7 @@
 //! Preserve an uncertain throw unless an enclosing handler covers every
 //! possible type. Never follow arbitrary calls or load a project class path.
 use super::review::View;
-use crate::source_analysis::language_bindings::java_declaration_scope;
+use crate::source_analysis::java_bindings::java_declaration_scope;
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;

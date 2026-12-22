@@ -1,10 +1,10 @@
-//! Rule execution consumes facts only from explicitly declared passing producers.
+//! Rule execution consumes facts only from declared, satisfied prerequisites.
 
 use super::execution_outcome::ProducedEvidence;
 use crate::{
     config::{ExecutionCatalog, RuleSetting, catalog::Entry},
     domain::*,
-    snapshot::Snapshot,
+    snapshot::{ScopeIndex, Snapshot},
 };
 use anyhow::Context as _;
 use std::collections::BTreeMap;
@@ -134,10 +134,6 @@ pub(crate) async fn execute(
                 architecture.as_deref(),
             )
         };
-        result.rule_version = entry.version();
-        result
-            .metadata
-            .insert("rule_definition".into(), serde_json::json!(entry));
         result.metadata.insert(
             "adapter_version".into(),
             serde_json::json!(env!("CARGO_PKG_VERSION")),
@@ -149,6 +145,62 @@ pub(crate) async fn execute(
         Ok(result)
     })
     .await?
+}
+
+/// Apply delivery scope and source review to executed, skipped and blocked rules.
+pub(crate) fn finish(
+    result: &mut CheckResult,
+    entry: &Entry,
+    policy: &PolicyEvidence,
+    delivery: Option<&ScopeIndex<'_>>,
+) {
+    if let Some(scope) = delivery
+        && (result.execution.status == ExecutionStatus::Completed || result.independent_findings)
+    {
+        let before = result.diagnostics.len();
+        result.diagnostics.retain(|diagnostic| {
+            scope.selects_diagnostic(diagnostic.file.as_deref(), diagnostic.range.as_ref())
+        });
+        result.metadata.insert(
+            "delivery_filtered".into(),
+            (before - result.diagnostics.len()).into(),
+        );
+        if result.execution.status == ExecutionStatus::Completed
+            && result.verdict != Some(Verdict::Skipped)
+        {
+            result.complete();
+        } else if result.diagnostics.is_empty() {
+            result.independent_findings = false;
+        }
+    }
+
+    result.rule_version = entry.version();
+    result
+        .metadata
+        .insert("rule_definition".into(), serde_json::json!(entry));
+    let Some(review) = policy.source_reviews.get(&result.id) else {
+        return;
+    };
+    result.metadata.insert(
+        "source_review".into(),
+        serde_json::json!({
+            "binding": review,
+            "policy_source": policy.source,
+            "policy_trust": policy.trust,
+        }),
+    );
+    if review.status != ReviewStatus::Bound {
+        let earlier = result
+            .execution
+            .reason
+            .as_ref()
+            .map(|reason| format!("{reason}; "))
+            .unwrap_or_default();
+        result.block(
+            ExecutionStatus::Blocked,
+            format!("{earlier}Rule source review is missing or stale; inspect rules list and record a review in the selected policy"),
+        );
+    }
 }
 
 pub(crate) fn validate_sources(
@@ -282,7 +334,8 @@ mod tests {
             producer,
             ProducedEvidence::default(),
         );
-        context.publish(&outcome.check_result.id, outcome.evidence);
+        let (result, prerequisite) = outcome.into_result_and_prerequisite();
+        context.publish(&result.id, prerequisite.unwrap());
         assert!(context.project_groups(&["producer".into()]).is_empty());
         let config = config::parse(b"schema_version: 1\nrules: {line-ending: {}}\n").unwrap();
         let catalog = Arc::new(ExecutionCatalog::load(&config, []).unwrap());

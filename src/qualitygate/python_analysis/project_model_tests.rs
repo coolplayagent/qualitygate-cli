@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     config::{CustomRule, RuleSetting},
+    domain::{ExecutionStatus, Verdict},
     snapshot::{File, Identity},
 };
 use serde_json::{Value, json};

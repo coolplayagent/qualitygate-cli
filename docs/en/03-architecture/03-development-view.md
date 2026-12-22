@@ -29,18 +29,19 @@ different role access to I/O.
 | Diagnose readiness | `check_preflight` | `doctor` checks the selected policy, plan, workspaces, acquisition budgets, and optional tool probes. |
 | Set snapshot scope | `snapshot_scope` | Defines file exclusions, acquisition budgets, and protected inputs. |
 | Capture a snapshot | `snapshot` | Inspects Git metadata and captures and materializes immutable inputs. |
-| Plan a check | `check_planning` | Builds a dependency-ordered plan from the effective policy, task, and profile. Applies `when_changed` and command dependencies to select checks from snapshot changes. |
-| Dispatch a rule | `gate_execution` | `workflow.rs` schedules planned checks. `rule_dispatch.rs` prepares rule facts and calls the evaluator. `gate.rs` makes the final gate decision. |
+| Plan a check | `check_planning` | `validation.rs` checks commands, projects, tools, reports and dependencies separately. The planner orders checks by dependency and selects them using snapshot changes, `when_changed` and command dependencies. |
+| Run checks and build the report | `gate_execution` | `workflow.rs` prepares inputs and revalidates evidence. `plan_execution.rs` schedules checks. A completed producer with only coverage target advisories retains its findings and can still supply evidence. A blocking finding or incomplete execution prevents publication. `rule_dispatch.rs` evaluates rules and applies delivery scope. `check_report.rs` binds replay commands, evaluates clauses and persists the decision from `gate.rs`. |
+| Verify a command | `gate_execution` | `commands.rs` checks workspace boundaries, tool identity and deadlines. `command_output.rs` retains both logs before interpreting the exit code, test counts and reports. |
 | Evaluate a custom rule | `rule_engine` | Applies selectors and declarations, evaluates versioned operators and assertions, and owns the shared inputs for evaluation. |
 | Evaluate a built-in rule | `builtin_rules` | `dispatch.rs` selects an algorithm by implementation ID. The implementation modules inspect text, language syntax, or project facts. |
-| Derive facts | `source_analysis`, `maven_analysis`, `python_analysis` | Extract syntax, language bindings, changed entities, and ecosystem facts. |
-| Collect and present evidence | `tool_evidence`, `tool_bridge`, `report_evidence` | Normalize tool facts, bridge external tools, and construct diagnostics and verification reports. |
+| Derive facts | `source_analysis`, `maven_analysis`, `python_analysis` | Extract syntax, language bindings, changed entities and project facts. `python_analysis::project_model` compares project declarations with pip installation records and verifies the dependency closure. |
+| Collect and present evidence | `tool_evidence`, `tool_bridge`, `report_evidence` | Normalize tool facts and bridge external tools. `report_gate.rs` records test and coverage data before filtering diagnostics under the incremental policy. |
 | Produce repair feedback | `repair_feedback` | Projects actionable feedback from the verification report. |
 | Export verified delivery | `delivery_export`, `snapshot::delivery` | Runs a full unfiltered check and archives the same snapshot when the gate passes with complete evidence. `snapshot::delivery` writes the archive. |
 | Govern policy and constraints | `policy_lifecycle`, `constraint_coverage`, `architecture_model` | Bind repository paths to declared architecture elements. Validate, activate, promote, and roll back policy versions. Bind constraint clauses to execution evidence. |
 | Review and accept | `external_acceptance`, `pilot_acceptance`, `judgment_review` | Authenticate attestations and manual evidence, validate pilot records, and obtain advisory judgments. |
 | Verify behavior | `compatibility_verification`, `test_effectiveness`, `selfcheck` | Run producer–consumer comparisons, test counterexamples against current and prior code, and check the bundled evaluator corpus. |
-| Operate the CLI and Agent | `cli_dispatch`, `agent_runtime` | Parse and dispatch CLI commands. Project Agent obligations and run the bounded host. |
+| Operate the CLI and Agent | `cli_dispatch`, `agent_runtime` | `cli.rs` selects and awaits the future for the requested subcommand. `check.rs` selects the snapshot and controls export and feedback. `rule_commands.rs` routes rule operations. `schema_commands.rs` exports schemas offline. `agent_runtime` projects obligations and runs the bounded host. |
 | Supply bounded capabilities | `runner`, `env`, `paths`, `net`, `content_digest`, `xml_parsing` | Own process execution, environment reads, path confinement, network access, hashing, and XML work budgets. |
 
 The root-level `rule_evaluation.rs` re-exports the historical rule API.
@@ -56,6 +57,10 @@ from the owner graph, including references through the legacy rule exports.
 `source_analysis::declaration_fields` parses fields for both rule declarations
 and Git trailers.
 
+`policy_lifecycle::policy_commands` dispatches policy commands and runs synchronous archive operations on blocking workers.
+Local edits and archived candidates use `rule_catalog::rule_management::prepare_edit` to validate the edited configuration and resolve the selected rules.
+A semantic no-op preserves the original file bytes or the existing candidate revision.
+
 `check_planning::snapshot_inputs` resolves required paths from configuration and
 rule definitions. Check input preparation and policy validation both use
 `snapshot_scope` to protect those paths from exclusions. The architecture gate
@@ -64,8 +69,9 @@ owner graph.
 
 V4 expression types, typed records and assertion evaluation belong to the domain. The adapter selects records from evidence and supplies the deadline to the evaluator. Application dispatch uses the declared producer IDs to share immutable collections with each rule. Project inventories retain publication order. Operation, scan and materialization budgets apply independently to each consumer.
 
-The dependency graph below describes capability owners, independently of the
-physical directory. The architecture gate maps each `feature::module` to its
+The graph below lists all dependencies permitted by `OWNERS` in
+`tests/quality/architecture.rs`. The architecture gate writes the dependencies
+observed in the source to `target/architecture/graph.dot`. It maps each `feature::module` to its
 reviewed owner, resolves legacy facade paths to the same owner and rejects
 unregistered modules. Business roots only declare the concrete modules in
 `tests/quality/architecture_owners.rs`; they cannot hide implementation or broad
@@ -87,12 +93,16 @@ flowchart TD
     application --> snapshot
     application --> runner
     application --> net
+    application --> env
+    application --> paths
     adapters --> config
+    adapters --> paths
     adapters --> snapshot
     snapshot --> net
     snapshot --> paths
     snapshot --> runner
     config --> paths
+    config --> env
     paths --> env
     net --> env
     runner --> env
@@ -174,12 +184,15 @@ the consuming owners.
 
 `report_evidence::tool_reports::sarif_locations` owns reference-step, text-work and retained
 location budgets. It borrows logical names while resolving tables and charges
-locations before retention. `report_evidence::tool_reports::json_budget` meters compact JSON
-through a counter with no filesystem access; normalized results use the same
-meter before append, avoiding an allocation merely to measure serialized size.
-The report adapters share its checked append operation for ordinary lint and
-test diagnostics. Each report shares one budget across all files; the counter
-does not alter producer validation, source mapping or execution ownership.
+locations before retention. `report_evidence::json_budget` counts compact JSON
+bytes as the serializer writes them. Report adapters share one budget across
+all files in a report and check each diagnostic before retaining it.
+
+`generated_reports.rs` saves the raw artifact before a blocking worker parses
+it and normalizes source locations. `coverage_observation.rs` uses a separate
+32 MiB budget for combined typed coverage, counting escaped bytes before each
+merge without building a JSON copy. Overlap or exhaustion makes that coverage
+unavailable to downstream checks. The ordinary report gate still runs.
 
 `report_evidence::report_sources` resolves diagnostic, affected-scope and coverage
 paths against captured inputs. Exact paths use the snapshot map directly.

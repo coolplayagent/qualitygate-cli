@@ -1,14 +1,24 @@
 //! Fresh report collection and independently executed baseline analysis.
 
 use crate::{
-    adapters::reports::{self, Data},
-    config::CommandCheck,
-    domain::CheckResult,
-    paths, runner,
+    adapters::{
+        diagnostic_budget::ReportBudget,
+        reports::{self, Data},
+    },
+    config::{CommandCheck, ReportSpec},
+    domain::{CheckResult, Severity, test_effectiveness::TestOutcome},
+    paths,
+    report_evidence::{coverage_observation, report_gate},
+    runner,
     snapshot::{self, Snapshot},
 };
 use anyhow::{Context, Result, bail};
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 #[cfg(test)]
 #[path = "generated_reports_tests.rs"]
@@ -43,7 +53,8 @@ pub(crate) async fn prepare(
     validate_outputs(check, files, baseline)?;
     for project in &check.projects {
         if let crate::config::ProjectSpec::Python(project) = project {
-            let target = paths::confined(workspace, Path::new(&project.install_target))?;
+            let target =
+                paths::confined_async(workspace, Path::new(&project.install_target)).await?;
             match tokio::fs::symlink_metadata(target).await {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
@@ -51,7 +62,8 @@ pub(crate) async fn prepare(
                     bail!("Python installation target must be fresh and absent before the command")
                 }
             }
-            let report = paths::confined(workspace, Path::new(&project.install_report))?;
+            let report =
+                paths::confined_async(workspace, Path::new(&project.install_report)).await?;
             tokio::fs::create_dir_all(
                 report
                     .parent()
@@ -61,7 +73,7 @@ pub(crate) async fn prepare(
         }
     }
     for name in check.file_outputs(baseline) {
-        let path = paths::confined(workspace, Path::new(name))?;
+        let path = paths::confined_async(workspace, Path::new(name)).await?;
         match tokio::fs::remove_file(&path).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -101,7 +113,6 @@ pub(crate) struct CollectedReports {
 struct ReportDelta {
     result: CheckResult,
     findings: bool,
-    coverage: Result<Option<crate::tool_evidence::contracts::CoverageEvidence>>,
     gap: Option<String>,
     tests: Option<reports::Tests>,
     output_error: Option<anyhow::Error>,
@@ -154,16 +165,22 @@ async fn collect_current(
     baseline: &mut Result<BTreeMap<usize, Data>>,
 ) -> Result<CollectedReports> {
     let mut collected = CollectedReports::default();
+    if check.reports.is_empty() {
+        return Ok(collected);
+    }
     let mut totals = reports::Tests::default();
-    let mut budget = crate::adapters::diagnostic_budget::ReportBudget::default();
-    if !check.reports.is_empty()
-        && let Err(error) = budget.charge_batch(result)
-    {
-        budget.mark_incomplete(result);
+    let mut analysis = ReportAnalysis {
+        snapshot: Arc::clone(snapshot),
+        workspace: workspace.to_owned(),
+        effectiveness: check.test_effectiveness.is_some(),
+        severity: check.severity,
+        budget: ReportBudget::default(),
+        coverage: Some(coverage_observation::Batch::default()),
+    };
+    if let Err(error) = analysis.budget.charge_batch(result) {
+        analysis.budget.mark_incomplete(result);
         return Err(error);
     }
-    let mut coverage_ambiguous = false;
-    let mut coverage_bytes = 0usize;
     for (index, spec) in check.reports.iter().enumerate() {
         let bytes = if spec.from_stdout {
             bounded_stdout(stdout)?
@@ -171,202 +188,208 @@ async fn collect_current(
             read_report(workspace, &spec.path).await?
         };
         persist(artifacts, &format!("report-{index}"), &bytes, result).await?;
-        // Retain current evidence even when the independent baseline failed.
-        // The caller propagates that failure; no comparison uses an empty base.
+        // Keep the current artifact on baseline failure. The caller propagates
+        // that failure and never compares this report with an empty baseline.
         let Ok(baseline) = baseline else {
             continue;
         };
         let previous = baseline.remove(&index);
-        let effectiveness = check.test_effectiveness.is_some();
-        let configured_severity = check.severity;
         let spec = spec.clone();
-        // Commit this report's additions only after validation succeeds. Keep
-        // already retained artifacts and diagnostics out of the blocking task.
-        let mut next = CheckResult::pending(&result.id, result.required, result.severity);
-        next.matched_entities = result.matched_entities;
-        next.execution.cwd.clone_from(&result.execution.cwd);
-        let snapshot = Arc::clone(snapshot);
-        let workspace = workspace.to_owned();
-        let (delta, updated_budget) = tokio::task::spawn_blocking(move || -> Result<_> {
-            if effectiveness {
-                let cases = reports::test_cases::parse(&bytes, &snapshot, &workspace)?;
-                let executed = cases
-                    .iter()
-                    .filter(|case| {
-                        !matches!(
-                            case.outcome,
-                            crate::domain::test_effectiveness::TestOutcome::Skipped
-                        )
-                    })
-                    .count();
-                if executed < spec.minimum_tests.unwrap_or(1) {
-                    anyhow::bail!("Test effectiveness report has insufficient executed tests");
-                }
-                let found = cases.iter().any(|case| {
-                    matches!(
-                        case.outcome,
-                        crate::domain::test_effectiveness::TestOutcome::Failure { .. }
-                            | crate::domain::test_effectiveness::TestOutcome::Error
-                    )
-                });
-                next.matched_entities = executed;
-                next.metadata
-                    .insert("test_cases".into(), serde_json::to_value(&cases)?);
-                return Ok((
-                    ReportDelta {
-                        result: next,
-                        findings: found,
-                        coverage: Ok(None),
-                        gap: None,
-                        tests: None,
-                        output_error: None,
-                        inventory: None,
-                    },
-                    budget,
-                ));
-            }
-            let mut gap = None;
-            let mut inventory = None;
-            let data = if let Some(settings) = &spec.inventory {
-                let report = reports::test_inventory::collect(
-                    &bytes,
-                    settings,
-                    &snapshot,
-                    &workspace,
-                    next.execution.cwd.as_deref().unwrap_or("."),
-                    &next.id,
-                )?;
-                gap = report.gap;
-                next.metadata
-                    .insert(format!("{}:inventory", spec.path), report.metadata);
-                inventory = Some(report.artifact);
-                report.data
-            } else {
-                let (data, cases) =
-                    reports::parse_with_expected_cases(spec.format, &bytes, &spec.expected_cases)?;
-                if !spec.expected_cases.is_empty() {
-                    let (evidence, unresolved) = cases.evidence(&spec.path);
-                    next.metadata
-                        .insert(format!("{}:expected_cases", spec.path), evidence);
-                    gap = unresolved;
-                }
-                data
-            };
-            let found = data.has_findings();
-            let observed = data.tests.clone();
-            let coverage = if coverage_ambiguous {
-                Ok(None)
-            } else {
-                crate::report_evidence::coverage_observation::collect(
-                    &data, &spec, &snapshot, &workspace, &next.id, &bytes,
-                )
-            };
-            let output_error = match crate::report_evidence::report_gate::apply_with_budget(
-                &mut next,
-                &spec,
-                data,
-                previous,
-                &snapshot,
-                &workspace,
-                &mut budget,
-            ) {
-                Err(error) if budget.exhausted() => Some(error),
-                Err(error) => return Err(error),
-                Ok(()) => None,
-            };
-            if let Some(configured) = configured_severity {
-                for diagnostic in &mut next.diagnostics {
-                    if diagnostic.severity == Some(crate::domain::Severity::Warning) {
-                        diagnostic.severity = Some(configured);
-                    }
-                }
-            }
-            Ok((
-                ReportDelta {
-                    findings: found || !next.diagnostics.is_empty(),
-                    result: next,
-                    coverage,
-                    gap,
-                    tests: observed,
-                    inventory,
-                    output_error,
-                },
-                budget,
-            ))
+        let mut delta = ReportDelta::new(result);
+        let (updated, delta) = tokio::task::spawn_blocking(move || -> Result<_> {
+            analysis.inspect(&mut delta, &spec, &bytes, previous)?;
+            Ok((analysis, delta))
         })
         .await??;
-        budget = updated_budget;
-        let ReportDelta {
-            result: next,
-            findings,
-            coverage,
-            gap,
-            tests,
-            inventory,
-            output_error,
-        } = delta;
-        if let Some(bytes) = inventory {
+        analysis = updated;
+        if let Some(bytes) = &delta.inventory {
             persist(
                 artifacts,
                 &format!("report-{index}-inventory.json"),
-                &bytes,
+                bytes,
                 result,
             )
             .await?;
         }
-        if let Some(error) = output_error {
-            // Preserve the bounded prefix and the raw artifact. Never commit
-            // counters or a verdict for the unfinished report.
-            result.diagnostics.extend(next.diagnostics);
-            budget.mark_incomplete(result);
-            return Err(error);
+        delta.commit(result, &analysis.budget, &mut totals, &mut collected)?;
+    }
+    collected.coverage = analysis.coverage.and_then(|batch| batch.evidence);
+    Ok(collected)
+}
+
+/// The blocking worker carries forward one command's budgets and coverage.
+/// Already retained diagnostics and artifacts stay with the async caller.
+struct ReportAnalysis {
+    snapshot: Arc<Snapshot>,
+    workspace: PathBuf,
+    effectiveness: bool,
+    severity: Option<Severity>,
+    budget: ReportBudget,
+    coverage: Option<coverage_observation::Batch>,
+}
+
+impl ReportAnalysis {
+    fn inspect(
+        &mut self,
+        delta: &mut ReportDelta,
+        spec: &ReportSpec,
+        bytes: &[u8],
+        previous: Option<Data>,
+    ) -> Result<()> {
+        if self.effectiveness {
+            return self.inspect_test_cases(delta, spec, bytes);
         }
-        if let Some(observed) = tests {
-            totals = sum_tests(totals, observed)?;
-            result
-                .metadata
-                .insert("tests".into(), serde_json::to_value(&totals)?);
-        }
-        result.matched_entities = next.matched_entities;
-        result.diagnostics.extend(next.diagnostics);
-        result.metadata.extend(next.metadata);
-        if collected.expected_case_gap.is_none() {
-            collected.expected_case_gap = gap;
-        }
-        collected.findings |= findings;
-        let coverage = coverage.and_then(|coverage| {
-            if let Some(coverage) = coverage {
-                coverage_bytes = coverage_bytes
-                    .checked_add(serde_json::to_vec(&coverage)?.len())
-                    .ok_or_else(|| anyhow::anyhow!("Typed coverage byte count overflow"))?;
-                if coverage_bytes > 32 * 1024 * 1024 {
-                    anyhow::bail!("Combined typed coverage exceeds 32 MiB");
-                }
-                crate::report_evidence::coverage_observation::merge(
-                    &mut collected.coverage,
-                    coverage,
-                )?;
-            }
-            Ok(())
-        });
-        if let Err(error) = coverage {
-            // Overlapping ordinary report gates retain their previous meaning.
-            // They cannot furnish a single unambiguous coverage input to a
-            // subsequent fact producer.
-            coverage_ambiguous = true;
-            collected.coverage = None;
-            result.metadata.insert(
+        let data = self.parse(delta, spec, bytes)?;
+        delta.findings = data.has_findings();
+        delta.tests = data.tests.clone();
+        let next = &mut delta.result;
+        if let Some(batch) = &mut self.coverage
+            && let Err(error) = batch.observe(
+                &data,
+                spec,
+                &self.snapshot,
+                &self.workspace,
+                &next.id,
+                bytes,
+            )
+        {
+            // Ambiguous typed coverage cannot feed a later fact producer.
+            // The ordinary report gate still evaluates all the reports.
+            self.coverage = None;
+            next.metadata.insert(
                 "fact_coverage_unavailable".into(),
                 format!("{error:#}").into(),
             );
         }
+        match report_gate::apply_with_budget(
+            next,
+            spec,
+            data,
+            previous,
+            &self.snapshot,
+            &self.workspace,
+            &mut self.budget,
+        ) {
+            Err(error) if self.budget.exhausted() => delta.output_error = Some(error),
+            Err(error) => return Err(error),
+            Ok(()) => {}
+        }
+        if let Some(severity) = self.severity {
+            for diagnostic in &mut next.diagnostics {
+                if diagnostic.severity == Some(Severity::Warning) {
+                    diagnostic.severity = Some(severity);
+                }
+            }
+        }
+        delta.findings |= !next.diagnostics.is_empty();
+        Ok(())
     }
-    Ok(collected)
+
+    fn parse(&self, delta: &mut ReportDelta, spec: &ReportSpec, bytes: &[u8]) -> Result<Data> {
+        let next = &mut delta.result;
+        if let Some(settings) = &spec.inventory {
+            let report = reports::test_inventory::collect(
+                bytes,
+                settings,
+                &self.snapshot,
+                &self.workspace,
+                next.execution.cwd.as_deref().unwrap_or("."),
+                &next.id,
+            )?;
+            delta.gap = report.gap;
+            next.metadata
+                .insert(format!("{}:inventory", spec.path), report.metadata);
+            delta.inventory = Some(report.artifact);
+            return Ok(report.data);
+        }
+        let (data, cases) =
+            reports::parse_with_expected_cases(spec.format, bytes, &spec.expected_cases)?;
+        if !spec.expected_cases.is_empty() {
+            let (evidence, unresolved) = cases.evidence(&spec.path);
+            next.metadata
+                .insert(format!("{}:expected_cases", spec.path), evidence);
+            delta.gap = unresolved;
+        }
+        Ok(data)
+    }
+
+    fn inspect_test_cases(
+        &self,
+        delta: &mut ReportDelta,
+        spec: &ReportSpec,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let cases = reports::test_cases::parse(bytes, &self.snapshot, &self.workspace)?;
+        let executed = cases
+            .iter()
+            .filter(|case| !matches!(case.outcome, TestOutcome::Skipped))
+            .count();
+        if executed < spec.minimum_tests.unwrap_or(1) {
+            bail!("Test effectiveness report has insufficient executed tests");
+        }
+        delta.findings = cases.iter().any(|case| {
+            matches!(
+                case.outcome,
+                TestOutcome::Failure { .. } | TestOutcome::Error
+            )
+        });
+        delta.result.matched_entities = executed;
+        delta
+            .result
+            .metadata
+            .insert("test_cases".into(), serde_json::to_value(&cases)?);
+        Ok(())
+    }
+}
+
+impl ReportDelta {
+    fn new(result: &CheckResult) -> Self {
+        let mut next = CheckResult::pending(&result.id, result.required, result.severity);
+        next.matched_entities = result.matched_entities;
+        next.execution.cwd.clone_from(&result.execution.cwd);
+        Self {
+            result: next,
+            findings: false,
+            gap: None,
+            tests: None,
+            output_error: None,
+            inventory: None,
+        }
+    }
+
+    fn commit(
+        self,
+        result: &mut CheckResult,
+        budget: &ReportBudget,
+        totals: &mut reports::Tests,
+        collected: &mut CollectedReports,
+    ) -> Result<()> {
+        if let Some(error) = self.output_error {
+            // Keep the bounded prefix without committing unfinished counters or verdicts.
+            result.diagnostics.extend(self.result.diagnostics);
+            budget.mark_incomplete(result);
+            return Err(error);
+        }
+        if let Some(observed) = self.tests {
+            *totals = sum_tests(totals, observed)?;
+            result
+                .metadata
+                .insert("tests".into(), serde_json::to_value(totals)?);
+        }
+        result.matched_entities = self.result.matched_entities;
+        result.diagnostics.extend(self.result.diagnostics);
+        result.metadata.extend(self.result.metadata);
+        if collected.expected_case_gap.is_none() {
+            collected.expected_case_gap = self.gap;
+        }
+        collected.findings |= self.findings;
+        Ok(())
+    }
 }
 
 // Counts describe report records, not distinct identities across producers.
 // Keep thresholds report-local and never partially commit an overflowing sum.
-fn sum_tests(a: reports::Tests, b: reports::Tests) -> Result<reports::Tests> {
+fn sum_tests(a: &reports::Tests, b: reports::Tests) -> Result<reports::Tests> {
     let add = |x: usize, y| {
         x.checked_add(y)
             .context("Test counter overflow across reports")
@@ -413,7 +436,7 @@ async fn baseline(
         .verify()
         .await
         .context("Baseline inputs changed during report preparation")?;
-    let cwd = paths::confined(workspace.path(), Path::new(&check.cwd))?;
+    let cwd = paths::confined_async(workspace.path(), Path::new(&check.cwd)).await?;
     let executable = runner::identity::executable(&check.argv[0], &cwd).await?;
     if result
         .metadata
@@ -435,14 +458,34 @@ async fn baseline(
     .await?;
     persist(artifacts, "baseline-stdout", &output.stdout, result).await?;
     persist(artifacts, "baseline-stderr", &output.stderr, result).await?;
-    result.metadata.insert("baseline_execution".into(), serde_json::json!({"argv":check.argv,"resolved_argv":resolved_argv,"executable":executable,"cwd":check.cwd,"snapshot":base.identity,"exit_code":output.exit_code,"started_at_ms":output.started_at_ms,"ended_at_ms":output.ended_at_ms,"duration_ms":output.duration_ms}));
+    result.metadata.insert(
+        "baseline_execution".into(),
+        serde_json::json!({
+            "argv": check.argv,
+            "resolved_argv": resolved_argv,
+            "executable": executable,
+            "cwd": check.cwd,
+            "snapshot": base.identity,
+            "exit_code": output.exit_code,
+            "started_at_ms": output.started_at_ms,
+            "ended_at_ms": output.ended_at_ms,
+            "duration_ms": output.duration_ms,
+        }),
+    );
     let after = runner::identity::executable(&check.argv[0], &cwd).await?;
     if after.path != executable.path || after.digest != executable.digest {
         bail!("Baseline command executable changed during execution");
     }
     crate::application::tool_evidence::verify(check, workspace.path(), &tools).await?;
     if let Err(error) = inputs.verify().await {
-        result.metadata.insert("baseline_input_integrity".into(), serde_json::json!({"snapshot_digest":inputs.digest,"status":"invalid","reason":format!("{error:#}")}));
+        result.metadata.insert(
+            "baseline_input_integrity".into(),
+            serde_json::json!({
+                "snapshot_digest": inputs.digest,
+                "status": "invalid",
+                "reason": format!("{error:#}"),
+            }),
+        );
         bail!("Baseline command changed its checked inputs: {error:#}");
     }
     result.metadata.insert(
@@ -487,23 +530,19 @@ async fn baseline(
         )
         .await?;
         let format = spec.format;
-        let mut data =
-            tokio::task::spawn_blocking(move || reports::parse(format, &bytes)).await??;
-        findings |= data.has_findings();
-        for issue in &mut data.issues {
-            if let Some(file) = &issue.file
-                && let Ok(relative) = Path::new(file).strip_prefix(workspace.path())
-            {
-                issue.file = Some(paths::from_native(relative)?);
-            }
-            for location in &mut issue.locations {
-                if let Some(file) = &location.file
-                    && let Ok(relative) = Path::new(file).strip_prefix(workspace.path())
-                {
-                    location.file = Some(paths::from_native(relative)?);
+        let root = workspace.path().to_owned();
+        let data = tokio::task::spawn_blocking(move || {
+            let mut data = reports::parse(format, &bytes)?;
+            for issue in &mut data.issues {
+                relativize(&mut issue.file, &root)?;
+                for location in &mut issue.locations {
+                    relativize(&mut location.file, &root)?;
                 }
             }
-        }
+            Ok::<_, anyhow::Error>(data)
+        })
+        .await??;
+        findings |= data.has_findings();
         reports.insert(index, data);
     }
     if output
@@ -516,8 +555,17 @@ async fn baseline(
     Ok(reports)
 }
 
+fn relativize(file: &mut Option<String>, root: &Path) -> Result<()> {
+    if let Some(path) = file
+        && let Ok(relative) = Path::new(path).strip_prefix(root)
+    {
+        *path = paths::from_native(relative)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn read_report(workspace: &Path, name: &str) -> Result<Vec<u8>> {
-    let path = paths::confined(workspace, Path::new(name))?;
+    let path = paths::confined_async(workspace, Path::new(name)).await?;
     let metadata = tokio::fs::metadata(&path)
         .await
         .with_context(|| format!("Required report was not produced: {name}"))?;

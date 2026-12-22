@@ -835,7 +835,7 @@ async fn rule_health_dispatch_publishes_the_same_retained_counts_in_all_formats(
     std::fs::create_dir(&retained).unwrap();
     std::fs::write(
         retained.join("failing.json"),
-        include_bytes!("../../../../tests/fixtures/rule_health/three_runs/run-3.json"),
+        include_bytes!("../../../tests/fixtures/rule_health/three_runs/run-3.json"),
     )
     .unwrap();
     // A broken working policy cannot invalidate observations from earlier runs.

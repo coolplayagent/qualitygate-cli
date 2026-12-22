@@ -146,7 +146,7 @@ pub(crate) fn node(path: &str, bytes: &[u8], deadline: Instant) -> Result<Vec<Si
             imports.push(node);
         } else if node.kind() != "import_specifier"
             && let Some(pattern) =
-                crate::source_analysis::language_bindings::ts_binding_pattern(node)
+                crate::source_analysis::typescript_bindings::ts_binding_pattern(node)
         {
             bindings.push((node, pattern));
         }

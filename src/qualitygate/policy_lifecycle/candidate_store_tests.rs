@@ -154,6 +154,52 @@ fn snapshot_proposal_archives_only_policy_inputs_and_mutation_keeps_parent_and_a
 }
 
 #[test]
+fn local_and_archived_edits_agree_on_changes_retries_and_invalid_parameters() {
+    let local = tempfile::tempdir().unwrap();
+    let archive = tempfile::tempdir().unwrap();
+    let path = Path::new("qualitygate.yaml");
+    let file = local.path().join(path);
+    std::fs::write(&file, POLICY).unwrap();
+    let created = candidate_fixture(archive.path());
+    let id = created["id"].as_str().unwrap();
+    let update = |change| crate::config::rule_management::update(local.path(), path, change);
+    let revise = |change| mutate(archive.path(), id, actor(), change);
+    let configure = |parameters| Mutation::Configure {
+        id: "diff-size".into(),
+        parameters,
+        severity: None,
+        required: None,
+    };
+
+    let change = configure(vec!["max_added_lines=42".into()]);
+    let saved = update(change.clone()).unwrap();
+    let revision = revise(change.clone()).unwrap();
+    assert_eq!(saved["changed"], true);
+    assert_eq!(revision["changed"], true);
+    assert_eq!(saved["result"], revision["result"]);
+    let bytes = std::fs::read(&file).unwrap();
+    let stored = show(archive.path(), "candidate", id).unwrap();
+    let parsed = crate::config::parse(&bytes).unwrap();
+    assert_eq!(parsed.rules["diff-size"].parameters["max_added_lines"], 42);
+    assert_eq!(serde_json::to_value(parsed).unwrap(), stored["config"]);
+
+    let unchanged = update(change.clone()).unwrap();
+    let repeated = revise(change).unwrap();
+    assert_eq!(unchanged["changed"], false);
+    assert_eq!(unchanged["after_digest"], saved["after_digest"]);
+    assert_eq!(repeated["changed"], false);
+    assert_eq!(repeated["revision_ref"], revision["revision_ref"]);
+
+    let invalid = configure(vec!["max_added_lines=5".into(), "max_added_lines=8".into()]);
+    let local_error = update(invalid.clone()).unwrap_err().to_string();
+    let archived_error = revise(invalid).unwrap_err().to_string();
+    assert!(local_error.contains("Repeated or overlapping parameter path"));
+    assert_eq!(local_error, archived_error);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(show(archive.path(), "candidate", id).unwrap(), stored);
+}
+
+#[test]
 fn rejecting_candidate_freezes_it_and_history_pagination_preserves_causal_order() {
     let root = tempfile::tempdir().unwrap();
     let created = candidate_fixture(root.path());

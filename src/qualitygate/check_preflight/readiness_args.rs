@@ -1,5 +1,8 @@
 use crate::{
+    application,
     application::CheckOptions,
+    cli_dispatch::output::Output,
+    interfaces::render::Format,
     snapshot::{CaptureOptions, Selection},
 };
 use anyhow::{Context, Result, ensure};
@@ -79,6 +82,46 @@ pub(crate) fn diff_selection(diff: &str) -> Result<Selection> {
 }
 
 impl DoctorArgs {
+    pub(crate) async fn run(
+        self,
+        root: PathBuf,
+        config: String,
+        output: Output,
+    ) -> Result<(String, u8)> {
+        let summary = self.summary || output.format != Format::Json;
+        let probe_tools = self.probe_tools;
+        let profile = self.profile.clone();
+        let report = if output.envelope {
+            application::doctor::invalid_request(
+                profile,
+                probe_tools,
+                "doctor does not produce a delivery decision envelope",
+            )
+            .await
+        } else {
+            match self.options(root, config) {
+                Ok(options) => application::doctor::run(options, probe_tools).await,
+                Err(error) => {
+                    application::doctor::invalid_request(
+                        profile,
+                        probe_tools,
+                        &format!("{error:#}"),
+                    )
+                    .await
+                }
+            }
+        };
+        if summary {
+            let (report, artifact) = application::doctor_output::persist(report).await?;
+            return Ok((
+                crate::interfaces::doctor_summary::render(&report, artifact, output.format)?,
+                report.exit_code(),
+            ));
+        }
+        let code = report.exit_code();
+        output.render_metadata(&serde_json::to_value(report)?, code)
+    }
+
     pub fn options(self, root: PathBuf, config: String) -> Result<CheckOptions> {
         let selection = if let Some(diff) = self.diff {
             diff_selection(&diff)?

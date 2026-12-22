@@ -2,8 +2,10 @@
 //! selected standard imports. Do not descend into dynamic dispatch or expand macros.
 use super::{review::View, ts_literal, ts_member};
 use crate::source_analysis::{
-    language_bindings::{self, Java, ts_binding_pattern, ts_binding_scope, ts_pattern},
+    go_bindings::{self, Go},
+    java_bindings::Java,
     language_shell,
+    typescript_bindings::{TypeScript, ts_binding_pattern, ts_binding_scope, ts_pattern},
 };
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +31,8 @@ pub(crate) fn kinds(language: &str) -> Result<&'static [&'static str]> {
             "namespace_alias_definition",
         ],
         "java" => Java::KINDS,
-        "typescript" => language_bindings::TypeScript::CALL_KINDS,
-        "go" => language_bindings::Go::KINDS,
+        "typescript" => TypeScript::CALL_KINDS,
+        "go" => Go::KINDS,
         _ => anyhow::bail!("Unsupported sleep syntax: {language}"),
     })
 }
@@ -97,7 +99,7 @@ impl<'a> Calls<'a> {
             go: BTreeSet::new(),
         };
         if language == "go" {
-            result.go = language_bindings::go_sleeps(view)?;
+            result.go = go_bindings::sleep_calls(view)?;
             return Ok(result);
         }
         if language == "java" {

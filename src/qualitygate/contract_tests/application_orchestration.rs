@@ -186,6 +186,58 @@ async fn prepared_rule_violation_blocks_dependent_command_without_starting_it() 
 }
 
 #[tokio::test]
+async fn command_selection_precedes_environment_and_prerequisite_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let yaml = r#"
+schema_version: 1
+checks:
+  - id: setup
+    argv: [git, --version]
+    required_env: [QUALITYGATE_UNIT_ABSENT_94FC20]
+  - id: docs
+    argv: [git, --version]
+    depends_on: [setup]
+    required_env: [QUALITYGATE_UNIT_ABSENT_94FC20]
+    when_changed: {paths: ['docs/**']}
+  - id: build
+    argv: [git, --version]
+    depends_on: [setup]
+    required_env: [QUALITYGATE_UNIT_ABSENT_94FC20]
+  - id: verify
+    argv: [git, --version]
+    depends_on: [build]
+"#;
+    let report = prepared(root.path(), yaml, vec![], false).await;
+    assert_eq!(report.gate.decision, Decision::Incomplete);
+    let check = |id: &str| report.checks.iter().find(|result| result.id == id).unwrap();
+    assert!(
+        report
+            .checks
+            .iter()
+            .all(|result| result.execution.started_at_ms.is_none())
+    );
+
+    let docs = check("docs");
+    assert_eq!(docs.verdict, Some(Verdict::Skipped));
+    assert_eq!(docs.metadata["change_selection"]["execute"], false);
+    assert!(!docs.metadata.contains_key("required_env_missing"));
+    for id in ["setup", "build"] {
+        assert_eq!(check(id).execution.status, ExecutionStatus::Blocked);
+        assert_eq!(
+            check(id).metadata["required_env_missing"],
+            json!(["QUALITYGATE_UNIT_ABSENT_94FC20"])
+        );
+    }
+    let verify = check("verify");
+    assert_eq!(verify.execution.status, ExecutionStatus::Blocked);
+    assert_eq!(
+        verify.execution.reason.as_deref(),
+        Some("Prerequisite build did not pass")
+    );
+    assert_eq!(verify.metadata["depends_on"], json!(["build"]));
+}
+
+#[tokio::test]
 async fn invalid_policy_or_half_supplied_external_acceptance_never_runs_commands() {
     let root = tempfile::tempdir().unwrap();
     let yaml = "schema_version: 1\nchecks:\n  - id: command\n    kind: command\n    argv: [git, --version]\n";

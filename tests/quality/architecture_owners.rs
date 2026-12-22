@@ -101,7 +101,14 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "cli_dispatch",
-        &[("cli", "interfaces"), ("value_parsers", "interfaces")],
+        &[
+            ("check", "interfaces"),
+            ("cli", "interfaces"),
+            ("output", "interfaces"),
+            ("rule_commands", "interfaces"),
+            ("schema_commands", "interfaces"),
+            ("value_parsers", "interfaces"),
+        ],
     ),
     (
         "compatibility_verification",
@@ -150,6 +157,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
         "gate_execution",
         &[
             ("check_scope", "domain"),
+            ("command_output", "application"),
             ("commands", "application"),
             ("gate", "domain"),
             ("python_install", "application"),
@@ -159,6 +167,8 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("fact_revalidation", "application"),
             ("native_runtime", "application"),
             ("execution_outcome", "application"),
+            ("check_report", "application"),
+            ("plan_execution", "application"),
             ("workflow", "application"),
         ],
     ),
@@ -167,6 +177,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("assessment_contracts", "domain"),
             ("assessment_workflow", "application"),
+            ("judgment_commands", "interfaces"),
             ("policy_loading", "config"),
         ],
     ),
@@ -247,6 +258,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("diagnostic_budget", "adapters"),
             ("failure", "interfaces"),
             ("generated_reports", "application"),
+            ("json_budget", "adapters"),
             ("project_reports", "application"),
             ("ratchet", "domain"),
             ("render", "interfaces"),
@@ -337,12 +349,14 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
     (
         "source_analysis",
         &[
+            ("go_bindings", "adapters"),
             ("graph_imports", "adapters"),
             ("graph_resolution", "adapters"),
             ("graph_rust", "adapters"),
             ("analysis_workers", "adapters"),
             ("declaration_fields", "adapters"),
             ("entity_changes", "adapters"),
+            ("java_bindings", "adapters"),
             ("language_bindings", "adapters"),
             ("archive_review", "adapters"),
             ("language_review", "adapters"),
@@ -358,6 +372,7 @@ pub(super) const FEATURES: &[(&str, &[(&str, &str)])] = &[
             ("native_test_state", "adapters"),
             ("rust_functions", "adapters"),
             ("syntax", "adapters"),
+            ("typescript_bindings", "adapters"),
             ("typescript_calls", "adapters"),
         ],
     ),

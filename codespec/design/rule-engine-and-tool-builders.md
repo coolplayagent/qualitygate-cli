@@ -25,7 +25,7 @@ C/C++ 动态检查的项目接入实现见 [ASan 工具模板](../../templates/a
 | --- | --- | --- |
 | 已有内置规则能表达，只有参数或适用范围变化 | 在策略中选择已注册的实现及其参数 | 目录中的多个规则可以复用同一 Rust 实现。新增内置算法涉及参数定义、执行分派和独立夹具。[参数校验](../../src/qualitygate/rule_catalog/builtin_validation.rs) · [执行分派](../../src/qualitygate/builtin_rules/dispatch.rs) |
 | 所需事实已经存在，只缺组合规则 | 在项目规则目录编写有来源绑定的版本化 YAML。V1 用已有选择与检查，V2 用有界表达式，V3 增加命名源码集合和词法变量，V4 可引用工具事实 | 改阈值、计数或同类型集合关系可复用原生产者。Schema、类型检查和求值器共同限制可用字段与算子。新增算子应同时覆盖校验、运行时、能力声明与旧版本回归。[版本化 Schema](../../src/qualitygate/rule_catalog/rule_schema.rs) · [项目规则求值](../../src/qualitygate/rule_engine/custom_rules/mod.rs) |
-| 需要项目专属算法，只关心这一项检查的结果 | 用命令调用既有系统工具或项目自编程序。按用途选择 diagnostics、SARIF、JUnit、覆盖率等已有报告格式 | 项目实现检测逻辑，已有 adapter 归一化并产生该 check 的结果。直接按退出码验收也可用，但裸命令的非预期退出会产生违规诊断，无法仅凭一个非零值区分工具故障与业务违规。[报告格式](../../src/qualitygate/check_planning/model.rs) · [命令结果判定](../../src/qualitygate/gate_execution/commands.rs) |
+| 需要项目专属算法，只关心这一项检查的结果 | 用命令调用既有系统工具或项目自编程序。按用途选择 diagnostics、SARIF、JUnit、覆盖率等已有报告格式 | 项目实现检测逻辑，已有 adapter 归一化并产生该 check 的结果。直接按退出码验收也可用，但裸命令的非预期退出会产生违规诊断，无法仅凭一个非零值区分工具故障与业务违规。[报告格式](../../src/qualitygate/check_planning/model.rs) · [命令结果判定](../../src/qualitygate/gate_execution/command_output.rs) |
 | 多条规则需要对相同观测值施加不同策略 | 在策略 `checks` 中声明 `tool_facts`，配置 ID 与 `tool_id` 相同的版本探针。该命令的 `reports` 和 `projects` 须为空。规则以 `depends_on` 和 `fact_sources` 引用它 | 可自编程序输出 `adapter: tool_facts` 的 JSON。规划时核对生产者、schema、project/target/configuration、单位和测量定义。执行时可用 `context_path` 取得当次身份。一次成功采集供本次运行多个消费者使用。仅在任务中声明的生产者不能满足项目规则的绑定。[生产者校验](../../src/qualitygate/check_planning/tool_facts.rs) · [绑定校验](../../src/qualitygate/rule_catalog/tool_source_validation.rs) · [V4 接口与示例](../../skills/qualitygate-cli/references/operators-v4.md) |
 | 需要新的原始格式、实体或关系供规则组合 | 原始格式能在项目工具中无损转换且满足现有库存时，可沿用协议。新实体或事实形状需要版本化的 Rust 契约、独立库存核验、适配器、字段投影及对应测试 | 当前事实 schema 只有 `function_metric`、`clone_pair`。通用 JSON 路径也按显式 Rust 源文件独立枚举有函数体的函数项，排除闭包、直接声明在块内的函数和内联 `mod tests { … }` 中的函数。外置 `src/tests.rs` 的文件名本身不触发该排除。遇到不支持的 impl 形态报不完整。其他语言仍可走普通报告。[事实契约](../../src/qualitygate/tool_evidence/contracts.rs) · [库存实现](../../src/qualitygate/tool_evidence/inventory.rs) · [V4 字段类型](../../src/qualitygate/rule_catalog/operator_v4_types.rs) |
 
@@ -33,13 +33,18 @@ C/C++ 动态检查的项目接入实现见 [ASan 工具模板](../../templates/a
 
 如果检查器只服务于某个仓库，代码、配置和样例可随该仓库维护。如果检查器要随 Qualitygate 产品发行，就要按本项目的 Rust 能力归属、Cargo/Bazel 入口清单和相应测试接入。`qualitygate-tool-bridge` 是后一种选择的现成实例。[架构归属](../../AGENTS.md) · [双入口设计](tool-facts-and-assertions.md)
 
+[内置参数定义](../../src/qualitygate/rule_catalog/parameters.rs)为 `rules describe` 和
+内置参数 Schema 提供共同的说明与约束。[参数测试](../../src/qualitygate/rule_catalog/parameters_tests.rs)
+同时检查显示顺序、显式空值和默认值缺失。[校验顺序测试](../../src/qualitygate/rule_catalog/builtin_validation_tests.rs)
+覆盖声明、单项参数、语言范围和组合条件同时出错时的首个诊断。
+
 ## 可靠性从计划延伸到最终裁决
 
 | 执行环节 | 引擎提供的保障 | 对自建工具的意义 |
 | --- | --- | --- |
 | 选定策略与依赖 | 在选定快照/策略上验证配置，检查重复 ID、缺失依赖、重复边及环，按依赖闭包生成稳定顺序。来源段落有内容摘要，项目规则的采用另有绑定 | 在候选工作树里可验证工具输出是否满足规则的输入要求。纳入既有正式策略时，应按该策略保护检查器、manifest、锁文件及独立预期。版本探针列出输入可以追溯字节，采纳仍取决于策略来源。[依赖图](../../src/qualitygate/check_planning/dependencies.rs) · [策略装载与验证资产](../../src/qualitygate/policy_lifecycle/policy_loading.rs) |
 | 实际执行与资源 | 在物化工作区用固定 argv 执行，限制进程输出和超时，取消时清理受控进程组或 Job。清理旧报告，核对输入身份，首次输入校验失败会持续使该物化工作区失效 | 将输出指定到生成目录或 stdout。探针、分析或解析失败应有可辨别的状态。进程控制与快照校验提供执行证据，宿主操作系统的隔离能力仍取决于运行环境。[runner](../../src/qualitygate/runner/mod.rs) · [InputGuard](../../src/qualitygate/snapshot/input_guard.rs) · [产物处理](../../docs/en/02-reference/03-projects-and-tool-reports.md) |
-| 传递与复核 | 只有完成且通过的前置节点可供依赖继续。事实通过类型化运行结果传递，完成时复核快照、相关工具身份和保留产物，沿显式依赖传播失效并清除 verdict | 同一次运行中共用的生产者只执行一次。普通命令按计划串行，共享工作区，每个命令还有输入复核开销。工具越多，执行与读取成本会累加。下一次运行会重新采集。[工作流](../../src/qualitygate/gate_execution/workflow.rs) · [最终失效传播](../../src/qualitygate/gate_execution/fact_revalidation.rs) · [产物变更回归](../../src/qualitygate/gate_execution/fact_execution_tests.rs) |
+| 传递与复核 | 前置节点执行完成且满足依赖条件后，下游检查才可继续。仅有覆盖率目标警告时，保留诊断并允许下游使用测量结果。若同时出现阻断性问题，则阻止下游执行。事实通过类型化运行结果传递，完成时复核快照、相关工具身份和保留产物，沿显式依赖传播失效并清除 verdict | 同一次运行中共用的生产者只执行一次。普通命令按计划串行，共享工作区，每个命令还有输入复核开销。工具越多，执行与读取成本会累加。下一次运行会重新采集。[计划调度](../../src/qualitygate/gate_execution/plan_execution.rs) · [工作流](../../src/qualitygate/gate_execution/workflow.rs) · [最终失效传播](../../src/qualitygate/gate_execution/fact_revalidation.rs) · [产物变更回归](../../src/qualitygate/gate_execution/fact_execution_tests.rs) |
 | 裁决 | 对照独立 required 清单。有理由且状态一致的不适用项可跳过。缺必需结果、状态矛盾或全部跳过时 Gate 为 incomplete（2），同时保留已知违规。证据完整时，error 级违规为 fail（1），warning 可随 pass（0）保留 | 消费报告时同时读取 `complete`、`decision`、check 的 execution/verdict 及范围。对 delivery，full 表示选定的完整计划，定位型诊断仍受交付变更范围限制。[Gate 判定与回归](../../src/qualitygate/gate_execution/gate_tests.rs) · [范围反例](../requirements/skill-rule-boundaries.md) |
 
 在一条 V4 规则内，各来源共用记录、字节及运算预算。不同消费者分别计费。上限包括 16 个命名源、50,000 条输入/中间记录和 100,000 步。事实生产者自身也有 50,000 条记录上限。例如完整枚举所有符合长度条件的函数对时，316 个函数产生 49,770 对，317 个产生 50,086 对，单个生产者已经无法完整提交后一库存。字节或时间预算还可能先耗尽。缩小采集范围会改变结论覆盖的范围。这些可计算的边界有助于选工具，端到端延迟仍需按实际项目测量。[记录与完整性校验](../../src/qualitygate/tool_evidence/normalization.rs) · [表达式预算回归](../../src/qualitygate/rule_engine/operators_v4_regression_tests.rs)
@@ -299,7 +304,7 @@ Go、Java 和 JavaScript 隐式 `arguments` 查询按名称和作用域记录最
 查找只访问使用点的祖先节点。同级函数即使有相同的参数名也无需逐个检查。
 Go 完整解析后只保留导入、声明、调用和候选引用，点导入的裸名称也在其中。
 没有 `unsafe` 导入时，跳过为识别其引用而重复查询选择器的步骤。
-[逐行对照](../../src/qualitygate/source_analysis/language_bindings.rs)
+[逐行对照](../../src/qualitygate/source_analysis/go_bindings_tests.rs)
 比较筛选前后的包引用和休眠证据。[CLI 回归](../../tests/internal_language_rules.rs)
 核对 1,600 个同级作用域后的命中位置和改用局部参数后的零命中。
 

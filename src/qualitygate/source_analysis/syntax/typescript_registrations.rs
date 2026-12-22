@@ -1,7 +1,7 @@
 //! File-local test registration evidence. An import must actually bind a test
 //! function. Mentions in strings and comments do not opt a file into discovery.
 use super::{Node, review::View, text, ts_literal as literal, ts_member as member};
-use crate::source_analysis::language_bindings::{ts_binding_scope, ts_pattern};
+use crate::source_analysis::typescript_bindings::{ts_binding_scope, ts_pattern};
 use anyhow::Result;
 use std::{collections::BTreeMap, time::Instant};
 

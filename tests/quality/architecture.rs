@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const OWNERS: &[(&str, &[&str])] = &[
+pub(super) const OWNERS: &[(&str, &[&str])] = &[
     ("domain", &[]),
     ("env", &[]),
     ("paths", &["env"]),

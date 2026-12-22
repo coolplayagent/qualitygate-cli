@@ -448,6 +448,51 @@ fn python_review_guide_and_lifecycle_match_the_rule_catalog() {
 }
 
 #[test]
+fn architecture_development_diagrams_match_permitted_dependencies() {
+    let expected: BTreeSet<_> = super::architecture::OWNERS
+        .iter()
+        .flat_map(|&(owner, dependencies)| dependencies.iter().map(move |&target| (owner, target)))
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for language in ["en", "zh"] {
+        let path = root.join(format!(
+            "docs/{language}/03-architecture/03-development-view.md"
+        ));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let diagram = text
+            .split("```mermaid")
+            .skip(1)
+            .filter_map(|block| block.split_once("```"))
+            .map(|(chart, _)| chart.trim())
+            .find(|chart| chart.starts_with("flowchart TD"))
+            .unwrap_or_else(|| panic!("Missing capability graph in {}", path.display()));
+        let mut actual = BTreeSet::new();
+        for line in diagram.lines().skip(1).map(str::trim) {
+            if line.is_empty()
+                || ["class ", "classDef ", "%%"]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+            {
+                continue;
+            }
+            let (from, to) = line
+                .split_once("-->")
+                .unwrap_or_else(|| panic!("Invalid {language} dependency edge: {line}"));
+            assert!(
+                actual.insert((from.trim(), to.trim())),
+                "Duplicate {language} edge: {line}"
+            );
+        }
+        let missing: Vec<_> = expected.difference(&actual).collect();
+        let extra: Vec<_> = actual.difference(&expected).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{language} capability graph drift, missing {missing:?}, extra {extra:?}"
+        );
+    }
+}
+
+#[test]
 fn architecture_uses_four_plus_one_views_and_explains_every_rule_implementation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for language in ["en", "zh"] {

@@ -4,33 +4,40 @@ use anyhow::Result;
 use serde::Serialize;
 use std::io::{self, Write};
 
-pub(super) const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) struct Budget {
+pub struct Budget {
     remaining: usize,
-    limit: usize,
-    subject: &'static str,
+    overflow: String,
 }
 
 impl Budget {
-    pub(super) fn new(subject: &'static str) -> Self {
+    pub(crate) fn new(subject: &'static str) -> Self {
         Self::with_limit(subject, MAX_BYTES)
     }
 
-    pub(super) fn with_limit(subject: &'static str, limit: usize) -> Self {
+    pub(crate) fn with_limit(subject: &'static str, limit: usize) -> Self {
+        let message = if limit == MAX_BYTES {
+            format!("{subject} exceed 16 MiB")
+        } else {
+            format!("{subject} exceed {limit} bytes")
+        };
+        Self::with_message(limit, message)
+    }
+
+    pub fn with_message(limit: usize, overflow: impl Into<String>) -> Self {
         Self {
             remaining: limit,
-            limit,
-            subject,
+            overflow: overflow.into(),
         }
     }
 
-    pub(super) fn charge(&mut self, value: &impl Serialize) -> Result<()> {
+    pub fn charge(&mut self, value: &impl Serialize) -> Result<()> {
         serde_json::to_writer(self, value)?;
         Ok(())
     }
 
-    pub(super) fn push<T: Serialize>(&mut self, retained: &mut Vec<T>, value: T) -> Result<()> {
+    pub(crate) fn push<T: Serialize>(&mut self, retained: &mut Vec<T>, value: T) -> Result<()> {
         self.charge(&value)?;
         retained.push(value);
         Ok(())
@@ -39,14 +46,10 @@ impl Budget {
 
 impl Write for Budget {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.remaining = self.remaining.checked_sub(bytes.len()).ok_or_else(|| {
-            let limit = if self.limit == MAX_BYTES {
-                "16 MiB".to_owned()
-            } else {
-                format!("{} bytes", self.limit)
-            };
-            io::Error::other(format!("{} exceed {limit}", self.subject))
-        })?;
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| io::Error::other(self.overflow.clone()))?;
         Ok(bytes.len())
     }
 

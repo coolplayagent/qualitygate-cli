@@ -144,6 +144,8 @@ pub mod repair_feedback {
 pub mod report_evidence {
     #[path = "diagnostic_budget.rs"]
     pub mod diagnostic_budget;
+    #[path = "json_budget.rs"]
+    pub mod json_budget;
     #[path = "tool_reports/mod.rs"]
     pub mod tool_reports;
     pub use qualitygate_config::report_evidence::decision_schema;
@@ -268,12 +270,16 @@ pub mod source_analysis {
     pub(crate) mod declaration_fields;
     #[path = "entity_changes.rs"]
     pub mod entity_changes;
+    #[path = "go_bindings.rs"]
+    pub(crate) mod go_bindings;
     #[path = "graph_imports.rs"]
     pub(crate) mod graph_imports;
     #[path = "graph_resolution.rs"]
     pub(crate) mod graph_resolution;
     #[path = "graph_rust.rs"]
     pub(crate) mod graph_rust;
+    #[path = "java_bindings.rs"]
+    pub(crate) mod java_bindings;
     #[path = "language_bindings.rs"]
     pub mod language_bindings;
     #[path = "archive_review.rs"]
@@ -304,6 +310,8 @@ pub mod source_analysis {
     pub(crate) mod rust_functions;
     #[path = "syntax/mod.rs"]
     pub mod syntax;
+    #[path = "typescript_bindings.rs"]
+    pub(crate) mod typescript_bindings;
     #[path = "typescript_calls.rs"]
     pub(crate) mod typescript_calls;
 }

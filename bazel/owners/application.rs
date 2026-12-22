@@ -112,6 +112,8 @@ pub mod external_acceptance {
 
 #[path = "../../src/qualitygate/gate_execution"]
 pub mod gate_execution {
+    #[path = "command_output.rs"]
+    pub(crate) mod command_output;
     #[path = "commands.rs"]
     pub mod commands;
     #[path = "execution_outcome.rs"]
@@ -129,6 +131,10 @@ pub mod gate_execution {
     pub use rule_dispatch as rule_execution;
     #[path = "tool_evidence.rs"]
     pub mod tool_evidence;
+    #[path = "check_report.rs"]
+    pub(crate) mod check_report;
+    #[path = "plan_execution.rs"]
+    pub(crate) mod plan_execution;
     #[path = "workflow.rs"]
     pub mod workflow;
     pub use qualitygate_domain::gate_execution::check_scope;
@@ -221,6 +227,7 @@ pub mod report_evidence {
     #[path = "coverage_observation.rs"]
     pub mod coverage_observation;
     pub use qualitygate_adapters::report_evidence::diagnostic_budget;
+    pub use qualitygate_adapters::report_evidence::json_budget;
     pub use qualitygate_adapters::report_evidence::tool_reports;
     #[path = "coverage_gate.rs"]
     pub mod coverage_gate;

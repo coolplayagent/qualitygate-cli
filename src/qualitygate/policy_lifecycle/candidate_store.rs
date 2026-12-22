@@ -493,39 +493,32 @@ pub fn mutate(root: &Path, id: &str, actor: Actor, mutation: Mutation) -> Result
         }
         let (mut version, config, catalog) = load_version(store, &revision.policy_digest)?;
         let original = store.blob(&version.files[&version.config_path].digest)?;
-        let mut value =
+        let value =
             serde_json::to_value(crate::config::parse_yaml::<serde_norway::Value>(&original)?)?;
-        let inventory = Inventory::from_catalogs(
-            Some(config.clone()),
-            catalog.builtins,
-            catalog.projects,
-            config
-                .custom_rules
-                .clone()
-                .unwrap_or_else(|| crate::config::catalog::PROJECT_RULES_DIR.into()),
-        )?;
-        let result =
-            crate::config::rule_management::edit_value(&mut value, &config, &inventory, &mutation)?;
-        let candidate: Config = serde_json::from_value(value.clone())?;
-        crate::config::validation::layout(&candidate, false)?;
-        inventory.selected(&candidate).resolve(&candidate)?;
-        let bytes = serde_norway::to_string(&value)?.into_bytes();
-        if bytes.len() > crate::config::MAX_CONFIG_BYTES {
+        let directory = config
+            .custom_rules
+            .clone()
+            .unwrap_or_else(|| crate::config::catalog::PROJECT_RULES_DIR.into());
+        let inventory =
+            Inventory::from_catalogs(Some(config), catalog.builtins, catalog.projects, directory)?;
+        let edit = crate::config::rule_management::prepare_edit(value, &inventory, &mutation)?;
+        if edit.bytes.len() > crate::config::MAX_CONFIG_BYTES {
             bail!("Candidate configuration exceeds 1 MiB");
         }
-        let changed =
-            serde_json::to_value(crate::config::parse_yaml::<serde_norway::Value>(&original)?)?
-                != value;
-        if !changed {
-            return Ok(
-                json!({"schema_version":1,"id":id,"changed":false,"revision_ref":previous,"revision":revision}),
-            );
+        if !edit.changed {
+            return Ok(json!({
+                "schema_version": 1,
+                "id": id,
+                "changed": false,
+                "revision_ref": previous,
+                "revision": revision,
+            }));
         }
         version
             .files
             .get_mut(&version.config_path)
             .expect("validated config file")
-            .digest = store.put_blob(&bytes)?;
+            .digest = store.put_blob(&edit.bytes)?;
         let policy = store.put_record("policy", &version)?;
         if !store.index.policies.contains(&policy) {
             store.index.policies.push(policy.clone());
@@ -547,9 +540,15 @@ pub fn mutate(root: &Path, id: &str, actor: Actor, mutation: Mutation) -> Result
             &actor,
             &revision.reason,
         )?;
-        Ok(
-            json!({"schema_version":1,"id":id,"changed":true,"revision_ref":reference,"revision":revision,"result":result,"trust":"unapproved_candidate"}),
-        )
+        Ok(json!({
+            "schema_version": 1,
+            "id": id,
+            "changed": true,
+            "revision_ref": reference,
+            "revision": revision,
+            "result": edit.result,
+            "trust": "unapproved_candidate",
+        }))
     })
 }
 

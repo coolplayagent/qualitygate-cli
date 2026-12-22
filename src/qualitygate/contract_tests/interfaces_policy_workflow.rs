@@ -297,9 +297,28 @@ async fn dispatch(root: &std::path::Path, args: &[&str]) -> (Value, u8) {
     (serde_json::from_str(&text).unwrap(), code)
 }
 
+async fn assert_rule_validation_trust(root: &Path, trust: &str) {
+    // Trust records the selected policy. It cannot turn an invalid rule into a valid one.
+    let draft = "invalid-rule.yaml";
+    std::fs::write(root.join(draft), "{}\n").unwrap();
+    for (path, expected, decision) in [(draft, 1, "fail"), ("absent.yaml", 2, "incomplete")] {
+        let (report, code) = dispatch(root, &["rules", "validate", path]).await;
+        assert_eq!(code, expected);
+        assert_eq!(report["review_trust"], trust);
+        assert_eq!(report["decision"], decision);
+        let (envelope, code) = dispatch(root, &["--envelope", "rules", "validate", path]).await;
+        assert_eq!(code, expected);
+        assert_eq!(envelope["policy"]["trust"], trust);
+        assert_eq!(envelope["gate"]["outcome"], decision);
+        assert_eq!(envelope["payload"], report);
+    }
+    std::fs::remove_file(root.join(draft)).unwrap();
+}
+
 #[tokio::test]
 async fn policy_dispatch_keeps_signed_transition_and_lifecycle_evidence_separate_from_proposals() {
     let (root, external, options) = fixture().await;
+    assert_rule_validation_trust(root.path(), "local_candidate").await;
     let id = options.candidate_id.clone();
     let baseline = options.baseline.clone();
     let trust = options.trust_store.clone();
@@ -372,6 +391,7 @@ async fn policy_dispatch_keeps_signed_transition_and_lifecycle_evidence_separate
     assert_eq!(context["review_trust"], "signed_active_policy");
     let (config, _) = dispatch(root.path(), &["config", "--show"]).await;
     assert_eq!(config["review_trust"], "signed_active_policy");
+    assert_rule_validation_trust(root.path(), "signed_active_policy").await;
     // Even a well-formed candidate exception must not shadow the approved inventory.
     let local_path = root.path().join("qualitygate.yaml");
     let saved = std::fs::read(&local_path).unwrap();

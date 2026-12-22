@@ -19,6 +19,14 @@ glob/正则及不安全组合。适配器创建 pending 结果、验证所需事
 | 事实绑定与求值分派 | [应用层规则分派](../../../src/qualitygate/gate_execution/rule_dispatch.rs) |
 | 诊断构造 | [共享报告模型](../../../src/qualitygate/report_evidence/report.rs) |
 
+查看内置规则时，`rules describe` 从参数的 Schema 读取类型。`import-boundary` 和
+`dependency-graph` 导出参数 Schema 时复用同一份说明与约束。没有默认值和显式设置
+默认值为 `null` 时，输出的 `default` 都是 `null`，可用 `has_default` 区分。
+
+配置同时存在多个问题时，目录按校验顺序报告第一个错误。例如，`source-pattern`
+先要求提供模式映射，再核对映射中的语言。`file-pattern` 的语言列表有误且缺少模式时，
+先报告语言列表错误。
+
 算子组合与面向使用者 Agent 的契约扩展了这一证据模型，其已实现边界和宿主职责见
 [规则能力与 Agent 行为契约](07-rule-capabilities-and-agent-contracts.md)。
 
@@ -160,8 +168,9 @@ glob 参数，不允许正则覆盖。
 即使没有选中文件，未知 ID 和错误的语言配置也会阻塞执行。诊断和指纹仍使用公开 ID。
 
 `builtin_rules::language_syntax` 基于不可变快照检查 58 条 Java、Python、Go、Shell、TypeScript、C、C++ 和 YAML 规则。
-`syntax::review` 负责有界解析和变更 token 遍历；`language_bindings` 负责文件内 Go 导入、Java 接收者及
-TypeScript 作用域；`language_shell` 解码静态命令操作数，不执行展开。
+`syntax::review` 负责有界解析和变更 token 遍历。`go_bindings` 解析包导入，
+`java_bindings` 识别 JDK 接收者，`typescript_bindings` 处理词法作用域和解构。
+三个模块共用 `language_bindings` 中的声明索引。`language_shell` 解码静态命令操作数，不执行展开。
 跳过注释和字面示例，检查可执行插值、格式参数和 trap 动作。证据记录语言、节点种类和局部绑定边界。
 固定语言校验拒绝正则覆盖。每个选定文件最多 4 MiB、200,000 工作步骤和两秒，
 同时受共享内置规则时间及输出预算约束。解析错误、无效 UTF-8 和超限均报告未完成。

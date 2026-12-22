@@ -1,7 +1,6 @@
 //! Bounded language reviews over snapshot syntax and file-local context.
 use super::syntax_evidence::span_diagnostic;
 use crate::adapters::diagnostic_budget::BuiltinResult;
-use crate::adapters::language_bindings::{Go, Java, TypeScript};
 use crate::adapters::syntax::{
     self,
     java_types::JavaTypes,
@@ -10,6 +9,11 @@ use crate::adapters::syntax::{
 };
 use crate::adapters::{language_shell, parallel};
 use crate::source_analysis::{archive_review, language_review, shell_expansions, typescript_calls};
+use crate::source_analysis::{
+    go_bindings::{self, Go},
+    java_bindings::Java,
+    typescript_bindings::TypeScript,
+};
 use crate::{
     config::RuleSetting,
     domain::{Diagnostic, rule_guidance},
@@ -703,7 +707,7 @@ fn signal<'a>(
             let path = node
                 .child_by_field_name("path")
                 .context("Go import path is absent")?;
-            let value = crate::adapters::language_bindings::go_string(view.text(path))
+            let value = go_bindings::import_path(view.text(path))
                 .context("Go import string could not be decoded")?;
             matches!(value.as_str(), "." | "..")
                 || value.starts_with("./")

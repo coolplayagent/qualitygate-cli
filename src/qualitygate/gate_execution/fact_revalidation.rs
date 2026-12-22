@@ -107,7 +107,7 @@ pub(crate) async fn finalize(
                 .iter()
                 .find(|check| &check.id == id)
                 .context("Producer plan is unavailable")?;
-            let cwd = paths::confined(workspace, Path::new(&check.cwd))?;
+            let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
             let actual = crate::runner::identity::executable(&check.argv[0], &cwd).await?;
             ensure!(
                 actual.digest == receipt.command.digest && actual.path == receipt.command.path,

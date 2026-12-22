@@ -1,3 +1,7 @@
+use crate::{
+    application::pilot, cli_dispatch::output::Output, domain::decision_envelope::CommandKind,
+};
+use anyhow::{Result, bail};
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -42,4 +46,47 @@ pub enum Pilot {
         #[arg(long, requires_all = ["trust_store", "authorization"])]
         acceptance: Option<PathBuf>,
     },
+}
+
+impl Pilot {
+    pub(crate) async fn run(self, root: PathBuf, output: Output) -> Result<(String, u8)> {
+        if output.envelope && !matches!(&self, Self::Summarize { .. }) {
+            bail!("--envelope is available for pilot summarize only");
+        }
+        let result = match self {
+            Self::Seal { input } => pilot::seal(root.join(input)).await?,
+            Self::AuthorizationSubject { input } => {
+                pilot::authorization_subject(root.join(input)).await?
+            }
+            Self::AcceptanceSubject {
+                input,
+                trust_store,
+                authorization,
+            } => {
+                pilot::acceptance_subject(
+                    root.clone(),
+                    root.join(input),
+                    trust_store,
+                    authorization,
+                )
+                .await?
+            }
+            Self::Summarize {
+                input,
+                trust_store,
+                authorization,
+                acceptance,
+            } => {
+                pilot::summarize(
+                    root.clone(),
+                    root.join(input),
+                    trust_store,
+                    authorization,
+                    acceptance,
+                )
+                .await?
+            }
+        };
+        output.decision(CommandKind::Pilot, result)
+    }
 }

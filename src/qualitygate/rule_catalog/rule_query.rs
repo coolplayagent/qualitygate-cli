@@ -5,7 +5,7 @@ use crate::config::RULESETS;
 use crate::rule_catalog::catalog::Catalog;
 use crate::rule_catalog::catalog::Entry;
 use crate::rule_catalog::catalog::PROJECT_RULES_DIR;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -340,6 +340,16 @@ impl Inventory {
         Ok(inventory)
     }
 
+    /// Prefer the selected definition. Unselected rules can still be enabled by an edit.
+    pub(crate) fn editable_entry(&self, id: &str) -> Result<&Entry> {
+        self.active
+            .entries
+            .get(id)
+            .or_else(|| self.projects.get(id))
+            .or_else(|| self.builtins.entries.get(id))
+            .with_context(|| format!("Unknown rule: {id}"))
+    }
+
     pub fn selected(&self, config: &Config) -> Catalog {
         let mut entries: std::collections::BTreeMap<_, _> = self
             .builtins
@@ -357,16 +367,17 @@ impl Inventory {
         Catalog { entries }
     }
 
+    pub(crate) fn selected_setting(&self, id: &str) -> Option<&crate::config::RuleSetting> {
+        self.effective.as_ref()?.rules.get(id)
+    }
+
     fn configuration(&self, id: &str, entry: &Entry) -> Option<&crate::config::RuleSetting> {
-        self.effective
-            .as_ref()
-            .and_then(|config| config.rules.get(id))
-            .filter(|_| {
-                self.active
-                    .entries
-                    .get(id)
-                    .is_some_and(|current| current.origin == entry.origin)
-            })
+        self.selected_setting(id).filter(|_| {
+            self.active
+                .entries
+                .get(id)
+                .is_some_and(|current| current.origin == entry.origin)
+        })
     }
 
     fn enabled(&self, id: &str, entry: &Entry) -> bool {

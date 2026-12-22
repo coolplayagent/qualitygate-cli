@@ -227,30 +227,83 @@ pub fn authorization_subject(manifest: &Manifest) -> Result<PlanAuthorizationSub
 }
 
 pub fn validate(manifest: &Manifest) -> Result<()> {
-    let p = &manifest.protocol;
-    let t = &p.thresholds;
+    validated_assignments(manifest).map(drop)
+}
+
+pub(super) struct AssignmentIndex<'a> {
+    pub(super) by_id: Assignments<'a>,
+    pub(super) by_input: Assignments<'a>,
+}
+
+pub(super) fn validated_assignments(manifest: &Manifest) -> Result<AssignmentIndex<'_>> {
+    validate_protocol(manifest)?;
+    // Digests must be unique across initial, model, execution and attempt evidence.
+    let mut artifacts = BTreeSet::new();
+    let assigned = validate_assignments(manifest, &mut artifacts)?;
+    validate_run_order(manifest, &assigned.by_id)?;
+    validate_observations(manifest, &assigned.by_id, &mut artifacts)?;
+    if let Some(seal) = &manifest.plan_seal {
+        if seal.algorithm != "sha256" || !valid_digest(&seal.digest) {
+            bail!("Invalid pilot plan seal");
+        }
+        if plan_digest(manifest)? != seal.digest {
+            bail!("Pilot plan differs from its pre-observation seal");
+        }
+    }
+    Ok(assigned)
+}
+
+fn validate_protocol(manifest: &Manifest) -> Result<()> {
+    let protocol = &manifest.protocol;
     if !(1..=10).contains(&manifest.schema_version)
         || manifest.assignments.len() > 512
         || manifest.observations.len() > 512
-        || p.task_count == 0
-        || p.task_count > 512
-        || p.days == 0
-        || p.days > 366
-        || !(1..=10).contains(&p.max_attempts)
-        || !(1..=86400).contains(&p.max_seconds)
+        || protocol.task_count == 0
+        || protocol.task_count > 512
+        || protocol.days == 0
+        || protocol.days > 366
+        || !(1..=10).contains(&protocol.max_attempts)
+        || !(1..=86400).contains(&protocol.max_seconds)
     {
         bail!("Invalid pilot version, inventory or budget");
     }
     text(&manifest.id)?;
-    text(&p.project)?;
-    text(&p.sampling)?;
-    for value in [&p.owner, &p.reviewer, &p.archive, &p.monetary_cap]
-        .into_iter()
-        .flatten()
+    text(&protocol.project)?;
+    text(&protocol.sampling)?;
+    for value in [
+        &protocol.owner,
+        &protocol.reviewer,
+        &protocol.archive,
+        &protocol.monetary_cap,
+    ]
+    .into_iter()
+    .flatten()
     {
         text(value)?;
     }
-    match (manifest.schema_version, &p.budget, &p.monetary_cap) {
+    validate_budget(manifest.schema_version, protocol)?;
+    validate_task_limits(manifest.schema_version, protocol)?;
+    validate_thresholds(manifest.schema_version, protocol)?;
+    if [protocol.sealed_at, protocol.start_at, protocol.end_at]
+        .into_iter()
+        .flatten()
+        .any(|v| v == 0)
+        || protocol
+            .sealed_at
+            .zip(protocol.start_at)
+            .is_some_and(|(a, b)| a > b)
+        || protocol
+            .start_at
+            .zip(protocol.end_at)
+            .is_some_and(|(a, b)| a > b)
+    {
+        bail!("Invalid protocol chronology");
+    }
+    Ok(())
+}
+
+fn validate_budget(version: u32, protocol: &Protocol) -> Result<()> {
+    match (version, &protocol.budget, &protocol.monetary_cap) {
         (1, None, _) => {}
         (2..=9, Some(budget), None) => {
             if budget.currency.len() != 3
@@ -268,220 +321,261 @@ pub fn validate(manifest: &Manifest) -> Result<()> {
             "Pilot v1 uses monetary_cap text; v2-v9 require a structured budget; v10 has no monetary budget"
         ),
     }
-    match (manifest.schema_version, &p.task_mix) {
+    Ok(())
+}
+
+fn validate_task_limits(version: u32, protocol: &Protocol) -> Result<()> {
+    match (version, &protocol.task_mix) {
         (1 | 2, None) => {}
         (3..=10, Some(mix))
             if !mix.is_empty()
                 && mix
                     .values()
-                    .all(|count| *count > 0 && *count <= p.task_count)
+                    .all(|count| *count > 0 && *count <= protocol.task_count)
                 && mix
                     .values()
                     .try_fold(0_usize, |total, count| total.checked_add(*count))
-                    == Some(p.task_count) => {}
+                    == Some(protocol.task_count) => {}
         _ => bail!("Pilot v3+ requires a bounded task mix; v1/v2 cannot declare one"),
     }
-    match (manifest.schema_version, p.no_progress_limit) {
+    match (version, protocol.no_progress_limit) {
         (1..=5, None) => {}
-        (6..=10, Some(limit)) if limit > 0 && limit <= p.max_attempts => {}
+        (6..=10, Some(limit)) if limit > 0 && limit <= protocol.max_attempts => {}
         _ => bail!(
             "Pilot v6 requires a bounded no-progress limit; older versions cannot declare one"
         ),
     }
+    Ok(())
+}
+
+fn validate_thresholds(version: u32, protocol: &Protocol) -> Result<()> {
+    let thresholds = &protocol.thresholds;
     for value in [
-        t.detection_min,
-        t.false_positive_max,
-        t.repair_min,
-        t.completion_min,
-        t.review_reduction_min,
-        p.review_fraction_min,
+        thresholds.detection_min,
+        thresholds.false_positive_max,
+        thresholds.repair_min,
+        thresholds.completion_min,
+        thresholds.review_reduction_min,
+        protocol.review_fraction_min,
     ] {
         fraction(value)?;
     }
-    for value in [t.full_p95_ratio_max].into_iter().chain(t.cost_ratio_max) {
+    for value in [thresholds.full_p95_ratio_max]
+        .into_iter()
+        .chain(thresholds.cost_ratio_max)
+    {
         if !value.is_finite() || value <= 0.0 || value > 1000.0 {
             bail!("Invalid cost/time ratio threshold");
         }
     }
-    if (manifest.schema_version == 10) != t.cost_ratio_max.is_none() {
+    if (version == 10) != thresholds.cost_ratio_max.is_none() {
         bail!("Pilot v1-v9 require cost_ratio_max; v10 omits it");
     }
-    if [p.sealed_at, p.start_at, p.end_at]
-        .into_iter()
-        .flatten()
-        .any(|v| v == 0)
-        || p.sealed_at.zip(p.start_at).is_some_and(|(a, b)| a > b)
-        || p.start_at.zip(p.end_at).is_some_and(|(a, b)| a > b)
-    {
-        bail!("Invalid protocol chronology");
-    }
-    let mut assigned = BTreeMap::new();
-    let mut reports = BTreeSet::new();
-    let mut task_inputs = BTreeMap::new();
-    for a in &manifest.assignments {
-        text(&a.id)?;
-        text(&a.task_id)?;
-        text(&a.input_id)?;
-        if assigned.insert(a.id.as_str(), a).is_some() {
+    Ok(())
+}
+
+pub(super) type Assignments<'a> = BTreeMap<&'a str, &'a Assignment>;
+
+fn validate_assignments<'a>(
+    manifest: &'a Manifest,
+    artifacts: &mut BTreeSet<&'a str>,
+) -> Result<AssignmentIndex<'a>> {
+    let mut assigned = Assignments::new();
+    let mut inputs = Assignments::new();
+    for assignment in &manifest.assignments {
+        text(&assignment.id)?;
+        text(&assignment.task_id)?;
+        text(&assignment.input_id)?;
+        if assigned.insert(&assignment.id, assignment).is_some() {
             bail!("Duplicate assignment");
         }
-        if ![40, 64].contains(&a.base.len())
-            || !a
-                .base
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        {
-            bail!("Expected full Git base");
-        }
-        for d in [
-            &a.initial_snapshot,
-            &a.config_digest,
-            &a.task_digest,
-            &a.cohort.harness_digest,
-            &a.cohort.environment_digest,
-            &a.cohort.tools_digest,
-        ] {
-            digest(d)?;
-        }
-        match (manifest.schema_version, &a.initial_report) {
-            (1..=5, None) => {}
-            (6..=10, Some(artifact)) => {
-                text(&artifact.path)?;
-                digest(&artifact.digest)?;
-                if artifact.bytes == 0
-                    || artifact.bytes > 16 * 1024 * 1024
-                    || !reports.insert(&artifact.digest)
-                {
-                    bail!("Invalid or repeated initial report artifact");
-                }
-            }
-            _ => bail!(
-                "Pilot v6 requires one initial report per assignment; older versions cannot declare one"
-            ),
-        }
-        for s in [
-            &a.cohort.agent_version,
-            &a.cohort.requested_model,
-            &a.cohort.reasoning_effort,
-            &a.cohort.cache,
-            &a.cohort.permissions,
-        ] {
-            text(s)?;
-        }
-        if let Some(model) = &a.cohort.actual_model {
-            text(model)?;
-        }
-        if let Some(reason) = &a.exclusion {
-            text(reason)?;
-        }
-        names(&a.required_checks)?;
-        if a.required_checks.is_empty() {
-            bail!("Expected required check inventory cannot be empty");
-        }
-        if let Some(issues) = &a.expected_issues {
-            names(issues)?;
-        }
-        // Replicas and workflows must refer to the same original task, including ground truth.
-        let identity = serde_json::to_string(&(
-            &a.task_id,
-            &a.task_kind,
-            &a.origin,
-            &a.base,
-            &a.initial_snapshot,
-            &a.task_digest,
-            &a.expected_issues,
-        ))?;
-        if task_inputs
-            .insert(a.input_id.as_str(), identity.clone())
-            .is_some_and(|old| old != identity)
+        validate_assignment(assignment, manifest.schema_version, artifacts)?;
+        // Replicas must agree on every field used by the sampling audit and ground truth.
+        if let Some(first) = inputs.insert(&assignment.input_id, assignment)
+            && !same_task(first, assignment)
         {
             bail!("Task identity differs across assigned groups");
         }
     }
-    if let Some(expected_mix) = &p.task_mix {
-        let mut by_input = BTreeMap::<&str, &Assignment>::new();
-        for assignment in &manifest.assignments {
-            by_input.entry(&assignment.input_id).or_insert(assignment);
-        }
-        let mut observed_mix = BTreeMap::<TaskKind, usize>::new();
-        let mut task_ids = BTreeSet::new();
-        let mut task_digests = BTreeSet::new();
-        for assignment in by_input.values() {
-            *observed_mix
-                .entry(assignment.task_kind.clone())
-                .or_default() += 1;
-            if !task_ids.insert(assignment.task_id.as_str()) {
-                bail!("Distinct pilot inputs cannot reuse a task ID");
+    validate_task_mix(&manifest.protocol, &inputs)?;
+    validate_sources(manifest, &inputs)?;
+    Ok(AssignmentIndex {
+        by_id: assigned,
+        by_input: inputs,
+    })
+}
+
+fn same_task(left: &Assignment, right: &Assignment) -> bool {
+    left.task_id == right.task_id
+        && left.task_kind == right.task_kind
+        && left.origin == right.origin
+        && left.base == right.base
+        && left.initial_snapshot == right.initial_snapshot
+        && left.task_digest == right.task_digest
+        && left.expected_issues == right.expected_issues
+}
+
+fn validate_assignment<'a>(
+    assignment: &'a Assignment,
+    version: u32,
+    artifacts: &mut BTreeSet<&'a str>,
+) -> Result<()> {
+    if ![40, 64].contains(&assignment.base.len())
+        || !assignment
+            .base
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        bail!("Expected full Git base");
+    }
+    for d in [
+        &assignment.initial_snapshot,
+        &assignment.config_digest,
+        &assignment.task_digest,
+        &assignment.cohort.harness_digest,
+        &assignment.cohort.environment_digest,
+        &assignment.cohort.tools_digest,
+    ] {
+        digest(d)?;
+    }
+    match (version, &assignment.initial_report) {
+        (1..=5, None) => {}
+        (6..=10, Some(artifact)) => {
+            text(&artifact.path)?;
+            digest(&artifact.digest)?;
+            if artifact.bytes == 0
+                || artifact.bytes > 16 * 1024 * 1024
+                || !artifacts.insert(&artifact.digest)
+            {
+                bail!("Invalid or repeated initial report artifact");
             }
-            if !task_digests.insert(assignment.task_digest.as_str()) {
-                bail!("Distinct pilot inputs cannot reuse a task contract digest");
-            }
         }
-        if &observed_mix != expected_mix {
-            bail!("Pilot task mix differs from the predeclared independent-task strata");
+        _ => bail!(
+            "Pilot v6 requires one initial report per assignment; older versions cannot declare one"
+        ),
+    }
+    for s in [
+        &assignment.cohort.agent_version,
+        &assignment.cohort.requested_model,
+        &assignment.cohort.reasoning_effort,
+        &assignment.cohort.cache,
+        &assignment.cohort.permissions,
+    ] {
+        text(s)?;
+    }
+    if let Some(model) = &assignment.cohort.actual_model {
+        text(model)?;
+    }
+    if let Some(reason) = &assignment.exclusion {
+        text(reason)?;
+    }
+    names(&assignment.required_checks)?;
+    if assignment.required_checks.is_empty() {
+        bail!("Expected required check inventory cannot be empty");
+    }
+    if let Some(issues) = &assignment.expected_issues {
+        names(issues)?;
+    }
+
+    Ok(())
+}
+
+fn validate_task_mix(protocol: &Protocol, inputs: &Assignments<'_>) -> Result<()> {
+    let Some(expected_mix) = &protocol.task_mix else {
+        return Ok(());
+    };
+    let mut observed_mix = BTreeMap::<TaskKind, usize>::new();
+    let mut task_ids = BTreeSet::new();
+    let mut task_digests = BTreeSet::new();
+    for assignment in inputs.values() {
+        *observed_mix
+            .entry(assignment.task_kind.clone())
+            .or_default() += 1;
+        if !task_ids.insert(assignment.task_id.as_str()) {
+            bail!("Distinct pilot inputs cannot reuse a task ID");
+        }
+        if !task_digests.insert(assignment.task_digest.as_str()) {
+            bail!("Distinct pilot inputs cannot reuse a task contract digest");
         }
     }
+    if &observed_mix != expected_mix {
+        bail!("Pilot task mix differs from the predeclared independent-task strata");
+    }
+    Ok(())
+}
+
+fn validate_sources(manifest: &Manifest, inputs: &Assignments<'_>) -> Result<()> {
+    let protocol = &manifest.protocol;
     if manifest.schema_version < 4 {
         if !manifest.sources.is_empty() {
             bail!("Pilot task source records require schema v4");
         }
-    } else {
-        if manifest.sources.len() != p.task_count {
-            bail!("Pilot v4 needs one source record per independent task");
+        return Ok(());
+    }
+    if manifest.sources.len() != protocol.task_count {
+        bail!("Pilot v4 needs one source record per independent task");
+    }
+    let mut source_inputs = BTreeSet::new();
+    let mut source_ids = BTreeSet::new();
+    let mut source_paths = BTreeSet::new();
+    let mut source_digests = BTreeSet::new();
+    let mut total_bytes = 0_u64;
+    for source in &manifest.sources {
+        text(&source.input_id)?;
+        validate_text(&source.source_id, 256).map_err(anyhow::Error::msg)?;
+        text(&source.path)?;
+        digest(&source.digest)?;
+        if source.source_id.chars().any(char::is_whitespace)
+            || source.bytes == 0
+            || source.bytes > 64 * 1024
+            || source.selected_at == 0
+            || protocol
+                .sealed_at
+                .is_none_or(|sealed| source.selected_at > sealed)
+        {
+            bail!("Invalid pilot task source identity, size or selection time");
         }
-        let mut source_inputs = BTreeSet::new();
-        let mut source_ids = BTreeSet::new();
-        let mut source_paths = BTreeSet::new();
-        let mut source_digests = BTreeSet::new();
-        let mut total_bytes = 0_u64;
-        for source in &manifest.sources {
-            text(&source.input_id)?;
-            validate_text(&source.source_id, 256).map_err(anyhow::Error::msg)?;
-            text(&source.path)?;
-            digest(&source.digest)?;
-            if source.source_id.chars().any(char::is_whitespace)
-                || source.bytes == 0
-                || source.bytes > 64 * 1024
-                || source.selected_at == 0
-                || p.sealed_at.is_none_or(|sealed| source.selected_at > sealed)
-            {
-                bail!("Invalid pilot task source identity, size or selection time");
-            }
-            total_bytes = total_bytes
-                .checked_add(source.bytes)
-                .ok_or_else(|| anyhow::anyhow!("Pilot task source inventory overflows"))?;
-            if total_bytes > 8 * 1024 * 1024 {
-                bail!("Pilot task source inventory exceeds 8 MiB");
-            }
-            if !source_inputs.insert(source.input_id.as_str())
-                || !source_ids.insert(source.source_id.as_str())
-                || !source_paths.insert(source.path.as_str())
-                || !source_digests.insert(source.digest.as_str())
-            {
-                bail!("Pilot independent tasks cannot reuse source identity or artifact");
-            }
+        total_bytes = total_bytes
+            .checked_add(source.bytes)
+            .ok_or_else(|| anyhow::anyhow!("Pilot task source inventory overflows"))?;
+        if total_bytes > 8 * 1024 * 1024 {
+            bail!("Pilot task source inventory exceeds 8 MiB");
         }
-        if source_inputs != task_inputs.keys().copied().collect() {
-            bail!("Pilot task sources differ from assigned independent inputs");
+        if !source_inputs.insert(source.input_id.as_str())
+            || !source_ids.insert(source.source_id.as_str())
+            || !source_paths.insert(source.path.as_str())
+            || !source_digests.insert(source.digest.as_str())
+        {
+            bail!("Pilot independent tasks cannot reuse source identity or artifact");
         }
     }
-    if manifest.schema_version < 5 {
-        if !manifest.run_order.is_empty() {
-            bail!("Pilot run order requires schema v5");
-        }
-    } else {
-        validate_run_order(manifest, &assigned)?;
+    if source_inputs != inputs.keys().copied().collect() {
+        bail!("Pilot task sources differ from assigned independent inputs");
     }
+    Ok(())
+}
+
+fn validate_observations<'a>(
+    manifest: &'a Manifest,
+    assigned: &Assignments<'a>,
+    artifacts: &mut BTreeSet<&'a str>,
+) -> Result<()> {
     let mut observed = BTreeSet::new();
     let mut start_sequences = BTreeSet::new();
-    for o in &manifest.observations {
-        if !assigned.contains_key(o.assignment_id.as_str()) || !observed.insert(&o.assignment_id) {
+    for observation in &manifest.observations {
+        let Some(assignment) = assigned.get(observation.assignment_id.as_str()) else {
+            bail!("Unknown or repeated observed assignment");
+        };
+        if !observed.insert(&observation.assignment_id) {
             bail!("Unknown or repeated observed assignment");
         }
-        if o.observed_at == 0 || o.attempts.len() > 10 || o.findings.len() > 4096 {
+        if observation.observed_at == 0
+            || observation.attempts.len() > 10
+            || observation.findings.len() > 4096
+        {
             bail!("Invalid observation time or inventory");
         }
-        match (manifest.schema_version, o.start_sequence) {
+        match (manifest.schema_version, observation.start_sequence) {
             (1..=4, Some(_)) => bail!("Observed start sequence requires schema v5"),
             (5..=10, Some(sequence))
                 if sequence == 0
@@ -492,242 +586,32 @@ pub fn validate(manifest: &Manifest) -> Result<()> {
             }
             _ => {}
         }
-        match (manifest.schema_version, &o.model_evidence) {
-            (1..=6, None) => {}
-            (7, Some(evidence)) => {
-                let artifact = &evidence.artifact;
-                let capture = &evidence.capture;
-                text(&artifact.path)?;
-                digest(&artifact.digest)?;
-                if artifact.bytes == 0
-                    || artifact.bytes > 64 * 1024
-                    || !reports.insert(&artifact.digest)
-                    || capture.attempt_number.is_some()
-                    || capture.captured_at == 0
-                    || capture.captured_at > o.observed_at
-                    || p.start_at.is_some_and(|start| capture.captured_at < start)
-                    || p.end_at.is_some_and(|end| capture.captured_at > end)
-                {
-                    bail!("Invalid pilot model capture artifact or time");
-                }
-                let assignment = assigned[o.assignment_id.as_str()];
-                if capture.assignment_id != o.assignment_id
-                    || capture.agent_version != assignment.cohort.agent_version
-                    || capture.harness_digest != assignment.cohort.harness_digest
-                    || capture.requested_model != assignment.cohort.requested_model
-                    || capture.reasoning_effort != assignment.cohort.reasoning_effort
-                    || capture.actual_model != assignment.cohort.actual_model
-                {
-                    bail!("Pilot model capture differs from its sealed assignment");
-                }
-                for value in [
-                    &capture.assignment_id,
-                    &capture.agent_version,
-                    &capture.requested_model,
-                    &capture.reasoning_effort,
-                ] {
-                    text(value)?;
-                }
-                digest(&capture.harness_digest)?;
-                match (
-                    &capture.status,
-                    &capture.actual_model,
-                    &capture.unknown_reason,
-                ) {
-                    (ModelIdentityStatus::Reported, Some(_), None) => {}
-                    (ModelIdentityStatus::Unknown, None, Some(reason)) => text(reason)?,
-                    _ => bail!("Pilot model identity must be reported or explicitly unknown"),
-                }
+        let run = ObservedRun {
+            version: manifest.schema_version,
+            protocol: &manifest.protocol,
+            assignment,
+            observation,
+        };
+        if let Some(evidence) = &observation.model_evidence {
+            if manifest.schema_version != 7 {
+                bail!("Pilot run-level model evidence requires schema v7");
             }
-            (7, None) => {}
-            (8..=10, None) => {}
-            _ => bail!("Pilot run-level model evidence requires schema v7"),
+            run.validate_model(evidence, None, artifacts)?;
         }
-        if [o.review_active_ms, o.review_comments, o.rework_rounds]
-            .into_iter()
-            .flatten()
-            .any(|v| v > 1_000_000_000)
+        if [
+            observation.review_active_ms,
+            observation.review_comments,
+            observation.rework_rounds,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|v| v > 1_000_000_000)
         {
             bail!("Human observations exceed bounds");
         }
-        let mut previous_end = None;
-        for (i, a) in o.attempts.iter().enumerate() {
-            if a.number as usize != i + 1
-                || !["quick", "full"].contains(&a.profile.as_str())
-                || a.elapsed_ms > 86_400_000
-                || a.check_elapsed_ms.is_some_and(|ms| ms > a.elapsed_ms)
-            {
-                bail!("Invalid attempt sequence, profile or duration");
-            }
-            digest(&a.snapshot_digest)?;
-            match (manifest.schema_version, &a.model_evidence) {
-                (1..=7, None) | (8..=10, None) => {}
-                (8..=10, Some(evidence)) => {
-                    let artifact = &evidence.artifact;
-                    let capture = &evidence.capture;
-                    text(&artifact.path)?;
-                    digest(&artifact.digest)?;
-                    if artifact.bytes == 0
-                        || artifact.bytes > 64 * 1024
-                        || !reports.insert(&artifact.digest)
-                        || capture.attempt_number != Some(a.number)
-                        || capture.captured_at == 0
-                        || capture.captured_at > o.observed_at
-                        || p.start_at.is_some_and(|start| capture.captured_at < start)
-                        || p.end_at.is_some_and(|end| capture.captured_at > end)
-                    {
-                        bail!("Invalid pilot attempt model capture artifact, number or time");
-                    }
-                    let assignment = assigned[o.assignment_id.as_str()];
-                    if capture.assignment_id != o.assignment_id
-                        || capture.agent_version != assignment.cohort.agent_version
-                        || capture.harness_digest != assignment.cohort.harness_digest
-                        || capture.requested_model != assignment.cohort.requested_model
-                        || capture.reasoning_effort != assignment.cohort.reasoning_effort
-                    {
-                        bail!("Pilot attempt model capture differs from its sealed assignment");
-                    }
-                    for value in [
-                        &capture.assignment_id,
-                        &capture.agent_version,
-                        &capture.requested_model,
-                        &capture.reasoning_effort,
-                    ] {
-                        text(value)?;
-                    }
-                    digest(&capture.harness_digest)?;
-                    match (
-                        &capture.status,
-                        &capture.actual_model,
-                        &capture.unknown_reason,
-                    ) {
-                        (ModelIdentityStatus::Reported, Some(model), None) => text(model)?,
-                        (ModelIdentityStatus::Unknown, None, Some(reason)) => text(reason)?,
-                        _ => bail!("Pilot model identity must be reported or explicitly unknown"),
-                    }
-                }
-                _ => bail!("Pilot attempt model evidence requires schema v8"),
-            }
-            match (manifest.schema_version, &a.execution_evidence) {
-                (1..=8, None) | (9 | 10, None) => {}
-                (9 | 10, Some(evidence)) => {
-                    let artifact = &evidence.artifact;
-                    let capture = &evidence.capture;
-                    text(&artifact.path)?;
-                    digest(&artifact.digest)?;
-                    digest(&capture.harness_digest)?;
-                    digest(&capture.snapshot_digest)?;
-                    if let Some(report) = &capture.report_digest {
-                        digest(report)?;
-                    }
-                    let assignment = assigned[o.assignment_id.as_str()];
-                    let window_start = p.start_at.and_then(|time| time.checked_mul(1000));
-                    let window_end = p
-                        .end_at
-                        .and_then(|time| time.checked_mul(1000))
-                        .and_then(|time| time.checked_add(999));
-                    let observed_end = o
-                        .observed_at
-                        .checked_mul(1000)
-                        .and_then(|time| time.checked_add(999));
-                    if artifact.bytes == 0
-                        || artifact.bytes > 64 * 1024
-                        || !reports.insert(&artifact.digest)
-                        || capture.assignment_id != o.assignment_id
-                        || capture.attempt_number != a.number
-                        || capture.harness_digest != assignment.cohort.harness_digest
-                        || capture.status != a.status
-                        || capture.snapshot_digest != a.snapshot_digest
-                        || capture.report_digest.as_deref()
-                            != a.report.as_ref().map(|report| report.digest.as_str())
-                        || capture.started_at_ms == 0
-                        || capture.ended_at_ms.checked_sub(capture.started_at_ms)
-                            != Some(a.elapsed_ms)
-                        || window_start.is_none_or(|start| capture.started_at_ms < start)
-                        || window_end.is_none_or(|end| capture.ended_at_ms > end)
-                        || observed_end.is_none_or(|end| capture.ended_at_ms > end)
-                        || previous_end.is_some_and(|end| capture.started_at_ms < end)
-                    {
-                        bail!("Invalid pilot execution capture, duration or chronology");
-                    }
-                    text(&capture.assignment_id)?;
-                    previous_end = Some(capture.ended_at_ms);
-                }
-                _ => bail!("Pilot attempt execution evidence requires schema v9"),
-            }
-            if let Some(r) = &a.report {
-                text(&r.path)?;
-                digest(&r.digest)?;
-                if r.bytes > 16 * 1024 * 1024 || !reports.insert(&r.digest) {
-                    bail!(
-                        "Report references must be bounded and cannot be reused as independent attempts"
-                    );
-                }
-            }
-            if let Some(u) = &a.usage
-                && (u.input_tokens > 1_000_000_000_000
-                    || u.output_tokens > 1_000_000_000_000
-                    || u.cached_input_tokens.is_some_and(|v| v > u.input_tokens)
-                    || u.reasoning_output_tokens
-                        .is_some_and(|v| v > u.output_tokens)
-                    || u.cache_write_input_tokens
-                        .is_some_and(|v| v > 1_000_000_000_000))
-            {
-                bail!("Invalid token usage observation");
-            }
-            if let Some(c) = &a.cost {
-                text(&c.currency)?;
-                text(&c.source)?;
-                if c.priced_at == 0
-                    || [c.model_micros, c.infrastructure_micros]
-                        .into_iter()
-                        .flatten()
-                        .any(|v| v > 1_000_000_000_000)
-                {
-                    bail!("Invalid cost observation");
-                }
-            }
-        }
-        if manifest.schema_version >= 8 {
-            let actual: BTreeSet<_> = o
-                .attempts
-                .iter()
-                .filter_map(|attempt| attempt.model_evidence.as_ref())
-                .filter_map(|evidence| evidence.capture.actual_model.as_deref())
-                .collect();
-            let complete_reported = !o.attempts.is_empty()
-                && o.attempts.iter().all(|attempt| {
-                    attempt.model_evidence.as_ref().is_some_and(|evidence| {
-                        evidence.capture.status == ModelIdentityStatus::Reported
-                    })
-                });
-            let expected = (complete_reported && actual.len() == 1)
-                .then(|| *actual.iter().next().expect("one reported actual model"));
-            if assigned[o.assignment_id.as_str()]
-                .cohort
-                .actual_model
-                .as_deref()
-                != expected
-            {
-                bail!("Pilot actual model must match complete attempt captures");
-            }
-        }
-        for f in &o.findings {
-            text(&f.diagnostic_id)?;
-            text(&f.check_id)?;
-            text(&f.fingerprint)?;
-            digest(&f.report_digest)?;
-            if let Some(issue) = &f.issue_id {
-                text(issue)?;
-            }
-            if let Some(review) = &f.review {
-                review.actor.validate().map_err(anyhow::Error::msg)?;
-                if review.actor.kind != ActorKind::Human
-                    || review.label == Label::Confirmed && f.issue_id.is_none()
-                {
-                    bail!("Confirmed findings require human review and canonical issue identity");
-                }
-            }
+        run.validate_attempts(artifacts)?;
+        for finding in &observation.findings {
+            validate_finding(finding)?;
         }
     }
     if manifest.schema_version >= 8
@@ -737,18 +621,240 @@ pub fn validate(manifest: &Manifest) -> Result<()> {
     {
         bail!("Unobserved pilot assignments cannot claim an actual model");
     }
-    if let Some(seal) = &manifest.plan_seal {
-        if seal.algorithm != "sha256" || !valid_digest(&seal.digest) {
-            bail!("Invalid pilot plan seal");
+    Ok(())
+}
+
+struct ObservedRun<'a> {
+    version: u32,
+    protocol: &'a Protocol,
+    assignment: &'a Assignment,
+    observation: &'a Observation,
+}
+
+impl<'a> ObservedRun<'a> {
+    fn validate_attempts(&self, artifacts: &mut BTreeSet<&'a str>) -> Result<()> {
+        let attempts = &self.observation.attempts;
+        let mut previous_end = None;
+        for (index, attempt) in attempts.iter().enumerate() {
+            if usize::from(attempt.number) != index + 1
+                || !["quick", "full"].contains(&attempt.profile.as_str())
+                || attempt.elapsed_ms > 86_400_000
+                || attempt
+                    .check_elapsed_ms
+                    .is_some_and(|ms| ms > attempt.elapsed_ms)
+            {
+                bail!("Invalid attempt sequence, profile or duration");
+            }
+            digest(&attempt.snapshot_digest)?;
+            if let Some(evidence) = &attempt.model_evidence {
+                if self.version < 8 {
+                    bail!("Pilot attempt model evidence requires schema v8");
+                }
+                self.validate_model(evidence, Some(attempt.number), artifacts)?;
+            }
+            if let Some(evidence) = &attempt.execution_evidence {
+                if self.version < 9 {
+                    bail!("Pilot attempt execution evidence requires schema v9");
+                }
+                previous_end =
+                    Some(self.validate_execution(attempt, evidence, previous_end, artifacts)?);
+            }
+            validate_usage_and_report(attempt, artifacts)?;
         }
-        if plan_digest(manifest)? != seal.digest {
-            bail!("Pilot plan differs from its pre-observation seal");
+        if self.version >= 8
+            && self.assignment.cohort.actual_model.as_deref() != reported_model(attempts)
+        {
+            bail!("Pilot actual model must match complete attempt captures");
+        }
+        Ok(())
+    }
+
+    /// V7 binds the actual model once per observation. V8+ binds each attempt
+    /// and derives the cohort identity only when all captures agree.
+    fn validate_model(
+        &self,
+        evidence: &'a ModelEvidence,
+        attempt: Option<u16>,
+        artifacts: &mut BTreeSet<&'a str>,
+    ) -> Result<()> {
+        let ModelEvidence { artifact, capture } = evidence;
+        text(&artifact.path)?;
+        digest(&artifact.digest)?;
+        if artifact.bytes == 0
+            || artifact.bytes > 64 * 1024
+            || !artifacts.insert(&artifact.digest)
+            || capture.attempt_number != attempt
+            || capture.captured_at == 0
+            || capture.captured_at > self.observation.observed_at
+            || self
+                .protocol
+                .start_at
+                .is_some_and(|start| capture.captured_at < start)
+            || self
+                .protocol
+                .end_at
+                .is_some_and(|end| capture.captured_at > end)
+        {
+            if attempt.is_some() {
+                bail!("Invalid pilot attempt model capture artifact, number or time");
+            }
+            bail!("Invalid pilot model capture artifact or time");
+        }
+        let cohort = &self.assignment.cohort;
+        if capture.assignment_id != self.assignment.id
+            || capture.agent_version != cohort.agent_version
+            || capture.harness_digest != cohort.harness_digest
+            || capture.requested_model != cohort.requested_model
+            || capture.reasoning_effort != cohort.reasoning_effort
+            || (attempt.is_none() && capture.actual_model != cohort.actual_model)
+        {
+            if attempt.is_some() {
+                bail!("Pilot attempt model capture differs from its sealed assignment");
+            }
+            bail!("Pilot model capture differs from its sealed assignment");
+        }
+        for value in [
+            &capture.assignment_id,
+            &capture.agent_version,
+            &capture.requested_model,
+            &capture.reasoning_effort,
+        ] {
+            text(value)?;
+        }
+        digest(&capture.harness_digest)?;
+        match (
+            &capture.status,
+            &capture.actual_model,
+            &capture.unknown_reason,
+        ) {
+            (ModelIdentityStatus::Reported, Some(model), None) => text(model),
+            (ModelIdentityStatus::Unknown, None, Some(reason)) => text(reason),
+            _ => bail!("Pilot model identity must be reported or explicitly unknown"),
+        }
+    }
+
+    fn validate_execution(
+        &self,
+        attempt: &Attempt,
+        evidence: &'a ExecutionEvidence,
+        previous_end: Option<u64>,
+        artifacts: &mut BTreeSet<&'a str>,
+    ) -> Result<u64> {
+        let ExecutionEvidence { artifact, capture } = evidence;
+        text(&artifact.path)?;
+        digest(&artifact.digest)?;
+        digest(&capture.harness_digest)?;
+        digest(&capture.snapshot_digest)?;
+        if let Some(report) = &capture.report_digest {
+            digest(report)?;
+        }
+        let window_start = self.protocol.start_at.and_then(|s| s.checked_mul(1000));
+        let window_end = self.protocol.end_at.and_then(last_millisecond);
+        let observed_end = last_millisecond(self.observation.observed_at);
+        if artifact.bytes == 0
+            || artifact.bytes > 64 * 1024
+            || !artifacts.insert(&artifact.digest)
+            || capture.assignment_id != self.assignment.id
+            || capture.attempt_number != attempt.number
+            || capture.harness_digest != self.assignment.cohort.harness_digest
+            || capture.status != attempt.status
+            || capture.snapshot_digest != attempt.snapshot_digest
+            || capture.report_digest.as_deref()
+                != attempt.report.as_ref().map(|r| r.digest.as_str())
+            || capture.started_at_ms == 0
+            || capture.ended_at_ms.checked_sub(capture.started_at_ms) != Some(attempt.elapsed_ms)
+            || window_start.is_none_or(|start| capture.started_at_ms < start)
+            || window_end.is_none_or(|end| capture.ended_at_ms > end)
+            || observed_end.is_none_or(|end| capture.ended_at_ms > end)
+            || previous_end.is_some_and(|end| capture.started_at_ms < end)
+        {
+            bail!("Invalid pilot execution capture, duration or chronology");
+        }
+        text(&capture.assignment_id)?;
+        Ok(capture.ended_at_ms)
+    }
+}
+
+fn last_millisecond(seconds: u64) -> Option<u64> {
+    seconds.checked_mul(1000)?.checked_add(999)
+}
+
+fn reported_model(attempts: &[Attempt]) -> Option<&str> {
+    let mut models = attempts.iter().map(|attempt| {
+        let capture = &attempt.model_evidence.as_ref()?.capture;
+        capture.actual_model.as_deref()
+    });
+    let first = models.next()??;
+    models.all(|model| model == Some(first)).then_some(first)
+}
+
+fn validate_usage_and_report<'a>(
+    attempt: &'a Attempt,
+    artifacts: &mut BTreeSet<&'a str>,
+) -> Result<()> {
+    if let Some(report) = &attempt.report {
+        text(&report.path)?;
+        digest(&report.digest)?;
+        if report.bytes > 16 * 1024 * 1024 || !artifacts.insert(&report.digest) {
+            bail!("Report references must be bounded and cannot be reused as independent attempts");
+        }
+    }
+    if let Some(usage) = &attempt.usage
+        && (usage.input_tokens > 1_000_000_000_000
+            || usage.output_tokens > 1_000_000_000_000
+            || usage
+                .cached_input_tokens
+                .is_some_and(|v| v > usage.input_tokens)
+            || usage
+                .reasoning_output_tokens
+                .is_some_and(|v| v > usage.output_tokens)
+            || usage
+                .cache_write_input_tokens
+                .is_some_and(|v| v > 1_000_000_000_000))
+    {
+        bail!("Invalid token usage observation");
+    }
+    if let Some(cost) = &attempt.cost {
+        text(&cost.currency)?;
+        text(&cost.source)?;
+        if cost.priced_at == 0
+            || [cost.model_micros, cost.infrastructure_micros]
+                .into_iter()
+                .flatten()
+                .any(|v| v > 1_000_000_000_000)
+        {
+            bail!("Invalid cost observation");
         }
     }
     Ok(())
 }
 
-fn validate_run_order(manifest: &Manifest, assigned: &BTreeMap<&str, &Assignment>) -> Result<()> {
+fn validate_finding(finding: &Finding) -> Result<()> {
+    text(&finding.diagnostic_id)?;
+    text(&finding.check_id)?;
+    text(&finding.fingerprint)?;
+    digest(&finding.report_digest)?;
+    if let Some(issue) = &finding.issue_id {
+        text(issue)?;
+    }
+    if let Some(review) = &finding.review {
+        review.actor.validate().map_err(anyhow::Error::msg)?;
+        if review.actor.kind != ActorKind::Human
+            || review.label == Label::Confirmed && finding.issue_id.is_none()
+        {
+            bail!("Confirmed findings require human review and canonical issue identity");
+        }
+    }
+    Ok(())
+}
+
+fn validate_run_order(manifest: &Manifest, assigned: &Assignments<'_>) -> Result<()> {
+    if manifest.schema_version < 5 {
+        if !manifest.run_order.is_empty() {
+            bail!("Pilot run order requires schema v5");
+        }
+        return Ok(());
+    }
     if manifest.run_order.len() != assigned.len() || manifest.run_order.len() > 512 {
         bail!("Pilot v5 needs one ordered position per assignment");
     }

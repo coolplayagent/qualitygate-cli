@@ -23,7 +23,7 @@ impl<'tree> Candidates<'tree> {
             | ("typescript", "call_expression") => self.methods.push(node),
             ("typescript", kind) if kind != "import_specifier" => {
                 if let Some(pattern) =
-                    crate::source_analysis::language_bindings::ts_binding_pattern(node)
+                    crate::source_analysis::typescript_bindings::ts_binding_pattern(node)
                 {
                     self.ts_bindings.push((node, pattern));
                 }
@@ -214,7 +214,7 @@ fn testing_imports<'a>(imports: &[Node<'_>], bytes: &'a [u8]) -> BTreeSet<&'a st
         .iter()
         .filter_map(|node| {
             let path = node.child_by_field_name("path")?;
-            if crate::source_analysis::language_bindings::go_string(text(path, bytes)).as_deref()
+            if crate::source_analysis::go_bindings::import_path(text(path, bytes)).as_deref()
                 != Some("testing")
             {
                 return None;

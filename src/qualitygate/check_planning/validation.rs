@@ -1,14 +1,47 @@
-use crate::config::*;
-use crate::snapshot_scope::exclusions;
+//! Validate policy structure before planning. Preserve declaration order for diagnostics.
+use super::{dependencies, python, runtime_validation, tool_facts, trigger_selection};
+use crate::{
+    config::{
+        CheckKind, CommandCheck, Config, ExpectedJUnitCase, IncrementMode, InventoryRunner,
+        RULESETS, ReportFormat, ReportSpec, constraints,
+    },
+    paths,
+    snapshot_scope::exclusions,
+};
 use anyhow::{Result, bail};
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub(crate) fn validate(config: &Config) -> Result<()> {
     layout(config, true)
 }
 
 pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
+    validate_reserved_checks(config)?;
+    crate::config::ledger::validate(&config.rules, &config.suppressions, &config.exceptions)?;
+    crate::config::constraint_inventory::validate(config)?;
+    crate::config::agent_contract::validate(config)?;
+    runtime_validation::validate(&config.requires)?;
+    exclusions::matcher(&config.exclude)?;
+    exclusions::matcher(&config.unstructured_documents.retain)
+        .map_err(|error| anyhow::anyhow!("unstructured_documents.retain: {error}"))?;
+    crate::config::categories::validate(config)?;
+    validate_rules(config)?;
+    let ids = validate_checks(config)?;
+    validate_profiles(config, &ids, resolved)?;
+    validate_dependencies(config)?;
+    if let Some(path) = &config.custom_rules {
+        let normalized = paths::relative(Path::new(path))?;
+        if normalized == "." || normalized.is_empty() || normalized != path.trim_end_matches('/') {
+            bail!("custom_rules must be a normalized repository subdirectory");
+        }
+    }
+    for path in &config.verification_assets {
+        globset::Glob::new(path)?;
+    }
+    Ok(())
+}
+
+fn validate_reserved_checks(config: &Config) -> Result<()> {
     if let Some(settings) = &config.architecture {
         let id = crate::architecture_model::model::CHECK_ID;
         if config.rules.contains_key(id) || config.checks.iter().any(|check| check.id == id) {
@@ -34,14 +67,10 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
     {
         bail!("Check ID {id} is reserved for the configured language allowlist");
     }
-    crate::config::ledger::validate(&config.rules, &config.suppressions, &config.exceptions)?;
-    crate::config::constraint_inventory::validate(config)?;
-    crate::config::agent_contract::validate(config)?;
-    crate::check_planning::runtime_validation::validate(&config.requires)?;
-    exclusions::matcher(&config.exclude)?;
-    exclusions::matcher(&config.unstructured_documents.retain)
-        .map_err(|error| anyhow::anyhow!("unstructured_documents.retain: {error}"))?;
-    crate::config::categories::validate(config)?;
+    Ok(())
+}
+
+fn validate_rules(config: &Config) -> Result<()> {
     if config.rule_lifecycle.len() > 512 {
         bail!("Rule lifecycle inventory exceeds 512 records");
     }
@@ -58,7 +87,6 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             config.schema_version
         );
     }
-    let mut ids: BTreeSet<&str> = config.rules.keys().map(String::as_str).collect();
     if config.source_reviews.len() > 1024 {
         bail!("Source review inventory exceeds 1024 records");
     }
@@ -80,7 +108,7 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
         validate_id(id)?;
         if let Some(provenance) = &rule.provenance {
             let path = &provenance.evidence_file;
-            if path.is_empty() || crate::paths::relative(Path::new(path))? != *path {
+            if path.is_empty() || paths::relative(Path::new(path))? != *path {
                 bail!("Provenance evidence_file requires a normalized relative file path");
             }
         }
@@ -88,202 +116,243 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             constraints::source(source)?;
         }
     }
+    Ok(())
+}
+
+fn validate_checks(config: &Config) -> Result<BTreeSet<&str>> {
+    let mut ids: BTreeSet<&str> = config.rules.keys().map(String::as_str).collect();
     for check in &config.checks {
-        super::trigger_selection::validate(check)?;
-        crate::check_planning::runtime_validation::validate_env(&check.required_env)?;
+        trigger_selection::validate(check)?;
+        runtime_validation::validate_env(&check.required_env)?;
         validate_id(&check.id)?;
         crate::config::compatibility::validate(check)?;
         crate::config::test_effectiveness::validate(check)?;
-        crate::check_planning::tool_facts::validate(check, config)?;
+        tool_facts::validate(check, config)?;
         if !ids.insert(&check.id) {
             bail!("Duplicate check id: {}", check.id);
         }
-        if check.kind == CheckKind::Command
-            && (check.argv.is_empty() || check.argv[0].trim().is_empty())
+        validate_execution_fields(check)?;
+        let outputs = validate_projects(check)?;
+        validate_tools(check)?;
+        validate_reports(check, outputs)?;
+    }
+    Ok(ids)
+}
+
+fn has_program(argv: &[String]) -> bool {
+    argv.first()
+        .is_some_and(|program| !program.trim().is_empty())
+}
+
+fn validate_execution_fields(check: &CommandCheck) -> Result<()> {
+    if check.kind == CheckKind::Command && !has_program(&check.argv) {
+        bail!("Command {} needs nonempty argv", check.id);
+    }
+    if let Some(path) = &check.evidence_file
+        && (check.kind != CheckKind::Manual
+            || path.is_empty()
+            || paths::relative(Path::new(path))? != *path)
+    {
+        bail!("evidence_file requires a manual check and a normalized relative file path");
+    }
+    if check.kind == CheckKind::Manual
+        && (!check.argv.is_empty()
+            || !check.required_env.is_empty()
+            || !check.tools.is_empty()
+            || !check.reports.is_empty()
+            || !check.projects.is_empty()
+            || !check.required_args.is_empty()
+            || !check.findings_exit_codes.is_empty()
+            || check.expected_exit_code != 0
+            || check.cwd != ".")
+    {
+        bail!("Manual checks consume signed records, not command execution fields");
+    }
+    if check.timeout_seconds == 0 || check.timeout_seconds > 86_400 {
+        bail!("Check {} timeout_seconds must be 1..86400", check.id);
+    }
+    paths::relative(Path::new(&check.cwd))?;
+    Ok(())
+}
+
+/// Project and report paths occupy the same workspace for a given command.
+fn validate_projects(check: &CommandCheck) -> Result<BTreeSet<String>> {
+    let mut outputs = BTreeSet::new();
+    let mut roots = BTreeSet::new();
+    for project in &check.projects {
+        let root = paths::relative(Path::new(project.root()))?;
+        if project.root().is_empty()
+            || (project.root() != "." && root != project.root())
+            || !roots.insert(root)
         {
-            bail!("Command {} needs nonempty argv", check.id);
+            bail!("Project roots must be unique and normalized");
         }
-        if let Some(path) = &check.evidence_file
-            && (check.kind != CheckKind::Manual
-                || path.is_empty()
-                || crate::paths::relative(Path::new(path))? != *path)
-        {
-            bail!("evidence_file requires a manual check and a normalized relative file path");
-        }
-        if check.kind == CheckKind::Manual
-            && (!check.argv.is_empty()
-                || !check.required_env.is_empty()
-                || !check.tools.is_empty()
-                || !check.reports.is_empty()
-                || !check.projects.is_empty()
-                || !check.required_args.is_empty()
-                || !check.findings_exit_codes.is_empty()
-                || check.expected_exit_code != 0
-                || check.cwd != ".")
-        {
-            bail!("Manual checks consume signed records, not command execution fields");
-        }
-        if check.timeout_seconds == 0 || check.timeout_seconds > 86_400 {
-            bail!("Check {} timeout_seconds must be 1..86400", check.id);
-        }
-        crate::paths::relative(Path::new(&check.cwd))?;
-        let mut outputs = BTreeSet::new();
-        let mut roots = BTreeSet::new();
-        for project in &check.projects {
-            let root = crate::paths::relative(Path::new(project.root()))?;
-            if project.root().is_empty()
-                || (project.root() != "." && root != project.root())
-                || !roots.insert(root)
-            {
-                bail!("Project roots must be unique and normalized");
-            }
-            for path in project.outputs() {
-                let normalized = crate::paths::relative(Path::new(path))?;
-                if normalized.is_empty() || normalized != path || !outputs.insert(normalized) {
-                    bail!("Project output paths must be distinct normalized files");
-                }
-            }
-        }
-        if !check.projects.is_empty()
-            && (check.kind != CheckKind::Command
-                || check.expected_exit_code != 0
-                || !check.findings_exit_codes.is_empty()
-                || check
-                    .reports
-                    .iter()
-                    .any(|report| report.mode != IncrementMode::Full))
-        {
-            bail!("Project facts require successful commands and full reports");
-        }
-        crate::config::project_rules::validate_usage_command(check)?;
-        crate::check_planning::python::validate(check)?;
-        let mut tools = BTreeSet::new();
-        for tool in &check.tools {
-            validate_id(&tool.id)?;
-            if !(1..=60).contains(&tool.timeout_seconds) {
-                bail!("Tool version timeout_seconds must be 1..60: {}", tool.id);
-            }
-            if !tools.insert(&tool.id) || tool.argv.is_empty() || tool.argv[0].trim().is_empty() {
-                bail!(
-                    "Tool version probes need unique IDs and nonempty argv: {}",
-                    check.id
-                );
-            }
-            for path in &tool.inputs {
-                crate::paths::relative(Path::new(path))?;
-            }
-        }
-        let mut findings = BTreeSet::new();
-        for code in &check.findings_exit_codes {
-            if (check.reports.is_empty() && check.tool_facts.is_none())
-                || *code == check.expected_exit_code
-                || !findings.insert(code)
-            {
-                bail!(
-                    "findings_exit_codes needs reports and distinct non-success codes: {}",
-                    check.id
-                );
-            }
-        }
-        if check
-            .reports
-            .iter()
-            .filter(|report| report.from_stdout)
-            .count()
-            > 1
-        {
-            bail!("A command may declare only one stdout report");
-        }
-        for report in &check.reports {
-            let normalized = crate::paths::relative(Path::new(&report.path))?;
-            if !outputs.insert(normalized.clone()) {
-                bail!("Check output paths must be distinct after normalization: {normalized}");
-            }
-            if report.format == ReportFormat::TestInventory || report.inventory.is_some() {
-                validate_test_inventory(check, report)?;
-            }
-            if report.format == ReportFormat::CargoClippy && !report.from_stdout {
-                bail!("cargo_clippy reports require from_stdout: true");
-            }
-            if report.format == ReportFormat::Javac && report.from_stdout {
-                bail!("javac reports require a fresh file produced by javac -Xstdout");
-            }
-            if let Some(baseline) = &report.baseline {
-                crate::paths::relative(Path::new(baseline))?;
-            }
-            if !report.expected_cases.is_empty() || report.maximum_flaky_tests.is_some() {
-                validate_expected_cases(report, check)?;
-            }
-            if report.minimum_tests == Some(0) {
-                bail!("minimum_tests must be at least one");
-            }
-            if [
-                ReportFormat::Lcov,
-                ReportFormat::Cobertura,
-                ReportFormat::CoveragePy,
-                ReportFormat::Jacoco,
-            ]
-            .contains(&report.format)
-                || report.minimum_coverage.is_some()
-                || !report.coverage_paths.is_empty()
-            {
-                if report.coverage_paths.is_empty() {
-                    bail!("Coverage requires explicit coverage_paths for its source inventory");
-                }
-                for path in &report.coverage_paths {
-                    globset::Glob::new(path)?;
-                }
-                if ![IncrementMode::Full, IncrementMode::ChangedLines].contains(&report.mode) {
-                    bail!("Coverage supports full or changed_lines mode");
-                }
-            }
-            if report
-                .minimum_coverage
-                .is_some_and(|number| !number.is_finite() || !(0.0..=100.0).contains(&number))
-            {
-                bail!("Coverage threshold must be finite and within 0..100");
-            }
-            if let Some(target) = report.target_coverage
-                && !report
-                    .minimum_coverage
-                    .is_some_and(|floor| (floor..=100.0).contains(&target))
-            {
-                bail!("target_coverage requires minimum_coverage <= target_coverage <= 100");
-            }
-            if report.mode.needs_baseline() && report.baseline.is_none() {
-                bail!("new_diagnostics and ratchet require a baseline report");
-            }
-            if report.mode == IncrementMode::Ratchet
-                && (report.format == ReportFormat::Junit || report.minimum_tests.is_some())
-            {
-                bail!("ratchet requires diagnostic counts, not test statistics");
-            }
-            if report.mode == IncrementMode::Project
-                && (report.format == ReportFormat::Junit
-                    || report.minimum_tests.is_some()
-                    || report.baseline.is_some())
-            {
-                bail!("project mode requires diagnostic reports without a baseline");
-            }
-        }
-        if check
-            .reports
-            .iter()
-            .any(|report| report.mode.needs_baseline())
-        {
-            // Baseline execution has its own workspace, but every file output
-            // within that execution must still have a distinct identity.
-            let mut baseline_outputs = BTreeSet::new();
-            for path in check.file_outputs(true) {
-                let normalized = crate::paths::relative(Path::new(path))?;
-                if !baseline_outputs.insert(normalized.clone()) {
-                    bail!(
-                        "Baseline output paths must be distinct after normalization: {normalized}"
-                    );
-                }
+        for path in project.outputs() {
+            let normalized = paths::relative(Path::new(path))?;
+            if normalized.is_empty() || normalized != path || !outputs.insert(normalized) {
+                bail!("Project output paths must be distinct normalized files");
             }
         }
     }
+    if !check.projects.is_empty()
+        && (check.kind != CheckKind::Command
+            || check.expected_exit_code != 0
+            || !check.findings_exit_codes.is_empty()
+            || check
+                .reports
+                .iter()
+                .any(|report| report.mode != IncrementMode::Full))
+    {
+        bail!("Project facts require successful commands and full reports");
+    }
+    crate::config::project_rules::validate_usage_command(check)?;
+    python::validate(check)?;
+    Ok(outputs)
+}
+
+fn validate_tools(check: &CommandCheck) -> Result<()> {
+    let mut tools = BTreeSet::new();
+    for tool in &check.tools {
+        validate_id(&tool.id)?;
+        if !(1..=60).contains(&tool.timeout_seconds) {
+            bail!("Tool version timeout_seconds must be 1..60: {}", tool.id);
+        }
+        if !tools.insert(&tool.id) || !has_program(&tool.argv) {
+            bail!(
+                "Tool version probes need unique IDs and nonempty argv: {}",
+                check.id
+            );
+        }
+        for path in &tool.inputs {
+            paths::relative(Path::new(path))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_reports(check: &CommandCheck, mut outputs: BTreeSet<String>) -> Result<()> {
+    let mut findings = BTreeSet::new();
+    for code in &check.findings_exit_codes {
+        if (check.reports.is_empty() && check.tool_facts.is_none())
+            || *code == check.expected_exit_code
+            || !findings.insert(code)
+        {
+            bail!(
+                "findings_exit_codes needs reports and distinct non-success codes: {}",
+                check.id
+            );
+        }
+    }
+    if check
+        .reports
+        .iter()
+        .filter(|report| report.from_stdout)
+        .count()
+        > 1
+    {
+        bail!("A command may declare only one stdout report");
+    }
+    for report in &check.reports {
+        let normalized = paths::relative(Path::new(&report.path))?;
+        if !outputs.insert(normalized.clone()) {
+            bail!("Check output paths must be distinct after normalization: {normalized}");
+        }
+        validate_report(check, report)?;
+    }
+    if check
+        .reports
+        .iter()
+        .any(|report| report.mode.needs_baseline())
+    {
+        // Baseline execution has its own workspace, but every file output
+        // within that execution must still have a distinct identity.
+        let mut baseline_outputs = BTreeSet::new();
+        for path in check.file_outputs(true) {
+            let normalized = paths::relative(Path::new(path))?;
+            if !baseline_outputs.insert(normalized.clone()) {
+                bail!("Baseline output paths must be distinct after normalization: {normalized}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_report(check: &CommandCheck, report: &ReportSpec) -> Result<()> {
+    if report.format == ReportFormat::TestInventory || report.inventory.is_some() {
+        validate_test_inventory(check, report)?;
+    }
+    if report.format == ReportFormat::CargoClippy && !report.from_stdout {
+        bail!("cargo_clippy reports require from_stdout: true");
+    }
+    if report.format == ReportFormat::Javac && report.from_stdout {
+        bail!("javac reports require a fresh file produced by javac -Xstdout");
+    }
+    if let Some(baseline) = &report.baseline {
+        paths::relative(Path::new(baseline))?;
+    }
+    if !report.expected_cases.is_empty() || report.maximum_flaky_tests.is_some() {
+        validate_expected_cases(report, check)?;
+    }
+    if report.minimum_tests == Some(0) {
+        bail!("minimum_tests must be at least one");
+    }
+    validate_coverage(report)?;
+    if report.mode.needs_baseline() && report.baseline.is_none() {
+        bail!("new_diagnostics and ratchet require a baseline report");
+    }
+    if report.mode == IncrementMode::Ratchet
+        && (report.format == ReportFormat::Junit || report.minimum_tests.is_some())
+    {
+        bail!("ratchet requires diagnostic counts, not test statistics");
+    }
+    if report.mode == IncrementMode::Project
+        && (report.format == ReportFormat::Junit
+            || report.minimum_tests.is_some()
+            || report.baseline.is_some())
+    {
+        bail!("project mode requires diagnostic reports without a baseline");
+    }
+    Ok(())
+}
+
+fn validate_coverage(report: &ReportSpec) -> Result<()> {
+    if [
+        ReportFormat::Lcov,
+        ReportFormat::Cobertura,
+        ReportFormat::CoveragePy,
+        ReportFormat::Jacoco,
+    ]
+    .contains(&report.format)
+        || report.minimum_coverage.is_some()
+        || !report.coverage_paths.is_empty()
+    {
+        if report.coverage_paths.is_empty() {
+            bail!("Coverage requires explicit coverage_paths for its source inventory");
+        }
+        for path in &report.coverage_paths {
+            globset::Glob::new(path)?;
+        }
+        if ![IncrementMode::Full, IncrementMode::ChangedLines].contains(&report.mode) {
+            bail!("Coverage supports full or changed_lines mode");
+        }
+    }
+    if report
+        .minimum_coverage
+        .is_some_and(|number| !number.is_finite() || !(0.0..=100.0).contains(&number))
+    {
+        bail!("Coverage threshold must be finite and within 0..100");
+    }
+    if let Some(target) = report.target_coverage
+        && !report
+            .minimum_coverage
+            .is_some_and(|floor| (floor..=100.0).contains(&target))
+    {
+        bail!("target_coverage requires minimum_coverage <= target_coverage <= 100");
+    }
+    Ok(())
+}
+
+fn validate_profiles(config: &Config, ids: &BTreeSet<&str>, resolved: bool) -> Result<()> {
     for (name, profile) in &config.profiles {
         if !["quick", "full"].contains(&name.as_str()) {
             bail!("Unknown profile: {name}");
@@ -312,7 +381,11 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             }
         }
     }
-    crate::check_planning::dependencies::Graph::new(
+    Ok(())
+}
+
+fn validate_dependencies(config: &Config) -> Result<()> {
+    dependencies::Graph::new(
         config
             .rules
             .iter()
@@ -325,15 +398,6 @@ pub(crate) fn layout(config: &Config, resolved: bool) -> Result<()> {
             ),
     )?
     .order()?;
-    if let Some(path) = &config.custom_rules {
-        let normalized = crate::paths::relative(Path::new(path))?;
-        if normalized == "." || normalized.is_empty() || normalized != path.trim_end_matches('/') {
-            bail!("custom_rules must be a normalized repository subdirectory");
-        }
-    }
-    for path in &config.verification_assets {
-        globset::Glob::new(path)?;
-    }
     Ok(())
 }
 
@@ -416,9 +480,7 @@ fn validate_test_inventory(check: &CommandCheck, report: &ReportSpec) -> Result<
         bail!("Test inventory requires 1..128 source paths");
     }
     for path in &spec.paths {
-        if path.trim().is_empty()
-            || path.len() > 1024
-            || crate::paths::relative(Path::new(path))? != *path
+        if path.trim().is_empty() || path.len() > 1024 || paths::relative(Path::new(path))? != *path
         {
             bail!("Invalid test inventory path");
         }

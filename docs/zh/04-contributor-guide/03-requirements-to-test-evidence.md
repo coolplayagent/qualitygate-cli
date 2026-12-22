@@ -100,7 +100,7 @@ Issue #100 由 `tests/rule_management.rs` 中的
 
 | 契约 | 测试证据 |
 | --- | --- |
-| 领域独立与 CLI 兼容 | `cli_dispatch::value_parsers::tests`，`architecture_rejects_cli_framework_and_path_io_in_pure_owners` 及完整生产源码依赖图。 |
+| 领域独立与 CLI 兼容 | `cli_dispatch::cli::tests::schema_exports_are_json_without_repository_or_configuration_discovery` 验证离线分派。`tests/init/stack.rs` 在 768 KiB 栈上运行分派流程。`cli_dispatch::value_parsers::tests`，`architecture_rejects_cli_framework_and_path_io_in_pure_owners` 及完整生产源码依赖图。 |
 | 语言/模式共享约束与诊断归属 | `rule_catalog::rule_parameters::tests`、`rule_catalog::rule_guidance::tests`、配置参数/catalog 测试、适配器规则测试、`tests/issue64_rules.rs` 和完整 selfcheck。直接适配器的 C/C++ import 模式缺少支持时保持 incomplete。 |
 | 精确摘要 | `content_digest::tests`、`net::tests::maximum_provider_body_preserves_decoded_values_and_exact_wire_identity`、签名公钥摘要断言和策略绑定测试。 |
 | 包清单与具名夹具登记 | `tests/selfcheck.rs`、配置 selfcheck/catalog-asset 测试和同一 checkout 的 corpus 比较；独立 golden 不由实际执行结果生成。 |
@@ -204,12 +204,14 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 
 | 需求领域 | 主要可重复证据 |
 | --- | --- |
+| 能力依赖方向 | `architecture_development_diagrams_match_permitted_dependencies` 对照中英文开发视图与允许的依赖边。`architecture_module_graph_is_acyclic_and_respects_owners` 检查实际依赖，记录源文件摘要与引用位置。 |
+| 多份报告的类型化覆盖率 | `combined_coverage_counts_escaped_bytes_before_merging_each_report` 验证刚好用完预算和超出 1 字节的边界。`combined_coverage_enforces_the_real_thirty_two_mib_limit` 检查实际的 32 MiB 上限。`overlapping_coverage_cannot_feed_typed_facts_or_erase_later_reports` 验证覆盖范围重叠后仍保留后续报告的独立发现。 |
 | 检查输入、快照范围、命令适用性与验证交付边界 | `architecture_keeps_snapshot_scope_and_input_boundaries_acyclic` 验证允许和禁止的引用。`architecture_module_graph_is_acyclic_and_respects_owners` 对生产源码执行相同检查。`check_workflow_paths_preserve_public_module_identity` 在 Cargo 与 Bazel `//:check_workflow_compatibility_test` 中核对原有 Rust 导入路径。`active_policy_requires_live_trust_and_rollback_authorizes_exact_current` 验证捕获的受保护路径与启用策略不一致时拒绝执行。[预检](../../../tests/doctor.rs)、[资源范围](../../../tests/delivery_scope/resources.rs)、[命令适用性](../../../tests/command_applicability.rs)及[验证交付](../../../tests/delivery.rs)覆盖工作流行为。 |
 | GRAPH-WORK-01：索引化迭代依赖遍历与稳定策略顺序 | `check_planning::dependencies::tests`：首个就绪节点等价、有环/未知/重复依赖、10,000 节点反向链、profile 闭包、待完成检查及禁用依赖；既有 `check_planning::trigger_selection::tests` 和 `tests/command_applicability.rs` |
 | 规则实现边界与既有 Rust API | `architecture_rejects_rule_engine_dependencies_on_builtin_implementations` 检查直接引用和经由兼容路径的引用。`architecture_keeps_trailer_analysis_independent_of_rule_evaluation` 验证 trailer 分析可导入共享声明字段，并拒绝对求值模块的依赖。`architecture_checks_exact_public_rule_compatibility_exports` 核对旧规则导出。[共用兼容性夹具](../../../tests/rule_api_compatibility.rs) 在 Cargo 和 Bazel `//:rule_api_compatibility_test` 中检查历史路径与诊断。 |
 | BUILTIN-WORK-01：共享 10,000 条/8 MiB 预留预算与 30 秒分析截止时间 | `builtin_rules::dispatch::builtin_limits_tests`：展开诊断字节、结构诊断数量、并行共享预留及多行变更范围；`report_evidence::diagnostic_budget::tests::builtin_workers_reject_expired_deadlines_before_retaining_findings`；`rule_engine::markers::tests`：索引邻接、标记边界与 2,000 个独立实体 |
 | FACT-WORK-01：Schema 1/2/3 事实采集计入重复标记声明，并为独立选择器提供本地预算 | `rule_engine::custom_rules::selection::tests::every_rule_version_bounds_repeated_marker_declaration_bytes`、`selectors_without_an_external_budget_still_reject_excess_subjects`；既有共享命名来源及未完成采集测试 |
-| COMMAND-SCOPE-01：显式语言/路径/输入命令选择、依赖保留及全局输入变化保守失效 | `check_planning::trigger_selection::tests`；`tests/command_applicability.rs`：隔离 Git 仓库、混合语言、选择器、旧/新路径、空交付、默认兼容、策略变化、依赖、路径反馈与未完成执行；`c_headers_activate_both_c_and_cpp_consumers` 验证 `.h` 头文件的保守语言选择 |
+| COMMAND-SCOPE-01：显式语言/路径/输入命令选择、依赖保留及全局输入变化保守失效 | `application::tests::command_selection_precedes_environment_and_prerequisite_checks` 验证跳过与阻塞的顺序及进程未启动。`check_planning::trigger_selection::tests`；`tests/command_applicability.rs`：隔离 Git 仓库、混合语言、选择器、旧/新路径、空交付、默认兼容、策略变化、依赖、路径反馈与未完成执行；`c_headers_activate_both_c_and_cpp_consumers` 验证 `.h` 头文件的保守语言选择 |
 | SYNTAX-REUSE-01：单次检查有界语法事实与内置声明语言默认值 | `source_analysis::syntax::cache::tests`；`builtin_rules::structure_rules::tests::declared_builtin_languages_avoid_unrelated_syntax_without_overriding_policy`、`shared_syntax_facts_preserve_cross_file_moves_and_rule_diagnostics`；既有 `tests/issue9_rules.rs`、`tests/custom_rules.rs` 和语法/实体变更单元测试保留诊断、非法输入失败和跨文件移动语义 |
 | IMPORT-BOUNDARY-01：语法导入允许和禁止边界、缺失语言与未完成执行 | `tests/rule_management.rs::import_boundary_cli_distinguishes_declared_forbidden_and_uncovered_imports` 在隔离 Git 仓库断言完整 CLI 门禁、退出码、诊断分类及阻塞语言。`import_boundary_cli_modes_keep_counts_and_require_language_coverage` 验证显式指定模式时的行为。`import_boundary_cli_schema_agrees_with_description_and_preserves_project_schema` 检查两类 Schema 导出。单元测试覆盖范围、组合导入和共享截止时间。 |
 | RULE-LANGUAGE-78 项目规则语言登记、能力子集及实体选择前拒绝 | `tests/rule_authoring.rs::project_rule_language_and_syntax_capabilities_agree_across_cli_entry_points` 覆盖规则验证、生成、目录读取及检查预检。`named_project_rule_sources_share_the_syntax_declaration_contract` 覆盖 V3/V4 命名来源。`rule_engine::custom_rules::scenario_tests::syntax_declaration_gaps_block_rules_that_bypass_the_catalog` 区分无效声明与合法规则零匹配。 |
@@ -229,11 +231,13 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | TFA-02/03/04/05：V4 类型化事实、精确观测与显式 producer 依赖 | `rule_catalog::operator_v4::tests`、`rule_catalog::tool_source_validation::tests`、`rule_engine::operators_v4::{tests,regression_tests}` 覆盖封闭字段、测量单位、十进制阈值、范围验证、完整空集合及有界词法/集合工作。`rule_engine::custom_rules::expression_v4::tests` 覆盖 clone 两端位置、0.80/0.82 采集边界、缺失或畸形证据以及逐规则 envelope/记录预算。`gate_execution::workflow::fact_workflow_tests` 实际执行一次通用 producer 供两条规则消费，区分 producer pass 与 consumer 违规，保留所需依赖，并拒绝过期/未声明事实。这些工程 fixtures 不构成原生工具效能或生产采用证据。 `fanout_{1,10,100}_consumer*` 分别用一个生产者的 128 条指标验证各消费者的阈值裁决。`project_dependencies_share_only_declared_groups_in_publication_order` 核对共享分配身份与顺序；`architecture_rejects_forbidden_dependencies_in_each_supported_reference_form` 验证普通导入、别名、重导出和直接调用。 |
 | 内置与项目规则 | `tests/issue9_rules.rs` 到 `tests/issue20_rules.rs`、`tests/custom_rules.rs`、`tests/rule_authoring.rs` |
 | OPERATOR-PORTABLE-01：Python/TypeScript 文件对应规则无需语言运行时 | `tests/operators/portable.rs::python_and_typescript_lambdas_need_only_the_cli_and_git`（Unix，通过 `tests/operators.rs`）：子进程 `PATH` 仅保留 Git，验证语言工具不可用、Schema 校验、未修改对应文件、违规、快照变化及来源过期；不执行项目测试，也不证明 Windows 运行时隔离 |
-| 规则类别、修改、候选、推广与生命周期 | `tests/rule_management.rs`、`tests/policy_categories.rs`、`tests/policy_candidates.rs`、`tests/policy_promotion.rs`、`tests/policy_lifecycle.rs` |
+| 内置规则参数契约 | `descriptor_names_defaults_and_schema_properties_stay_in_sync` 核对名称顺序、缺失与显式为空的默认值和导出 Schema。`invalid_builtin_settings_report_the_first_actionable_problem_in_order` 验证同时出现多个问题时先报告的错误。 |
+| 签名策略下的规则校验 | `policy_dispatch_keeps_signed_transition_and_lifecycle_evidence_separate_from_proposals` 核对策略生效前后普通报告与决策封装的信任来源和载荷。无效草稿判失败，缺失输入判执行不完整。 |
+| 规则类别、修改、候选、推广与生命周期 | `local_and_archived_edits_agree_on_changes_retries_and_invalid_parameters` 对照本地文件与候选策略在修改、重试和无效输入后的结果。`parameter_edits_collect_distinct_roots_and_allow_sibling_prefixes` 验证只有编辑过的参数组才会覆盖默认值。另见 `tests/rule_management.rs`、`tests/policy_categories.rs`、`tests/policy_candidates.rs`、`tests/policy_promotion.rs`、`tests/policy_lifecycle.rs`。 |
 | 文件契约与独立测试反例 | `tests/file_contracts.rs`、`tests/test_effectiveness.rs` |
 | Maven、Python、兼容性、覆盖率与 SARIF | `tests/maven.rs`、`tests/python.rs`、`tests/compatibility.rs`、`tests/coverage.rs`、`tests/sarif.rs` 及显式 live 目标 |
-| SARIF-EXPANSION-01：累计引用文本、借用逻辑名、有界位置保留与结果序列化 | `report_evidence::tool_reports::sarif::tests`：重复/跨 run 逻辑引用、转义符号、重复 URI 表；`report_evidence::tool_reports::json_budget::tests`：精确与转义 JSON 预算；`tests/sarif.rs::excessive_location_expansion_is_incomplete_preserves_inputs_and_recovers`：交付未完成、原始证据保留、输入不变及修复恢复 |
-| REPORT-EXPANSION-01：跨文件及 JSON 转义的有界诊断保留 | `report_evidence::tool_reports::diagnostic_budget_tests`：ESLint、Checkstyle、PMD 共享路径、跨文件累计及转义；`report_evidence::tool_reports::json_budget::tests`：追加前拒绝；`tests/diagnostic_expansion.rs`：未完成、原始字节/摘要、输入保留、恢复到正常违规或通过 |
+| SARIF-EXPANSION-01：累计引用文本、借用逻辑名、有界位置保留与结果序列化 | `report_evidence::tool_reports::sarif::tests`：重复/跨 run 逻辑引用、转义符号、重复 URI 表；`report_evidence::json_budget::tests`：精确与转义 JSON 预算；`tests/sarif.rs::excessive_location_expansion_is_incomplete_preserves_inputs_and_recovers`：交付未完成、原始证据保留、输入不变及修复恢复 |
+| REPORT-EXPANSION-01：跨文件及 JSON 转义的有界诊断保留 | `report_evidence::tool_reports::diagnostic_budget_tests`：ESLint、Checkstyle、PMD 共享路径、跨文件累计及转义；`report_evidence::json_budget::tests`：追加前拒绝；`tests/diagnostic_expansion.rs`：未完成、原始字节/摘要、输入保留、恢复到正常违规或通过 |
 | REPORT-SOURCE-01：完整路径优先、简写唯一的共享索引解析 | `report_evidence::report_sources::tests`：目录边界、Unicode、当前/基线隔离及穷举等价；既有 `report_evidence::report_gate::tests`：行范围、重命名及受影响范围；`tests/report_sources.rs`：诊断/覆盖率映射、歧义、证据保留及修复 |
 | REPORT-RENAME-01：原始源位置验证后的基线重命名索引 | `report_evidence::report_sources::tests::baseline_rename_*`：未变更/复制路径、Unicode、空结果、首个目标与单步映射；`report_evidence::report_gate::tests::baseline_line_validation_precedes_rename_mapping_to_a_longer_current_source`；`tests/report_sources.rs::renamed_baselines_validate_original_lines_preserve_evidence_and_recover`：基线行号未完成、原始证据、重命名重复诊断及修复 |
 | PYTHON-METADATA-01 安装元数据为普通文件、有界读取与未完成 producer 证据 | `gate_execution::python_install::tests`：精确 2 MiB 边界、超大文件、目录与符号链接隔离；`tests/execution/python_metadata.rs`：有界子进程验证 FIFO/socket/目录/超大产物、证据保留、依赖阻断及普通文件恢复；真实 pip 仍由 `tests/python.rs` 验证 |
@@ -267,7 +271,7 @@ issue18/19 的样例及独立 golden 使用同一执行器。语法证据不等�
 | 任务、人工验收、provenance 与 Git trailer | `tests/manual.rs`、`tests/provenance.rs`、`tests/case_provenance.rs`、`tests/git_trailers.rs` |
 | Agent 反馈与有界修复闭环 | `tests/feedback.rs`、`tests/agent_loop.rs`、显式 repair/live 目标 |
 | FEEDBACK-WORK-01：延后诊断 JSON 构建，保留按顺序容纳成员的语义 | `repair_feedback::feedback_projection::tests::smaller_later_members_and_checks_survive_an_exhausted_inventory`：跳过超大成员后保留较小成员及标识更短的后续检查，独立超时证据与省略数不变；现有反馈单元/集成测试保持 UTF-8 截断、报告指针、完整命令、过滤及门禁权威。性能比较单独记录实际源码与测量范围。 |
-| 试点封存、授权、证据与接受 | `tests/pilot_*`、`tests/pilot_seal/v8.rs` 到 `v10.rs`、pilot domain 测试 |
+| 试点封存、授权、证据与接受 | `tests/pilot_*`、`tests/pilot_seal/v8.rs` 到 `v10.rs`、pilot domain 测试。`v9_execution_receipts_cannot_reuse_initial_or_model_evidence` 验证不同类型的证据不能复用摘要。`v9_execution_window_includes_the_observed_second_and_rejects_overflow` 验证毫秒上界和溢出处理。 |
 | Decision envelope 与可选判断 | `tests/decision_envelope.rs`、`tests/judgment_provider.rs` |
 
 ## 文档与分发
@@ -372,7 +376,7 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 | 稀疏变更区分短别名与子串、跳过无关修改，密集引用继续受工作量限制 | `sparse_tempfile_calls_skip_substrings_and_unrelated_assignments`、`sparse_constructor_aliases_skip_longer_identifiers_and_inert_edits`、`large_module_selection_is_bounded_even_for_short_names_and_dense_edits` |
 | 构造与定时器别名、条件赋值、字符串与稀疏变更 | `dynamic_browser_calls_resolve_value_bindings_and_static_members`、`dynamic_call_writes_respect_execution_order_and_unknown_assignments`、`timer_callbacks_require_a_known_string_value`、`source_analysis::typescript_calls::tests` |
 | 跨行构造只覆盖构造目标及其实参。仅新增 `new` 时保留原调用链位置 | `split_new_requires_adjacent_tokens_and_keeps_original_locations`、`tests/issue14_rules.rs::sparse_dynamic_calls_keep_later_aliases_shadowing_and_unedited_parse_errors` |
-| Go 导入和调用的位置、休眠调用以及 Go 与 Java 各 1,600 个同级作用域 | `tests/internal_language_rules.rs::many_sibling_scopes_keep_only_the_unshadowed_java_and_go_targets`、`changed_go_imports_review_retained_calls_and_local_shadowing_removes_the_signal`、`source_analysis::language_bindings::tests::filtered_go_nodes_preserve_package_and_sleep_evidence_for_every_changed_line` |
+| Go 导入和调用的位置、休眠调用以及 Go 与 Java 各 1,600 个同级作用域 | `tests/internal_language_rules.rs::many_sibling_scopes_keep_only_the_unshadowed_java_and_go_targets`、`changed_go_imports_review_retained_calls_and_local_shadowing_removes_the_signal`、`source_analysis::go_bindings::tests::filtered_go_nodes_preserve_package_and_sleep_evidence_for_every_changed_line` |
 | 直接调用绑定与 Java 捕获目标 | `tests/issue14_rules.rs::typescript_eval_uses_lexical_values_and_static_global_members`、`tests/issue16_rules.rs::python_default_constructors_and_direct_calls_use_the_enclosing_binding`、`tests/issue16_rules.rs::sparse_python_call_edits_preserve_bindings_and_validate_unedited_syntax`、`module_edits_agree_with_full_binding_resolution_for_each_pair_of_lines`、`examples/guardrail_cli_benchmark.rs::rule_benchmark_rejects_skipped_checks_and_misplaced_findings`、`aliases_observe_complete_outer_scopes_and_local_binding_order`、`tests/issue20_rules.rs::java_finally_follows_internal_handlers_and_explicit_thread_types` 与 `finally_catches_require_a_protected_throw_and_a_covering_type`, `annotation_only_statements_reserve_locals_but_do_not_assign_module_or_class_values`, `script_bindings_and_literal_commands_preserve_references`, `java_timer_receivers_and_imported_constants_obey_their_own_scopes`, `filtered_browser_calls_keep_every_visible_binding_from_the_full_tree`, `explicit_generic_bounds_follow_the_local_java_type_hierarchy` |
 | 3 条 v2 异常规则的头部变化、空处理体与局部跳转目标 | `builtin_rules::language_syntax::tests::exceptions`、`tests/internal_language_rules.rs::exception_reviews_distinguish_code_from_docs_and_local_control_flow` 以及 `fixtures/golden/issue16-*.json`、`issue20-*.json` 原有的通过和违规预期 |
 | 保留的比较对和 SQL 首个参数不因无关编辑重新触发 | `python_review_triggers_are_local_to_the_relevant_operands`，`tests/internal_language_rules.rs::retained_python_findings_do_not_reappear_for_unrelated_argument_changes` |
@@ -469,7 +473,7 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 | 有界 Agent 修复、契约/checkout 变化、求值器协议未完成与不可变交付 | `agent_runtime::host_controller::scenario_tests`、`cli_dispatch::cli::tests::agent_dispatch_keeps_invalid_evaluator_protocol_incomplete_with_retained_ledger`；使用固定可执行协议替身 |
 | 独立负标签、弃权、校准审查优先级、失败尝试与试点矩阵完整性 | `judgment_review::assessment_workflow::tests`、`judgment_review::assessment_workflow::pilot::tests`、`pilot_acceptance::pilot_contracts::tests`、`pilot_acceptance::pilot_workflow::tests`；不自动改变门禁，不宣称真实试点验收 |
 | staged/diff/MR 身份、脏工作区、资源预算、报告与 CLI 边界 | `snapshot::merge_request::tests`、`snapshot::selected_preflight::scenario_tests`、`snapshot::delivery::tests`、`report_evidence::report::comparison_tests`、`report_evidence::render::tests`、二进制 `tests::process_boundary_distinguishes_help_parser_failure_success_and_execution_gap` |
-| 小预算共享路径、跨文件和转义场景保留公开入口真实 16 MiB 边界 | `report_evidence::tool_reports::diagnostic_budget_tests`、`report_evidence::tool_reports::json_budget::tests` |
+| 小预算共享路径、跨文件和转义场景保留公开入口真实 16 MiB 边界 | `report_evidence::tool_reports::diagnostic_budget_tests`、`report_evidence::json_budget::tests` |
 | 子进程组 SIGTERM 不终止 runner；CLI 输出未完成证据并返回 2，随后通过的检查返回 0 | `runner::tests::child_group_sigterm_does_not_terminate_the_runner_or_its_next_command`；集成 `tests/execution.rs::unix::child_group_sigterm_leaves_cli_alive_with_an_incomplete_report_and_exit_two` |
 
 ## 规则健康报告（#85）
@@ -486,6 +490,8 @@ Windows 实际 CI 结果、完整 selfcheck、架构源摘要/行号证据、Car
 覆盖重复和未知语言、合成检查 ID 冲突，并逐行核对矩阵与规则校验所用的注册表。
 
 #81 的 SARIF 输出由 `sarif_preserves_gate_exits_locations_and_artifact_selection` 和 `levels_ranges_and_unlocated_findings_follow_diagnostic_evidence` 验证。#84 的双阈值由 `coverage_floor_target_and_explicit_severity_use_selected_counts` 在交付与仓库两种范围中验证。
+
+`gate_execution::execution_outcome::tests` 验证仅有显式警告或信息时保留失败裁决和覆盖率测量结果，出现阻断性问题或超时时停止提供证据。`tests/coverage.rs::coverage_target_advisories_permit_consumers_while_mixed_findings_block_them` 验证依赖命令是否运行，以及报告是否保留相应诊断。
 
 ### #82 / #83
 

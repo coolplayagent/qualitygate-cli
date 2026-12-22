@@ -1,7 +1,7 @@
 //! Typed coverage observations retained only after the normal report gate validates them.
 use crate::{
     config::{IncrementMode, ReportSpec},
-    report_evidence::{report_sources::Sources, tool_reports::Data},
+    report_evidence::{json_budget::Budget, report_sources::Sources, tool_reports::Data},
     snapshot::Snapshot,
     tool_evidence::contracts::CoverageEvidence,
 };
@@ -12,7 +12,50 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn collect(
+const MAX_COVERAGE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Count each report's encoded bytes before merging. Overlapping observations
+/// or a failed charge invalidate the entire batch for subsequent producers.
+pub(crate) struct Batch {
+    bytes: Budget,
+    pub(crate) evidence: Option<CoverageEvidence>,
+}
+
+impl Default for Batch {
+    fn default() -> Self {
+        Self {
+            bytes: Budget::with_message(
+                MAX_COVERAGE_BYTES,
+                "Combined typed coverage exceeds 32 MiB",
+            ),
+            evidence: None,
+        }
+    }
+}
+
+impl Batch {
+    pub(crate) fn observe(
+        &mut self,
+        data: &Data,
+        spec: &ReportSpec,
+        snapshot: &Snapshot,
+        workspace: &Path,
+        producer: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if let Some(next) = collect(data, spec, snapshot, workspace, producer, bytes)? {
+            self.append(next)?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, next: CoverageEvidence) -> Result<()> {
+        self.bytes.charge(&next)?;
+        merge(&mut self.evidence, next)
+    }
+}
+
+fn collect(
     data: &Data,
     spec: &ReportSpec,
     snapshot: &Snapshot,
@@ -26,7 +69,7 @@ pub fn collect(
     let mut sources = Sources::new(snapshot, workspace);
     let mut lines: BTreeMap<String, BTreeMap<usize, u64>> = BTreeMap::new();
     let started = Instant::now();
-    let mut remaining = 32 * 1024 * 1024usize;
+    let mut remaining = MAX_COVERAGE_BYTES;
     ensure!(
         data.coverage.len() <= 50_000,
         "Typed coverage inventory exceeds 50000 records"
@@ -58,20 +101,21 @@ pub fn collect(
             bail!("Duplicate typed coverage line");
         }
     }
+    let digest = crate::snapshot::digest(bytes);
     Ok(Some(CoverageEvidence {
         producer: producer.into(),
         snapshot_digest: snapshot.identity.content_digest.clone(),
-        artifact_digests: vec![crate::snapshot::digest(bytes)],
+        artifact_digests: vec![digest.clone()],
         inputs: if spec.from_stdout {
             BTreeMap::new()
         } else {
-            BTreeMap::from([(spec.path.clone(), crate::snapshot::digest(bytes))])
+            BTreeMap::from([(spec.path.clone(), digest)])
         },
         lines,
     }))
 }
 
-pub fn merge(target: &mut Option<CoverageEvidence>, next: CoverageEvidence) -> Result<()> {
+fn merge(target: &mut Option<CoverageEvidence>, next: CoverageEvidence) -> Result<()> {
     let Some(current) = target else {
         *target = Some(next);
         return Ok(());
@@ -93,6 +137,55 @@ pub fn merge(target: &mut Option<CoverageEvidence>, next: CoverageEvidence) -> R
 mod tests {
     use super::*;
     use crate::report_evidence::tool_reports::CoverageLine;
+
+    #[test]
+    fn combined_coverage_enforces_the_real_thirty_two_mib_limit() {
+        let mut batch = Batch::default();
+        // Two JSON quotation marks complete each 32 KiB chunk.
+        let chunk = "x".repeat(32 * 1024 - 2);
+        for _ in 0..1024 {
+            batch.bytes.charge(&chunk).unwrap();
+        }
+        let error = batch.bytes.charge(&0).unwrap_err();
+        assert_eq!(error.to_string(), "Combined typed coverage exceeds 32 MiB");
+    }
+
+    #[test]
+    fn combined_coverage_counts_escaped_bytes_before_merging_each_report() {
+        let observation = |line| CoverageEvidence {
+            producer: "analysis".into(),
+            snapshot_digest: "snapshot".into(),
+            artifact_digests: vec![format!("report-{line}")],
+            inputs: BTreeMap::new(),
+            lines: BTreeMap::from([("src/escaped\".rs".into(), BTreeMap::from([(line, 1)]))]),
+        };
+        let first = observation(1);
+        let second = observation(2);
+        let exact =
+            serde_json::to_vec(&first).unwrap().len() + serde_json::to_vec(&second).unwrap().len();
+        let bounded = |limit| Batch {
+            bytes: Budget::with_message(limit, "coverage exhausted"),
+            evidence: None,
+        };
+        let mut short = bounded(exact - 1);
+        short.append(first.clone()).unwrap();
+        assert!(
+            short
+                .append(second.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("coverage exhausted")
+        );
+        assert_eq!(short.evidence.unwrap().lines, first.lines);
+
+        let mut fits = bounded(exact);
+        fits.append(first).unwrap();
+        fits.append(second).unwrap();
+        let combined = fits.evidence.unwrap();
+        assert_eq!(combined.lines["src/escaped\".rs"].len(), 2);
+        assert_eq!(combined.artifact_digests, ["report-1", "report-2"]);
+    }
+
     #[test]
     fn typed_coverage_keeps_zero_hits_separate_from_missing_and_preserves_input_identity() {
         let root = tempfile::tempdir().unwrap();

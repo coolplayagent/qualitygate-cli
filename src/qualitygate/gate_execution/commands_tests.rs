@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::Verdict;
 use serde_json::json;
 
 fn check(argv: &[&str]) -> CommandCheck {

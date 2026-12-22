@@ -49,6 +49,7 @@ pub use crate::gate_execution::workflow::*;
 #[path = "contract_tests/application_policy.rs"]
 mod project_policy_tests;
 
+#[cfg(test)]
 pub(crate) use crate::domain::*;
 #[cfg(test)]
 pub(crate) use crate::{config, snapshot};

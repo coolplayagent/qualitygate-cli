@@ -7,7 +7,7 @@ const TEXT_LIMIT: usize = 240;
 pub(crate) fn render(
     report: &Report,
     artifact: Option<Artifact>,
-    format: crate::interfaces::cli::Format,
+    format: crate::interfaces::render::Format,
 ) -> anyhow::Result<String> {
     let mut truncated =
         report.diagnostics.len() > DETAIL_LIMIT || report.next_steps.len() > DETAIL_LIMIT;
@@ -84,7 +84,7 @@ mod tests {
                 Vec::new(),
             ));
             report.finalize();
-            let output = render(&report, None, crate::interfaces::cli::Format::Json).unwrap();
+            let output = render(&report, None, crate::interfaces::render::Format::Json).unwrap();
             let mut summary: serde_json::Value = serde_json::from_str(&output).unwrap();
             crate::config::preflight_schema::validate_doctor_summary(&summary).unwrap();
             assert_eq!(summary["exit_code"], 2);
@@ -114,7 +114,7 @@ mod tests {
                 command: None,
             });
         }
-        let output = render(&report, None, crate::interfaces::cli::Format::Json).unwrap();
+        let output = render(&report, None, crate::interfaces::render::Format::Json).unwrap();
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
         assert_eq!(value["counts"]["diagnostics"], 100);
         assert_eq!(value["counts"]["next_steps"], 100);

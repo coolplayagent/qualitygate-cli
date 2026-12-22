@@ -138,3 +138,59 @@ fn v9_receipt_duration_feeds_the_sealed_time_budget() {
             .contains("Attempt budget")
     );
 }
+
+#[test]
+fn v9_execution_receipts_cannot_reuse_initial_or_model_evidence() {
+    let (mut manifest, _) = observed();
+    let initial = manifest.assignments[0]
+        .initial_report
+        .as_ref()
+        .unwrap()
+        .digest
+        .clone();
+    let first = &manifest.observations[0].attempts[0];
+    let model = first
+        .model_evidence
+        .as_ref()
+        .unwrap()
+        .artifact
+        .digest
+        .clone();
+    for digest in [initial, model] {
+        manifest.observations[0].attempts[0]
+            .execution_evidence
+            .as_mut()
+            .unwrap()
+            .artifact
+            .digest = digest;
+        let error = validate(&manifest).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Invalid pilot execution capture"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn v9_execution_window_includes_the_observed_second_and_rejects_overflow() {
+    let (mut manifest, _) = observed();
+    let observed_at = manifest.observations[0].observed_at;
+    let last_ms = observed_at * 1000 + 999;
+    for (end, valid) in [(last_ms, true), (last_ms + 1, false)] {
+        let attempt = &mut manifest.observations[0].attempts[1];
+        let capture = &mut attempt.execution_evidence.as_mut().unwrap().capture;
+        capture.ended_at_ms = end;
+        capture.started_at_ms = end - attempt.elapsed_ms;
+        assert_eq!(validate(&manifest).is_ok(), valid, "end {end}");
+    }
+    let (mut manifest, _) = observed();
+    manifest.observations[0].observed_at = u64::MAX;
+    assert!(
+        validate(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("chronology")
+    );
+}
