@@ -2,6 +2,32 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn tree_digests_match_serial_framing_for_empty_and_mode_only_changes() {
+    let file = File {
+        bytes: vec![7; MAX_FILE_BYTES],
+        executable: false,
+    };
+    let base = BTreeMap::from([("a".into(), file.clone()), ("b".into(), file)]);
+    let mut target = base.clone();
+    let before = content_digest(&base);
+    let mut acquisition = limits::Acquisition::new(&Default::default()).unwrap();
+    for executable in [false, true] {
+        target.get_mut("b").unwrap().executable = executable;
+        let changes = compare_files(&base, &target);
+        assert_eq!(changes.is_empty(), !executable);
+        let after = content_digest(&target);
+        assert_eq!(before != after, executable);
+        for jobs in [1, 2, 4] {
+            acquisition.options.jobs = jobs;
+            let digests = tree_digests(&base, &target, &changes, &acquisition).unwrap();
+            assert_eq!(digests, (before.clone(), after.clone()));
+        }
+    }
+    acquisition.deadline = std::time::Instant::now();
+    assert!(tree_digests(&base, &target, &compare_files(&base, &target), &acquisition).is_err());
+}
+
+#[test]
 fn streamed_verification_matches_the_original_wire_identity() {
     let changes = BTreeMap::from([
         (
@@ -206,6 +232,152 @@ async fn repository() -> tempfile::TempDir {
 }
 
 #[tokio::test]
+async fn final_comparison_rereads_all_paths_and_preserves_scope_and_failures() {
+    let repo = repository().await;
+    let root = repo.path();
+    let selection = Selection::Worktree {
+        base: "HEAD".into(),
+    };
+    let options = CaptureOptions {
+        scope: crate::domain::check_scope::CheckScope::Delivery,
+        path_filter: Some("file.txt".into()),
+        exclude: vec!["output/**".into()],
+        protected_paths: vec!["file.txt".into()],
+        ..Default::default()
+    };
+    let other = root.join("other.bin");
+    std::fs::write(&other, b"a\0b").unwrap();
+    std::fs::write(root.join("notes.pdf"), "excluded").unwrap();
+    let original = Arc::new(
+        capture_with_options(root, &selection, &options)
+            .await
+            .unwrap(),
+    );
+    let verify = |options: &CaptureOptions| {
+        let options = options.clone();
+        let original = Arc::clone(&original);
+        let selection = &selection;
+        async move { source_unchanged(root, selection, &options, original).await }
+    };
+    assert!(verify(&options).await.unwrap());
+    std::fs::write(root.join("notes.pdf"), "still excluded").unwrap();
+    assert!(verify(&options).await.unwrap());
+    std::fs::write(root.join("another.pdf"), "new excluded path").unwrap();
+    assert!(!verify(&options).await.unwrap());
+    std::fs::remove_file(root.join("another.pdf")).unwrap();
+    for changed in [
+        CaptureOptions {
+            path_filter: None,
+            ..options.clone()
+        },
+        CaptureOptions {
+            protected_paths: vec![],
+            ..options.clone()
+        },
+        CaptureOptions {
+            exclude: vec![],
+            ..options.clone()
+        },
+        CaptureOptions {
+            scope: crate::domain::check_scope::CheckScope::Repository,
+            ..options.clone()
+        },
+        CaptureOptions {
+            unstructured_documents: crate::domain::resource_exclusions::Policy {
+                retain: vec!["unused.pdf".into()],
+                ..Default::default()
+            },
+            ..options.clone()
+        },
+    ] {
+        assert!(!verify(&changed).await.unwrap());
+    }
+    // An unchanged count and length, or a path outside feedback selection,
+    // cannot hide a new input or a byte change.
+    let renamed = root.join("moved.bin");
+    std::fs::rename(&other, &renamed).unwrap();
+    assert!(!verify(&options).await.unwrap());
+    std::fs::remove_file(&renamed).unwrap();
+    assert!(!verify(&options).await.unwrap());
+    std::fs::write(&other, b"b\0a").unwrap();
+    assert!(!verify(&options).await.unwrap());
+    std::fs::write(&other, b"a\0b").unwrap();
+    assert!(verify(&options).await.unwrap());
+    let insufficient = CaptureOptions {
+        max_bytes: 2,
+        ..options.clone()
+    };
+    assert!(
+        verify(&insufficient)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Snapshot exceeds")
+    );
+    let expired = CaptureOptions {
+        timeout: std::time::Duration::from_nanos(1),
+        ..options
+    };
+    assert!(
+        verify(&expired)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("timed out")
+    );
+}
+
+#[tokio::test]
+async fn final_comparison_checks_index_modes_and_reresolves_commits_with_identical_files() {
+    let repo = repository().await;
+    let root = repo.path();
+    let original = resolve_commit(root, "HEAD").await.unwrap();
+    std::fs::copy(root.join("file.txt"), root.join("alias.txt")).unwrap();
+    run_git(root, &["add", "."], None).await.unwrap();
+    let options = CaptureOptions::default();
+    let index = Arc::new(capture(root, &Selection::Staged).await.unwrap());
+    let same_index = || source_unchanged(root, &Selection::Staged, &options, Arc::clone(&index));
+    std::fs::write(root.join("alias.txt"), "dirty\n").unwrap();
+    assert!(same_index().await.unwrap());
+    let chmod = if index.files["alias.txt"].executable {
+        "--chmod=-x"
+    } else {
+        "--chmod=+x"
+    };
+    run_git(root, &["update-index", chmod, "alias.txt"], None)
+        .await
+        .unwrap();
+    assert!(!same_index().await.unwrap());
+    run_git(root, &["commit", "-qm", "two paths"], None)
+        .await
+        .unwrap();
+    let diff = Selection::Diff {
+        base: original,
+        head: "HEAD".into(),
+    };
+    let committed = Arc::new(capture(root, &diff).await.unwrap());
+    let same_diff = || source_unchanged(root, &diff, &options, Arc::clone(&committed));
+    assert!(same_diff().await.unwrap());
+    run_git(
+        root,
+        &["commit", "--allow-empty", "-qm", "same files"],
+        None,
+    )
+    .await
+    .unwrap();
+    let moved = capture(root, &diff).await.unwrap();
+    assert_eq!(
+        committed.identity.content_digest,
+        moved.identity.content_digest
+    );
+    assert_eq!(
+        committed.identity.verification_digest,
+        moved.identity.verification_digest
+    );
+    assert!(!same_diff().await.unwrap());
+}
+
+#[tokio::test]
 async fn derived_baseline_preserves_binding_and_isolates_shared_execution_inputs() {
     use std::sync::Arc;
     let root = repository().await;
@@ -313,7 +485,7 @@ async fn revision_pins_expire_between_acquisitions_and_cannot_be_raw_tree_argume
     let acquisition = limits::Acquisition::new(&CaptureOptions::default()).unwrap();
     for invalid in ["HEAD", "--help", "abcd", &"g".repeat(40)] {
         assert!(
-            git::resolved_tree(root, invalid, &acquisition)
+            git::read_tree(root, invalid, &acquisition, Capture)
                 .await
                 .is_err()
         );
@@ -726,6 +898,7 @@ async fn oversized_committed_objects_fail_preflight_and_worktree_limits_are_boun
 #[tokio::test]
 async fn git_and_worktree_readers_share_the_acquisition_limit_and_release_on_cancellation() {
     let root = repository().await;
+    let base = git::resolve_commit(root.path(), "HEAD").await.unwrap();
     let acquisition = limits::Acquisition::new(&CaptureOptions {
         jobs: 1,
         ..CaptureOptions::default()
@@ -735,9 +908,11 @@ async fn git_and_worktree_readers_share_the_acquisition_limit_and_release_on_can
     for index in [true, false] {
         let read = async {
             if index {
-                git::read_index(root.path(), &acquisition).await
+                let [_, target] =
+                    git::read_pair(root.path(), &base, None, &acquisition, Capture).await?;
+                Ok(target)
             } else {
-                worktree::read(root.path(), &acquisition).await
+                worktree::read(root.path(), &acquisition, Capture).await
             }
         };
         // Occupying the same semaphore must block both readers even though
@@ -749,10 +924,10 @@ async fn git_and_worktree_readers_share_the_acquisition_limit_and_release_on_can
         );
     }
     drop(held);
-    let (index, worktree) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let ([_, index], worktree) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         tokio::try_join!(
-            git::read_index(root.path(), &acquisition),
-            worktree::read(root.path(), &acquisition)
+            git::read_pair(root.path(), &base, None, &acquisition, Capture),
+            worktree::read(root.path(), &acquisition, Capture)
         )
     })
     .await

@@ -1,6 +1,6 @@
 //! Bounded parallel filesystem reads with cooperative cancellation.
 
-use super::{File, MAX_FILES, limits::Acquisition, run_git};
+use super::{File, MAX_FILES, ReadFile, Side, limits::Acquisition, run_git};
 use anyhow::{Result, bail};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,7 +20,11 @@ impl Drop for Cancel {
     }
 }
 
-pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTreeMap<String, File>> {
+pub(super) async fn read<R: ReadFile>(
+    root: &Path,
+    acquisition: &Acquisition,
+    reader: R,
+) -> Result<BTreeMap<String, R::Output>> {
     let args = super::git::inventory_args(
         vec![
             "ls-files",
@@ -32,26 +36,27 @@ pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTree
         &acquisition.options,
     );
     let listing = run_git(root, &args, None).await?;
-    let selected = acquisition.selector()?;
-    let bootstrap = acquisition.options.include.is_some();
+    let filtering = acquisition.clone();
     let deadline = acquisition.deadline;
     let names = tokio::task::spawn_blocking(move || -> Result<_> {
+        let selected = filtering.selector()?;
+        let bootstrap = filtering.options.include.is_some();
         let names: BTreeSet<_> = listing
             .split(|byte| *byte == 0)
             .filter(|entry| !entry.is_empty())
             .map(|entry| {
                 super::changes::check_deadline(Some(deadline))?;
-                Ok(String::from_utf8(entry.to_vec())?)
+                Ok(std::str::from_utf8(entry)?)
             })
             .collect::<Result<_>>()?;
         if !bootstrap && names.len() > MAX_FILES {
             bail!("Snapshot exceeds {MAX_FILES} files");
         }
-        let mut retained = Vec::new();
+        let mut retained = Vec::with_capacity(names.len().min(MAX_FILES));
         for path in names {
             super::changes::check_deadline(Some(deadline))?;
-            if selected(&path)? {
-                retained.push(path);
+            if selected(path)? {
+                retained.push(path.to_owned());
             }
         }
         if retained.len() > MAX_FILES {
@@ -62,13 +67,12 @@ pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTree
     .await??;
     let cancel = Cancel(Arc::new(AtomicBool::new(false)));
     let total = Arc::new(AtomicUsize::new(0));
-    let mut pending = names.chunks(64);
+    let mut pending = names.into_iter();
     let mut tasks = tokio::task::JoinSet::new();
-    let mut files = BTreeMap::new();
+    let mut files = Vec::with_capacity(pending.len());
     loop {
-        while tasks.len() < acquisition.options.jobs {
-            let Some(names) = pending.next() else { break };
-            let names = names.to_vec();
+        while tasks.len() < acquisition.options.jobs && pending.len() != 0 {
+            let names: Vec<_> = pending.by_ref().take(64).collect();
             let (root, total, stopped, permits, budget) = (
                 root.to_owned(),
                 total.clone(),
@@ -78,18 +82,25 @@ pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTree
             );
             let deadline = acquisition.deadline;
             let file_budget = acquisition.options.max_file_bytes;
+            let reader = reader.clone();
             tasks.spawn(async move {
                 let permit = permits.acquire_owned().await?;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    let mut files = BTreeMap::new();
+                    let mut files = Vec::with_capacity(names.len());
                     for name in names {
                         super::changes::check_deadline(Some(deadline))?;
                         if stopped.load(Ordering::Relaxed) {
                             bail!("Snapshot acquisition cancelled");
                         }
                         if let Some(file) = read_file(&root, &name, &total, budget, file_budget)? {
-                            files.insert(name, file);
+                            let result = reader.receive(
+                                Side::Target,
+                                &name,
+                                file.executable,
+                                file.bytes.into(),
+                            );
+                            files.push((name, result));
                         }
                     }
                     Ok::<_, anyhow::Error>(files)
@@ -102,7 +113,14 @@ pub(super) async fn read(root: &Path, acquisition: &Acquisition) -> Result<BTree
         };
         files.extend(result??);
     }
-    Ok(files)
+    // Git's inventory was deduplicated before reading. Build one sorted
+    // result off the async worker, independent of chunk completion order.
+    tokio::task::spawn_blocking(move || {
+        let files = files.into_iter().collect();
+        super::changes::check_deadline(Some(deadline))?;
+        Ok(files)
+    })
+    .await?
 }
 
 fn read_file(

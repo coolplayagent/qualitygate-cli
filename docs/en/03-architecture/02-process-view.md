@@ -63,12 +63,33 @@ worker. Both constructors inspect the materialized bytes, mode and file stamps
 before accepting the guard. Later verification still latches the first failure,
 even if a command restores the original content.
 
-The policy and task bootstrap can ask Git for one or two literal filenames.
-Globs and the delivery capture retain the full inventory. Buffered Git reads
-check every blob header, size and terminator under the original batch and
-stream limits. The verification digest streams the same JSON field order
-and line sets into SHA-256. The final source capture resolves the refs and
-reads both trees afresh.
+Policy and task bootstrap can ask Git for one or two literal filenames.
+Globs and delivery capture retain the full inventory. Bootstrap resolves
+built-in defaults once, or waits for the selected project rule files.
+Execution loads a fresh catalog from its selected policy inputs. An active
+policy uses its authenticated frozen catalog.
+
+Within each acquisition Git reads each distinct blob ID once for sizing and
+once for content, even across the base and index or two commits. Each path
+keeps its own executable bit and counts against its tree's file and byte
+limits. All sizes must fit before content requests begin. Buffered reads
+check each blob header, size and terminator under the batch and stream limits.
+The working tree always supplies its own bytes.
+
+Change mapping walks the sorted trees together and pairs equal-content
+renames in path order. Identical trees share one framed content digest.
+When both changed trees contain at least 4 MiB and two reader slots are
+available, their hashes run concurrently after the reads finish. The
+verification digest keeps the original JSON field order and line sets.
+
+Final verification resolves the refs again and rereads both trees under
+fresh acquisition limits. Workers compare each path, executable bit and
+file body directly with the immutable capture and retain the result per
+path. The check also compares both inventories, commit messages, merge
+request identity, scope, filters and exclusions. Exact equality preserves
+the original change mapping and digest inputs without retaining another
+pair of source trees. Changes invalidate the result. A read error or
+timeout leaves verification incomplete.
 
 Materialization and direct input validation use at most four workers. They
 take batches of up to 128 files from the same ordered inventory, then join
@@ -79,7 +100,11 @@ path checks each component again. Reads verify the actual opened handle.
 
 Sequential commands share dependency digests from one immutable snapshot.
 Every command still collects its own executable identities, configured
-version probes, exit status, logs and report evidence. The end of one
+version probes, exit status, logs and report evidence. Each probe checks
+its executable before and after running. At a single command verification
+point, the same program name in the same working directory needs one fresh
+identity read. All recorded paths, digests and sizes for that name must
+agree. The next verification reads the executables again. The end of one
 command can also serve as the start of the next when the same guard consumes
 its single-use proof immediately, with continuous observation. An intervening
 check, an invalid input, a delayed handoff or loss of observation prevents

@@ -75,7 +75,8 @@ pub(crate) async fn collect_until(
     deadline: Option<std::time::Instant>,
 ) -> Result<Vec<ToolEvidence>> {
     let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
-    let mut evidence = Vec::new();
+    let mut evidence = Vec::with_capacity(check.tools.len());
+    let key = if baseline { "baseline_tools" } else { "tools" };
     for (index, tool) in check.tools.iter().enumerate() {
         let mut inputs = BTreeMap::new();
         for path in &tool.inputs {
@@ -129,7 +130,7 @@ pub(crate) async fn collect_until(
         } else {
             String::new()
         };
-        evidence.push(ToolEvidence {
+        let observed = ToolEvidence {
             id: tool.id.clone(),
             argv: tool.argv.clone(),
             resolved_argv,
@@ -145,11 +146,23 @@ pub(crate) async fn collect_until(
             stdout,
             stderr,
             snapshot_digest: snapshot.identity.content_digest.clone(),
-        });
-        result.metadata.insert(
-            if baseline { "baseline_tools" } else { "tools" }.into(),
-            serde_json::to_value(&evidence)?,
-        );
+        };
+        // Publish each completed attempt immediately. A later failure must
+        // retain earlier probes without serializing the entire prefix again.
+        let value = serde_json::to_value(&observed)?;
+        if index == 0 {
+            result
+                .metadata
+                .insert(key.into(), serde_json::Value::Array(vec![value]));
+        } else {
+            result
+                .metadata
+                .get_mut(key)
+                .and_then(serde_json::Value::as_array_mut)
+                .context("Missing prior tool probe evidence")?
+                .push(value);
+        }
+        evidence.push(observed);
         result.metadata.insert(
             "tool_capture_error".into(),
             serde_json::json!(output.capture_error),
@@ -227,22 +240,51 @@ pub(crate) fn validate_pins(check: &CommandCheck, tools: &[ToolEvidence]) -> Res
     Ok(())
 }
 
+/// One fresh read per program spelling in this working directory at this
+/// boundary. Nothing survives the call. Each individual version probe still
+/// resolves and hashes its executable immediately before and after it runs.
 pub(crate) async fn verify(
     check: &CommandCheck,
     workspace: &Path,
+    command: &Artifact,
     evidence: &[ToolEvidence],
+    changed: &str,
 ) -> Result<()> {
     let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
-    for tool in evidence {
-        let current = runner::identity::executable(&tool.argv[0], &cwd).await?;
-        if current.path != tool.executable.path || current.digest != tool.executable.digest {
-            bail!(
-                "Tool executable changed during command execution: {}",
-                tool.id
-            );
+    let program = check.argv.first().context("Missing command executable")?;
+    let tools = async {
+        let mut expected = BTreeMap::from([(program, command)]);
+        for tool in evidence {
+            let name = tool.argv.first().context("Missing tool executable")?;
+            if tool.cwd != check.cwd {
+                bail!(
+                    "Tool working directory changed during command execution: {}",
+                    tool.id
+                );
+            }
+            let matches = if let Some(prior) = expected.get(name) {
+                **prior == tool.executable
+            } else {
+                let current = runner::identity::executable(name, &cwd).await?;
+                expected.insert(name, &tool.executable);
+                current == tool.executable
+            };
+            if !matches {
+                bail!(
+                    "Tool executable changed during command execution: {}",
+                    tool.id
+                );
+            }
         }
+        Ok(())
+    };
+    // At most two blocking reads overlap. Check the command first even if
+    // an independent tool finishes earlier or fails concurrently.
+    let (current, tools) = tokio::join!(runner::identity::executable(program, &cwd), tools);
+    if current? != *command {
+        bail!("{changed}");
     }
-    Ok(())
+    tools
 }
 
 pub(crate) fn comparable(current: &serde_json::Value, baseline: &[ToolEvidence]) -> Result<()> {

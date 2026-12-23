@@ -107,13 +107,14 @@ pub(crate) async fn finalize(
                 .iter()
                 .find(|check| &check.id == id)
                 .context("Producer plan is unavailable")?;
-            let cwd = paths::confined_async(workspace, Path::new(&check.cwd)).await?;
-            let actual = crate::runner::identity::executable(&check.argv[0], &cwd).await?;
-            ensure!(
-                actual.digest == receipt.command.digest && actual.path == receipt.command.path,
-                "Producer executable changed after fact collection"
-            );
-            super::tool_evidence::verify(check, workspace, &receipt.tools).await?;
+            super::tool_evidence::verify(
+                check,
+                workspace,
+                &receipt.command,
+                &receipt.tools,
+                "Producer executable changed after fact collection",
+            )
+            .await?;
             for artifact in &receipt.artifacts {
                 let actual = crate::runner::identity::evidence(Path::new(&artifact.path)).await?;
                 ensure!(

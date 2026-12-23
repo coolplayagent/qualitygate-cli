@@ -58,7 +58,7 @@ pub(crate) async fn prepare(
     bootstrap.exclude.clear();
     // Read the selected task in the same bounded bootstrap as the policy.
     // Its tool inputs can themselves have default-excluded suffixes.
-    let (config, contract) = if let Some(active) = active {
+    let (config, contract, builtins) = if let Some(active) = active {
         let contract = if let Some(path) = &options.task {
             let selected = active.retained_task(path)?;
             let root = options.root.clone();
@@ -69,7 +69,7 @@ pub(crate) async fn prepare(
         } else {
             None
         };
-        (active.config.clone(), contract)
+        (active.config.clone(), contract, None)
     } else {
         let files = if let Some(reference) = &options.policy_ref {
             snapshot::read_commit_with_options(&options.root, reference, &bootstrap).await?
@@ -88,7 +88,7 @@ pub(crate) async fn prepare(
                     path: configuration,
                 },
             )?;
-            let config = config::parse(&file.bytes)?;
+            let (config, builtins) = config::parse_for_capture(&file.bytes)?;
             let contract = task
                 .as_ref()
                 .map(|path| {
@@ -98,7 +98,7 @@ pub(crate) async fn prepare(
                     config::parse_task(&file.bytes)
                 })
                 .transpose()?;
-            Ok((config, contract))
+            Ok((config, contract, builtins))
         })
         .await??
     };
@@ -115,38 +115,35 @@ pub(crate) async fn prepare(
     }
     // Resolve custom rule sources before applying default resource exclusions.
     // These bounded inputs cannot be filtered by suffix during bootstrap.
-    let catalog = if let Some(active) = active {
+    let (config, catalog) = if let Some(active) = active {
         let frozen = active.frozen.clone();
-        let configuration = config.clone();
-        tokio::task::spawn_blocking(move || {
-            frozen.resolve(&configuration).map(|(_, catalog)| catalog)
-        })
-        .await??
+        tokio::task::spawn_blocking(move || frozen.resolve(&config)).await??
+    } else if let Some(catalog) = builtins {
+        (config, catalog)
     } else {
-        let mut inputs = std::collections::BTreeMap::new();
-        if let Some(directory) = config::catalog::project_rules_directory(&config) {
-            bootstrap.include = Some(vec![format!("{}/**", globset::escape(directory))]);
-            inputs = if let Some(reference) = &options.policy_ref {
-                snapshot::read_commit_with_options(&options.root, reference, &bootstrap).await?
-            } else {
-                snapshot::capture_resolved(
-                    &options.root,
-                    &options.selection,
-                    &bootstrap,
-                    comparison.clone(),
-                )
-                .await?
-                .files
-            };
-        }
-        let configuration = config.clone();
-        tokio::task::spawn_blocking(move || {
-            config::catalog::Catalog::load(
-                &configuration,
+        let directory = config::catalog::project_rules_directory(&config)
+            .context("Project rule directory missing during policy bootstrap")?;
+        bootstrap.include = Some(vec![format!("{}/**", globset::escape(directory))]);
+        let inputs = if let Some(reference) = &options.policy_ref {
+            snapshot::read_commit_with_options(&options.root, reference, &bootstrap).await?
+        } else {
+            snapshot::capture_resolved(
+                &options.root,
+                &options.selection,
+                &bootstrap,
+                comparison.clone(),
+            )
+            .await?
+            .files
+        };
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let catalog = config::catalog::Catalog::load(
+                &config,
                 inputs
                     .iter()
                     .map(|(path, file)| (path.as_str(), file.bytes.as_slice())),
-            )
+            )?;
+            Ok((catalog.resolve(&config)?, catalog))
         })
         .await??
     };
@@ -155,7 +152,6 @@ pub(crate) async fn prepare(
         .clone();
     let task = options.task.clone();
     let (config, protected_paths) = tokio::task::spawn_blocking(move || {
-        let config = catalog.resolve(&config)?;
         let protected = snapshot_inputs::resolved_with_task(
             &config,
             &catalog,
@@ -163,9 +159,9 @@ pub(crate) async fn prepare(
             task.as_deref(),
             contract.as_ref(),
         );
-        Ok::<_, anyhow::Error>((config, protected))
+        (config, protected)
     })
-    .await??;
+    .await?;
     options.snapshot_options.protected_paths = protected_paths;
     options.snapshot_options.unstructured_documents = config.unstructured_documents.clone();
     options.snapshot_options.exclude = config.exclude.clone();

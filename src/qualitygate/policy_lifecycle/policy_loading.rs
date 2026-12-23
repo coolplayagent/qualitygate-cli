@@ -62,14 +62,12 @@ async fn load_inner(
                 path: options.config.clone(),
             }
         })?;
-        let config = config::parse(&file.bytes)?;
-        let catalog = ExecutionCatalog::load(
-            &config,
+        let (config, catalog) = config::parse_for_execution(
+            &file.bytes,
             selected
                 .iter()
                 .map(|(path, file)| (path.as_str(), file.bytes.as_slice())),
         )?;
-        let config = catalog.resolve(&config)?;
         let task_file = options
             .task
             .as_ref()

@@ -127,6 +127,8 @@ Bazel 的 `adapters_unit_tests` 目标使用生产环境的单文件两秒时限
 
 端到端测量先分别用 `cargo build --release --locked --bin qualitygate` 构建两个可信的二进制文件。
 记录源码、构建参数、可执行文件摘要及主机负载，使用同一个测试程序执行下列命令。
+这项对照要求两次构建的包版本相同。策略的规则摘要包含引擎版本，
+即使只调整包版本，证据也会变化，基准程序会拒绝这组样本。
 
 ```bash
 cargo run --release --locked --example guardrail_cli_benchmark -- \
@@ -140,6 +142,26 @@ cargo run --release --locked --example guardrail_cli_benchmark -- \
 执行前后的输入、原始 XML 字节及诊断数量。完整 JSON 须与原件一致，反馈须指向大小与摘要一致的
 原件。任何不符都使测量失败。每次 CLI 运行限时
 60 秒，预热 3 对后采样 31 对，分别报告中位数和最近秩法 p95。该合成测量不能推出真实项目的耗时。
+
+在四个临时仓库中可以按同样的方法测量一次完整交付检查的开销。每个仓库都有一处已暂存的编辑，
+工作区与暂存区一致。基准分别运行两种选择器，将快照读取并发数设为四。
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --snapshots "$CONTROL_CLI" "$CANDIDATE_CLI"
+```
+
+| 负载 | 编辑前的文件，另有策略文件 | 命令 |
+| --- | --- | --- |
+| `startup` | 一个 64 字节的文件 | 无 |
+| `large-blobs` | 96 个内容各异的文件，合计 180 MiB | 无 |
+| `repeated-blobs` | 18,000 个内容相同的 2 KiB 文件 | 无 |
+| `eight-commands` | 18,000 个内容各异的 2 KiB 文件 | 八次 `git hash-object`，每次独立探测 `git --version` |
+
+每个样本都必须通过编辑路径上的必需换行符检查。基准核对预期内容摘要、落盘报告、完整计划、
+范围、策略及两个快照摘要。含命令的场景还要验证可执行文件身份、输入校验结果，
+并用计时区间外取得的 Git 输出核对全部 32 份独立日志。保留原始样本，同时记录临时目录
+所在文件系统、可用 CPU 数和 Git 版本。实际项目的构建和测试耗时可查阅该项目的完整报告。
 
 按同样的配对和计时方式测量规则检查。
 

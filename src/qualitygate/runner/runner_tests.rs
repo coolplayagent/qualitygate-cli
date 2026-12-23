@@ -1,5 +1,27 @@
 use super::*;
 
+#[tokio::test]
+async fn stdout_reservation_neither_truncates_replies_nor_raises_stream_limits() {
+    let root = tempfile::tempdir().unwrap();
+    let argv = ["git".to_owned(), "--version".to_owned()];
+    let overrides = std::collections::BTreeMap::new();
+    let run = |capacity| {
+        capture_with_stdout_capacity(
+            &argv,
+            root.path(),
+            None,
+            Duration::from_secs(5),
+            &overrides,
+            capacity,
+        )
+    };
+    let reserved = run(4096).await.unwrap();
+    assert!(reserved.stdout.capacity() >= 4096);
+    assert!(reserved.stdout.starts_with(b"git version "));
+    assert_eq!(run(1).await.unwrap().stdout, reserved.stdout);
+    assert!(run(MAX_OUTPUT_BYTES + 1).await.is_err());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn scoped_environment_does_not_modify_subsequent_processes_and_rejects_oversized_inputs() {

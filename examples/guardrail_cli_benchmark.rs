@@ -16,6 +16,8 @@ use tokio::io::AsyncReadExt;
 
 #[path = "guardrail_cli_benchmark/shell.rs"]
 mod shell;
+#[path = "guardrail_cli_benchmark/snapshots.rs"]
+mod snapshots;
 
 const ASSETS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -88,6 +90,8 @@ async fn commit_fixture(root: &Path) -> Result<()> {
             "user.name=Fixture",
             "-c",
             "user.email=fixture@example.invalid",
+            "-c",
+            "gc.auto=0",
             "commit",
             "-qm",
             "baseline",
@@ -653,6 +657,7 @@ impl RuleSuite {
 
 async fn compare_rules(binaries: &[Artifact; 2], mode: &str) -> Result<()> {
     let suites: &[(RuleSuite, &str)] = match mode {
+        "--snapshots" => return snapshots::run(binaries).await,
         "--bindings" => &[(RuleSuite::Bindings, "python-bindings")],
         "--browser" => &[(RuleSuite::BrowserGlobals, "browser-globals")],
         "--mixed" => &[(RuleSuite::MixedTypeScript, "mixed-typescript")],
@@ -743,6 +748,7 @@ async fn main() -> Result<()> {
                 || matches!(
                     args[0].as_str(),
                     "--rules"
+                        | "--snapshots"
                         | "--bindings"
                         | "--sparse-syntax"
                         | "--calls"
@@ -760,14 +766,9 @@ async fn main() -> Result<()> {
             if args.len() == 3 {
                 compare_rules(&binaries, &args[0]).await?;
             } else {
-                for failing in [false, true] {
+                for (name, failing) in [("full-json", false), ("feedback-envelope", true)] {
                     let root = tempfile::tempdir()?;
                     let workload = fixture(root.path(), failing).await?;
-                    let name = if failing {
-                        "feedback-envelope"
-                    } else {
-                        "full-json"
-                    };
                     compare(&binaries, name, async |cli| {
                         sample(root.path(), cli, &workload).await
                     })

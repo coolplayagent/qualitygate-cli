@@ -18,7 +18,7 @@ use crate::{
     check_inputs,
     check_planning::check_request::CheckOptions,
     config::Plan,
-    domain::{ExecutionStatus, Report, SnapshotIdentity},
+    domain::{ExecutionStatus, Report},
     external_acceptance::provenance_preparation as provenance,
     rule_engine::evaluation_facts::{ArchitectureFacts, LocalGraphPolicy},
     snapshot::{self, Snapshot},
@@ -237,7 +237,7 @@ async fn run_prepared(
         revalidate_external(inputs, &loaded, &snapshot, &mut execution, &mut invalid).await;
     }
     if revalidate_source {
-        revalidate_snapshot(&options, &snapshot.identity, &mut invalid).await;
+        revalidate_snapshot(&options, Arc::clone(&snapshot), &mut invalid).await;
     }
     if crate::env::environment_digest()? != environment_digest {
         invalid.push("Process environment changed during evaluation".into());
@@ -354,32 +354,21 @@ async fn revalidate_external(
 
 async fn revalidate_snapshot(
     options: &CheckOptions,
-    expected: &SnapshotIdentity,
+    expected: Arc<Snapshot>,
     invalid: &mut Vec<String>,
 ) {
-    match snapshot::capture_with_options(
+    match snapshot::source_unchanged(
         &options.root,
         &options.selection,
         &options.snapshot_options,
+        expected,
     )
     .await
     {
-        Ok(current) if !same_snapshot(&current.identity, expected) => {
+        Ok(false) => {
             invalid.push("Source snapshot changed during checks; recheck the final state".into())
         }
-        Ok(_) => {}
+        Ok(true) => {}
         Err(error) => invalid.push(format!("Cannot revalidate the source snapshot: {error:#}")),
     }
-}
-
-fn same_snapshot(current: &SnapshotIdentity, expected: &SnapshotIdentity) -> bool {
-    current.verification_digest == expected.verification_digest
-        && current.content_digest == expected.content_digest
-        && current.base == expected.base
-        && current.head == expected.head
-        && match (&current.merge_request, &expected.merge_request) {
-            (Some(current), Some(previous)) => current.same_comparison(previous),
-            (None, None) => true,
-            _ => false,
-        }
 }

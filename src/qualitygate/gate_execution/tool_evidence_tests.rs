@@ -57,7 +57,15 @@ async fn successful_probe_retains_exact_output_identity_and_snapshot_inputs_on_e
             result.metadata[if baseline { "baseline_tools" } else { "tools" }][0]["id"],
             "git"
         );
-        verify(&check, workspace.path(), &evidence).await.unwrap();
+        verify(
+            &check,
+            workspace.path(),
+            &tool.executable,
+            &evidence,
+            "changed",
+        )
+        .await
+        .unwrap();
         comparable(&serde_json::to_value(&evidence).unwrap(), &evidence).unwrap();
     }
 }
@@ -168,14 +176,122 @@ async fn ratchet_comparison_rejects_analyzer_or_input_changes_but_allows_new_run
     relocated[0].started_at_ms += 1;
     relocated[0].snapshot_digest = "new snapshot".into();
     comparable(&serde_json::to_value(relocated).unwrap(), &evidence).unwrap();
+    let command = evidence[0].executable.clone();
     let mut changed = evidence;
     changed[0].executable.digest = "changed".into();
     assert!(
-        verify(&check, workspace.path(), &changed)
+        verify(&check, workspace.path(), &command, &changed, "changed")
             .await
             .unwrap_err()
             .to_string()
             .contains("changed during command execution")
+    );
+}
+
+#[tokio::test]
+async fn repeated_programs_keep_every_probe_and_reject_conflicting_identities() {
+    let workspace = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let snapshot = snapshot(root);
+    let mut selected = check(&["git", "--version"]);
+    let command = runner::identity::executable("git", root).await.unwrap();
+    // These select the same bytes under two different program spellings.
+    for id in ["first", "second"] {
+        selected.tools.push(
+            serde_json::from_value(json!({
+                "id":id, "argv":[command.path, "--version"]
+            }))
+            .unwrap(),
+        );
+    }
+    selected.tools.push(
+        serde_json::from_value(json!({
+            "id":"invalid", "argv":["git", "--qualitygate-invalid-option"]
+        }))
+        .unwrap(),
+    );
+    let mut result = CheckResult::pending("analyzer", true, Severity::Error);
+    let error = collect(
+        &selected,
+        root,
+        artifacts.path(),
+        &snapshot,
+        &mut result,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<ProbeError>().unwrap().code,
+        "probe.exit_code"
+    );
+    let mut attempts: Vec<ToolEvidence> =
+        serde_json::from_value(result.metadata["tools"].clone()).unwrap();
+    assert_eq!(attempts.len(), 4);
+    assert_ne!(attempts.pop().unwrap().exit_code, Some(0));
+    for (attempt, tool) in attempts.iter().zip(&selected.tools) {
+        assert_eq!(attempt.id, tool.id);
+        assert_eq!(attempt.exit_code, Some(0));
+        assert_eq!(attempt.executable, command);
+        assert_eq!(
+            std::fs::read_to_string(&attempt.stdout.path)
+                .unwrap()
+                .trim(),
+            attempt.version
+        );
+    }
+    assert_ne!(attempts[1].stdout.path, attempts[2].stdout.path);
+    verify(&selected, root, &command, &attempts, "command changed")
+        .await
+        .unwrap();
+    attempts[0].cwd = "other".into();
+    assert!(
+        verify(&selected, root, &command, &attempts, "command changed")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("working directory")
+    );
+    attempts[0].cwd.clone_from(&selected.cwd);
+    attempts[2].executable.bytes += 1;
+    assert!(
+        verify(&selected, root, &command, &attempts, "command changed")
+            .await
+            .unwrap_err()
+            .to_string()
+            .ends_with("second")
+    );
+    let mut stale = command;
+    stale.path.push_str(".stale");
+    assert_eq!(
+        verify(&selected, root, &stale, &attempts, "command changed")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "command changed"
+    );
+    attempts[0].argv.clear();
+    assert!(
+        verify(
+            &selected,
+            root,
+            &attempts[1].executable,
+            &attempts,
+            "changed"
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Missing tool executable")
+    );
+    selected.argv.clear();
+    assert!(
+        verify(&selected, root, &stale, &attempts, "changed")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Missing command executable")
     );
 }
 

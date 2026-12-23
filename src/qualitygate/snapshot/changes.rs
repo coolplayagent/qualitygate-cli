@@ -72,24 +72,32 @@ pub(super) fn compare_until(
 ) -> Result<BTreeMap<String, Change>> {
     check_deadline(deadline)?;
     let mut changes = BTreeMap::new();
-    // Index only removed content once. A rename storm must not scan the entire
-    // baseline for each newly named file. Consume each old path once in lexical
-    // order; deque removal keeps identical-content buckets cheap to drain.
+    // Walk both sorted maps once. Defer edited paths until all potential
+    // rename sources are known, including old names after the new name.
+    let mut target = head.iter().peekable();
+    let mut edited = Vec::new();
     let mut removed: BTreeMap<String, VecDeque<(&String, &File)>> = BTreeMap::new();
-    for (path, file) in base.iter().filter(|(path, _)| !head.contains_key(*path)) {
+    for (path, old) in base {
         check_deadline(deadline)?;
-        removed
-            .entry(super::digest(&file.bytes))
-            .or_default()
-            .push_back((path, file));
-    }
-    let mut renamed = BTreeSet::new();
-    for (path, file) in head {
-        check_deadline(deadline)?;
-        let old = base.get(path);
-        if old.is_some_and(|old| old.bytes == file.bytes && old.executable == file.executable) {
-            continue;
+        while let Some((name, file)) = target.next_if(|(name, _)| *name < path) {
+            check_deadline(deadline)?;
+            edited.push((name, file, None));
         }
+        if let Some((_, file)) = target.next_if(|(name, _)| *name == path) {
+            if old.executable != file.executable || old.bytes != file.bytes {
+                edited.push((path, file, Some(old)));
+            }
+        } else {
+            removed
+                .entry(super::digest(&old.bytes))
+                .or_default()
+                .push_back((path, old));
+        }
+    }
+    // Consume each old name once, in lexical order within a content bucket.
+    let tail = target.map(|(path, file)| (path, file, None));
+    for (path, file, old) in edited.into_iter().chain(tail) {
+        check_deadline(deadline)?;
         let moved = if old.is_none() && !removed.is_empty() {
             removed
                 .get_mut(&super::digest(&file.bytes))
@@ -102,9 +110,6 @@ pub(super) fn compare_until(
         } else {
             None
         };
-        if let Some((path, _)) = moved {
-            renamed.insert(path);
-        }
         let old_bytes = old.map(|file| file.bytes.as_slice()).unwrap_or_default();
         let (added_lines, removed_lines) = if moved.is_some() {
             Default::default()
@@ -130,11 +135,8 @@ pub(super) fn compare_until(
             },
         );
     }
-    for path in base.keys().filter(|path| !head.contains_key(*path)) {
+    for (path, _) in removed.into_values().flatten() {
         check_deadline(deadline)?;
-        if renamed.contains(path) {
-            continue;
-        }
         changes.insert(
             path.clone(),
             Change {
@@ -185,4 +187,73 @@ fn changed_lines(
     }
     check_deadline(deadline)?;
     Ok((added, removed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_merge_matches_path_lookup_and_first_available_rename() {
+        // All combinations of absence, edits and executable bits in three
+        // adjacent paths. Include a second location for identical bytes.
+        let trees: Vec<BTreeMap<_, _>> = (0..64)
+            .map(|mask| {
+                ["a", "b", "c"]
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, name)| {
+                        let state = (mask >> (index * 2)) & 3;
+                        let file = File {
+                            bytes: vec![if state == 2 { b'2' } else { b'1' }],
+                            executable: state == 3,
+                        };
+                        (state != 0).then_some((name.to_owned(), file))
+                    })
+                    .collect()
+            })
+            .collect();
+        for base in &trees {
+            for head in &trees {
+                let mut actual = compare(base, head);
+                let mut deleted: BTreeMap<_, _> = base
+                    .iter()
+                    .filter(|(path, _)| !head.contains_key(*path))
+                    .collect();
+                for (path, file) in head {
+                    let (kind, previous, added, removed) = if let Some(old) = base.get(path) {
+                        let edited = old.bytes != file.bytes;
+                        if !edited && old.executable == file.executable {
+                            assert!(!actual.contains_key(path));
+                            continue;
+                        }
+                        ("modified", Some(path), edited, edited)
+                    } else if let Some(&source) = deleted
+                        .iter()
+                        .find_map(|(name, old)| (old.bytes == file.bytes).then_some(name))
+                    {
+                        deleted.remove(source);
+                        ("renamed", Some(source), false, false)
+                    } else {
+                        ("added", None, true, false)
+                    };
+                    let change = actual.remove(path).unwrap();
+                    assert_eq!(change.kind, kind);
+                    assert_eq!(change.old_path.as_ref(), previous);
+                    assert_eq!(change.added_lines, added.then_some(1).into_iter().collect());
+                    assert_eq!(
+                        change.removed_lines,
+                        removed.then_some(1).into_iter().collect()
+                    );
+                }
+                for path in deleted.keys() {
+                    let change = actual.remove(*path).unwrap();
+                    assert_eq!(change.kind, "deleted");
+                    assert_eq!(change.old_path.as_ref(), Some(*path));
+                    assert!(change.added_lines.is_empty() && change.removed_lines.is_empty());
+                }
+                assert!(actual.is_empty());
+            }
+        }
+    }
 }

@@ -472,11 +472,14 @@ async fn baseline(
             "duration_ms": output.duration_ms,
         }),
     );
-    let after = runner::identity::executable(&check.argv[0], &cwd).await?;
-    if after.path != executable.path || after.digest != executable.digest {
-        bail!("Baseline command executable changed during execution");
-    }
-    crate::application::tool_evidence::verify(check, workspace.path(), &tools).await?;
+    crate::application::tool_evidence::verify(
+        check,
+        workspace.path(),
+        &executable,
+        &tools,
+        "Baseline command executable changed during execution",
+    )
+    .await?;
     if let Err(error) = inputs.verify().await {
         result.metadata.insert(
             "baseline_input_integrity".into(),

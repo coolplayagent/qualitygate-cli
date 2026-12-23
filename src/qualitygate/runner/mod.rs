@@ -41,12 +41,13 @@ pub async fn capture(
     input: Option<Vec<u8>>,
     deadline: Duration,
 ) -> Result<Output> {
-    capture_with_env(
+    capture_with_stdout_capacity(
         argv,
         cwd,
         input,
         deadline,
         &std::collections::BTreeMap::new(),
+        0,
     )
     .await
 }
@@ -60,6 +61,22 @@ pub async fn capture_with_env(
     deadline: Duration,
     overrides: &std::collections::BTreeMap<String, String>,
 ) -> Result<Output> {
+    capture_with_stdout_capacity(argv, cwd, input, deadline, overrides, 0).await
+}
+
+/// Reserve space for a preflighted response. The stream limits still apply
+/// independently to stdout and stderr, including an unexpectedly long reply.
+pub async fn capture_with_stdout_capacity(
+    argv: &[String],
+    cwd: &Path,
+    input: Option<Vec<u8>>,
+    deadline: Duration,
+    overrides: &std::collections::BTreeMap<String, String>,
+    stdout_capacity: usize,
+) -> Result<Output> {
+    if stdout_capacity > MAX_OUTPUT_BYTES {
+        bail!("Requested stdout capacity exceeds the stream limit");
+    }
     if overrides.len() > 64
         || overrides
             .iter()
@@ -114,7 +131,7 @@ pub async fn capture_with_env(
         }
         Ok::<_, anyhow::Error>(())
     };
-    let mut stdout_bytes = Vec::new();
+    let mut stdout_bytes = Vec::with_capacity(stdout_capacity);
     let mut stderr_bytes = Vec::new();
     let work = async {
         let (status, _, _, _) = tokio::try_join!(

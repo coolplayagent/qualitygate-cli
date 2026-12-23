@@ -25,8 +25,10 @@ pub use scope_index::ScopeIndex;
 pub use crate::domain::SnapshotIdentity as Identity;
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const MAX_FILE_BYTES: usize = crate::domain::snapshot_budget::DEFAULT_FILE_BYTES;
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
@@ -130,6 +132,41 @@ fn content_digest_until(
     }
     changes::check_deadline(deadline)?;
     Ok(format!("sha256:{:x}", hash.finalize()))
+}
+
+/// Both hashes cover whole ordered trees. Once the readers have joined, a
+/// spare reader slot can hash the base concurrently with a large target.
+fn tree_digests(
+    base: &BTreeMap<String, File>,
+    target: &BTreeMap<String, File>,
+    changes: &BTreeMap<String, Change>,
+    acquisition: &limits::Acquisition,
+) -> Result<(String, String)> {
+    let deadline = Some(acquisition.deadline);
+    if changes.is_empty() {
+        // Change mapping already compared every path, mode and byte.
+        let digest = content_digest_until(target, deadline)?;
+        return Ok((digest.clone(), digest));
+    }
+    let large = |tree: &BTreeMap<String, File>| {
+        tree.values().map(|file| file.bytes.len()).sum::<usize>() >= 4 * 1024 * 1024
+    };
+    if acquisition.options.jobs == 1 || !large(base) || !large(target) {
+        return Ok((
+            content_digest_until(base, deadline)?,
+            content_digest_until(target, deadline)?,
+        ));
+    }
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("qualitygate-base-digest".into())
+            .spawn_scoped(scope, || content_digest_until(base, deadline))?;
+        let target = content_digest_until(target, deadline);
+        let base = worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("Snapshot digest worker panicked"))?;
+        Ok((base?, target?))
+    })
 }
 
 /// Preserve the exact field order of the original JSON object, including
@@ -236,20 +273,155 @@ pub async fn capture_resolved(
     comparison: Option<crate::domain::MergeRequest>,
 ) -> Result<Snapshot> {
     let acquisition = limits::Acquisition::new(options)?;
-    tokio::time::timeout(
-        options.timeout,
-        capture_inner(root, selection, &acquisition, comparison),
-    )
+    tokio::time::timeout(options.timeout, async {
+        let source = resolve_source(root, selection, &acquisition, comparison).await?;
+        capture_inner(source, selection, &acquisition).await
+    })
     .await
     .context("Snapshot acquisition timed out")?
 }
 
-async fn capture_inner(
+struct Source {
+    root: PathBuf,
+    mode: &'static str,
+    base: String,
+    target: String,
+    path_filter: Option<String>,
+    merge_request: Option<crate::domain::MergeRequest>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Side {
+    Base,
+    Target,
+}
+
+/// The same bounded readers serve both acquisition and final verification.
+/// A verifier consumes each body on the reading worker and retains only the
+/// path and its comparison result for the final inventory check.
+trait ReadFile: Clone + Send + 'static {
+    type Output: Send + 'static;
+
+    fn receive(
+        &self,
+        side: Side,
+        path: &str,
+        executable: bool,
+        bytes: Cow<'_, [u8]>,
+    ) -> Self::Output;
+}
+
+#[derive(Clone)]
+struct Capture;
+
+impl ReadFile for Capture {
+    type Output = File;
+
+    fn receive(&self, _: Side, _: &str, executable: bool, bytes: Cow<'_, [u8]>) -> File {
+        File {
+            bytes: bytes.into_owned(),
+            executable,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Compare(Arc<Snapshot>);
+
+impl ReadFile for Compare {
+    type Output = bool;
+
+    fn receive(&self, side: Side, path: &str, executable: bool, bytes: Cow<'_, [u8]>) -> bool {
+        let expected = match side {
+            Side::Base => &self.0.base_files,
+            Side::Target => &self.0.files,
+        };
+        expected.get(path).is_some_and(|original| {
+            original.executable == executable && original.bytes == bytes.as_ref()
+        })
+    }
+}
+
+impl Source {
+    async fn read_trees<R: ReadFile>(
+        &self,
+        selection: &Selection,
+        acquisition: &limits::Acquisition,
+        reader: R,
+    ) -> Result<[BTreeMap<String, R::Output>; 2]> {
+        let root = &self.root;
+        match selection {
+            Selection::Diff { .. } | Selection::MergeRequest { .. } => {
+                git::read_pair(root, &self.base, Some(&self.target), acquisition, reader).await
+            }
+            Selection::Staged => git::read_pair(root, &self.base, None, acquisition, reader).await,
+            _ => {
+                let (base, files) = tokio::try_join!(
+                    git::read_tree(root, &self.base, acquisition, reader.clone()),
+                    worktree::read(root, acquisition, reader)
+                )?;
+                Ok([base, files])
+            }
+        }
+    }
+}
+
+/// Compare freshly selected inputs with the immutable snapshot that was
+/// captured for this run. The caller must supply the original capture.
+pub async fn source_unchanged(
+    root: &Path,
+    selection: &Selection,
+    options: &CaptureOptions,
+    expected: Arc<Snapshot>,
+) -> Result<bool> {
+    let acquisition = limits::Acquisition::new(options)?;
+    tokio::time::timeout(options.timeout, async {
+        let source = resolve_source(root, selection, &acquisition, None).await?;
+        let ([base, files], commits) = tokio::try_join!(
+            source.read_trees(selection, &acquisition, Compare(Arc::clone(&expected))),
+            messages::capture(&source.root, &source.base, &source.target)
+        )?;
+        tokio::task::spawn_blocking(move || {
+            let deadline = Some(acquisition.deadline);
+            changes::check_deadline(deadline)?;
+            let options = &acquisition.options;
+            let scope = &expected.scope_evidence;
+            let identity = &expected.identity;
+            // Equal path inventories, modes and bytes on *both* sides imply
+            // the same deterministic line mapping and both framed digests.
+            let unchanged = source.base == identity.base
+                && source.target == identity.head
+                && source.mode == identity.mode
+                && source.path_filter == expected.path_filter
+                && match (&source.merge_request, &identity.merge_request) {
+                    (Some(current), Some(previous)) => current.same_comparison(previous),
+                    (None, None) => true,
+                    _ => false,
+                }
+                && commits == expected.commits
+                && options.scope == scope.mode
+                && options.exclude == scope.exclude
+                && options.unstructured_documents == scope.resource_exclusions.policy
+                && options.protected_paths == scope.resource_exclusions.protected_paths
+                && acquisition.excluded_paths()? == scope.excluded_paths
+                && base.len() == expected.base_files.len()
+                && files.len() == expected.files.len()
+                && base.values().chain(files.values()).all(|&same| same);
+            changes::check_deadline(deadline)?;
+            Ok(unchanged)
+        })
+        .await?
+    })
+    .await
+    .context("Snapshot acquisition timed out")?
+}
+
+async fn resolve_source(
     root: &Path,
     selection: &Selection,
     acquisition: &limits::Acquisition,
     comparison: Option<crate::domain::MergeRequest>,
-) -> Result<Snapshot> {
+) -> Result<Source> {
     let root = git::repository_root(root).await?;
     let mut revisions = git::Revisions::new(&root);
     revisions.resolve("HEAD").await?;
@@ -290,39 +462,55 @@ async fn capture_inner(
         .map(|path| crate::paths::relative(Path::new(path)))
         .transpose()?
         .or(path_filter);
-    let read_target = async {
-        match selection {
-            Selection::Diff { .. } | Selection::MergeRequest { .. } => {
-                git::resolved_tree(&root, &target, acquisition).await
-            }
-            Selection::Staged => git::read_index(&root, acquisition).await,
-            _ => worktree::read(&root, acquisition).await,
-        }
-    };
-    let (base_files, files, commits) = tokio::try_join!(
-        git::resolved_tree(&root, &base, acquisition),
-        read_target,
-        messages::capture(&root, &base, &target)
+    Ok(Source {
+        root,
+        mode,
+        base,
+        target,
+        path_filter,
+        merge_request,
+    })
+}
+
+async fn capture_inner(
+    source: Source,
+    selection: &Selection,
+    acquisition: &limits::Acquisition,
+) -> Result<Snapshot> {
+    let ([base_files, files], commits) = tokio::try_join!(
+        source.read_trees(selection, acquisition, Capture),
+        messages::capture(&source.root, &source.base, &source.target)
     )?;
-    let scope = acquisition.options.scope;
-    let exclude = acquisition.options.exclude.clone();
-    let mut resource_exclusions = acquisition.options.exclusion_evidence();
-    let classify = acquisition.options.exclusion_classifier()?;
+    let Source {
+        root,
+        mode,
+        base,
+        target,
+        path_filter,
+        merge_request,
+    } = source;
     // Diffing and hashing scale with snapshot contents and must not occupy an async worker.
     let deadline = Some(acquisition.deadline);
     let acquisition = acquisition.clone();
     tokio::task::spawn_blocking(move || {
+        let options = &acquisition.options;
+        let mut resource_exclusions = options.exclusion_evidence();
         let excluded_paths = acquisition.excluded_paths()?;
-        for path in &excluded_paths {
-            if let Some(reason) = classify(path) {
-                resource_exclusions.record(path, reason, MAX_FILES);
+        if !excluded_paths.is_empty() {
+            let classify = options.exclusion_classifier()?;
+            for path in &excluded_paths {
+                changes::check_deadline(deadline)?;
+                if let Some(reason) = classify(path) {
+                    resource_exclusions.record(path, reason, MAX_FILES);
+                }
             }
         }
         let changes = changes::compare_until(&base_files, &files, deadline)?;
-        let context_digest = content_digest_until(&files, deadline)?;
+        let (base_context, context_digest) =
+            tree_digests(&base_files, &files, &changes, &acquisition)?;
         let scope_evidence = crate::domain::check_scope::ScopeEvidence {
-            mode: scope,
-            exclude,
+            mode: options.scope,
+            exclude: options.exclude.clone(),
             excluded_paths,
             resource_exclusions,
             changed_files: changes.keys().cloned().collect(),
@@ -336,7 +524,7 @@ async fn capture_inner(
         let verification_digest = Some(
             Verification {
                 context: &context_digest,
-                base_context: &content_digest_until(&base_files, deadline)?,
+                base_context: &base_context,
                 scope: &scope_evidence,
                 path_filter: path_filter.as_deref(),
                 changes: &changes,

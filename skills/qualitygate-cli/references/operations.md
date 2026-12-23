@@ -219,6 +219,12 @@ capacity is unavailable, the CLI directly verifies the inputs. Both paths
 run every planned command and probe, then verify all inputs at completion.
 Keep existing checks and timeouts when diagnosing a slow run.
 
+In v1.15.2, a single snapshot acquisition can read a shared Git blob once.
+Each path still counts toward its own tree's byte limit. Final verification
+resolves the source again and compares fresh paths, executable bits and bytes
+with both captured trees. Rerun the check after upgrading so the evidence
+binds the new engine version.
+
 ## Tasks, trust, and manual evidence
 
 For a task that requires trusted policy or manual evidence, keep trust inputs

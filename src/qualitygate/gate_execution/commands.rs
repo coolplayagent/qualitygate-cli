@@ -289,12 +289,14 @@ struct ProbedCommand {
 
 impl ProbedCommand {
     async fn verify(&self, inputs: &ExecutionInputs<'_>, phase: &str) -> Result<()> {
-        let current = runner::identity::executable(&inputs.check.argv[0], &self.cwd).await?;
-        ensure!(
-            current.path == self.executable.path && current.digest == self.executable.digest,
-            "Command executable changed during {phase}"
-        );
-        tool_evidence::verify(inputs.check, inputs.workspace, &self.tools).await
+        tool_evidence::verify(
+            inputs.check,
+            inputs.workspace,
+            &self.executable,
+            &self.tools,
+            &format!("Command executable changed during {phase}"),
+        )
+        .await
     }
 }
 

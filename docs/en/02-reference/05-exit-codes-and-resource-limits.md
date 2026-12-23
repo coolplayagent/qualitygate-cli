@@ -37,11 +37,14 @@ budget supplements the string, node and depth bounds above; it is not a wall
 clock deadline. Budget diagnostics retain the offending event's line and column.
 
 The normal acquisition envelope supports up to 100,000 files, 256 MiB total
-contents per tree, 2 MiB per file, four content readers, and 120 seconds. Git
-objects normally use batches no larger than 4 MiB and 1,024 objects; explicitly
-permitted larger files use singleton batches up to 8 MiB, below the unchanged
-16 MiB process output limit. Caller
-controls are:
+contents per tree, 2 MiB per file, four content readers, and 120 seconds.
+Git size queries and content reads share the reader limit. A repeated blob
+is charged in full at each selected path in each tree, including renamed
+files. Normal content batches contain at most 4 MiB and 1,024 objects.
+Explicitly permitted larger files use singleton batches up to 8 MiB.
+The runner reserves stdout space for the expected bodies and framing.
+The 16 MiB limit still applies to each stream, including unexpected output.
+Callers can set the following limits.
 
 - `--snapshot-max-mib` from 1 to 1024;
 - `--snapshot-max-file-mib` from 1 to 8 (default 2), independent of the total budget;

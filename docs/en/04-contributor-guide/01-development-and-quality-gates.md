@@ -170,6 +170,9 @@ work before interpreting latency changes.
 For a complete CLI comparison, build the two trusted binaries separately
 with `cargo build --release --locked --bin qualitygate`. Record the build
 inputs, executable digests and host load. Run the same harness against both.
+Use builds with the same package version for this comparison. The policy
+rules digest includes the engine version, so a version bump alone changes
+the evidence and causes the harness to reject the pair.
 
 ```bash
 cargo run --release --locked --example guardrail_cli_benchmark -- \
@@ -190,6 +193,31 @@ a 60-second deadline per sample. Three warm-up pairs precede 31 measured pairs.
 Report the median and nearest-rank p95 with host conditions. These synthetic
 checks do not establish performance on the user's projects. Keep
 `cargo test --locked --test benchmarks` and the full correctness gates.
+
+To measure the overhead of a full delivery check, use the same protocol on
+four disposable repositories. Each has one staged edit and a matching
+working tree. The harness runs both selectors with four snapshot readers.
+
+```bash
+cargo run --release --locked --example guardrail_cli_benchmark -- \
+  --snapshots "$CONTROL_CLI" "$CANDIDATE_CLI"
+```
+
+| Workload | Files before the edit, plus policy | Commands |
+| --- | --- | --- |
+| `startup` | One 64-byte file | None |
+| `large-blobs` | 96 distinct files totaling 180 MiB | None |
+| `repeated-blobs` | 18,000 identical 2 KiB files | None |
+| `eight-commands` | 18,000 distinct 2 KiB files | Eight `git hash-object` commands, each with its own `git --version` probe |
+
+Every sample must pass the required line-ending check on the edited path.
+The harness verifies the expected content digest, saved report, complete
+plan, scope, policy and both snapshot digests. For the commands it also
+checks the executable identity, input checks and all 32 independent logs
+against Git output collected outside the timed interval. Record the
+temporary filesystem, available CPUs and Git version with the raw samples.
+Projects running builds and tests should also review their own command
+durations in the full report.
 
 Use the same pairing and timing protocol to measure rule checks.
 
